@@ -5,10 +5,10 @@ import android.graphics.Color
 import android.os.Bundle
 import android.view.View
 import android.widget.TextView
-import com.chaquo.python.PyObject
 import com.chaquo.python.Python
 import com.chaquo.python.android.AndroidPlatform
 import com.google.android.material.button.MaterialButton
+import com.google.android.material.card.MaterialCardView
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.textfield.TextInputLayout
@@ -17,76 +17,78 @@ import java.io.File
 import kotlin.concurrent.thread
 
 /**
- * Telegram login activity with full support for:
- * - Zero-config login (official Telegram credentials as default)
- * - 2-Factor Authentication (2FA / Cloud Password)
- * - High-visibility instant connection dialog & status badge
- * - Account logout / disconnect capability
+ * Telegram Account Connection Activity
+ * Allows zero-config or custom Telegram login via Telethon.
+ * Provides clear, inline, non-intrusive status feedback without blocking modal alarms.
  */
 class TelegramActivity : BaseActivity() {
-
-    private val prefs by lazy { getSharedPreferences("ViraPayPrefs", Context.MODE_PRIVATE) }
 
     private lateinit var etApiId: TextInputEditText
     private lateinit var etApiHash: TextInputEditText
     private lateinit var etPhone: TextInputEditText
     private lateinit var etOtp: TextInputEditText
     private lateinit var etPassword: TextInputEditText
-    private lateinit var tilPassword: TextInputLayout
+    private lateinit var tilPhone: TextInputLayout
     private lateinit var tilOtp: TextInputLayout
+    private lateinit var tilPassword: TextInputLayout
     private lateinit var btnSendCode: MaterialButton
     private lateinit var btnVerifyCode: MaterialButton
     private lateinit var tvStatus: TextView
     private lateinit var tvSessionUser: TextView
     private lateinit var btnDisconnect: MaterialButton
-    private lateinit var btnToggleAdvanced: View
-    private lateinit var layoutAdvanced: View
+    private lateinit var cardSessionStatus: MaterialCardView
+
+    private val prefs by lazy { getSharedPreferences("ViraPayPrefs", Context.MODE_PRIVATE) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_telegram)
-        setupTopBar(R.string.section_telegram)
+        setupToolbar(R.string.telegram_title)
+
+        cardSessionStatus = findViewById(R.id.cardSessionStatus)
+        tvStatus = findViewById(R.id.tvSessionStatus)
+        tvSessionUser = findViewById(R.id.tvSessionUser)
+        btnDisconnect = findViewById(R.id.btnLogoutTelegram)
 
         etApiId = findViewById(R.id.etApiId)
         etApiHash = findViewById(R.id.etApiHash)
         etPhone = findViewById(R.id.etPhone)
         etOtp = findViewById(R.id.etOtp)
         etPassword = findViewById(R.id.etPassword)
-        tilPassword = findViewById(R.id.tilPassword)
+
+        tilPhone = findViewById(R.id.tilPhone)
         tilOtp = findViewById(R.id.tilOtp)
+        tilPassword = findViewById(R.id.tilPassword)
+
         btnSendCode = findViewById(R.id.btnSendCode)
         btnVerifyCode = findViewById(R.id.btnVerifyCode)
-        tvStatus = findViewById(R.id.tvSessionStatus)
-        tvSessionUser = findViewById(R.id.tvSessionUser)
-        btnDisconnect = findViewById(R.id.btnDisconnect)
-        btnToggleAdvanced = findViewById(R.id.btnToggleAdvanced)
-        layoutAdvanced = findViewById(R.id.layoutAdvanced)
 
-        etApiId.setText(prefs.getString("api_id", ""))
-        etApiHash.setText(prefs.getString("api_hash", ""))
-        etPhone.setText(prefs.getString("phone", ""))
+        val btnToggleAdvanced = findViewById<TextView>(R.id.btnToggleAdvanced)
+        val layoutAdvanced = findViewById<View>(R.id.layoutAdvancedCredentials)
 
-        updateSessionStatus()
-        checkActiveSessionAsync()
+        // Restore saved credentials
+        val savedApiId = prefs.getString("api_id", "") ?: ""
+        etApiId.setText(if (savedApiId.isNotBlank()) savedApiId else AppConfig.DEFAULT_API_ID.toString())
+        etApiHash.setText(prefs.getString("api_hash", AppConfig.DEFAULT_API_HASH) ?: AppConfig.DEFAULT_API_HASH)
+        etPhone.setText(prefs.getString("phone", "") ?: "")
 
+        // Advanced API configuration toggle
         btnToggleAdvanced.setOnClickListener {
-            layoutAdvanced.visibility = if (layoutAdvanced.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+            val isVisible = layoutAdvanced.visibility == View.VISIBLE
+            layoutAdvanced.visibility = if (isVisible) View.GONE else View.VISIBLE
+            btnToggleAdvanced.text = if (isVisible) {
+                getString(R.string.telegram_advanced_toggle)
+            } else {
+                "بستن تنظیمات پیشرفته API ▲"
+            }
         }
 
         btnSendCode.setOnClickListener { sendCode() }
         btnVerifyCode.setOnClickListener { verifyCode() }
         btnDisconnect.setOnClickListener { confirmDisconnect() }
-    }
 
-    override fun onResume() {
-        super.onResume()
         updateSessionStatus()
         checkActiveSessionAsync()
-    }
-
-    override fun onPause() {
-        save()
-        super.onPause()
     }
 
     private fun updateSessionStatus() {
@@ -96,17 +98,22 @@ class TelegramActivity : BaseActivity() {
         val userId = prefs.getString("telegram_user_id", "").orEmpty()
 
         if (isAuth) {
-            tvStatus.text = "✅ اکانت تلگرام متصل و فعال است"
-            tvStatus.setTextColor(Color.parseColor("#10B981"))
-            tvSessionUser.visibility = View.VISIBLE
-            val displayTitle = if (userName.isNotBlank()) userName else "اکانت تلگرام"
+            val displayTitle = if (userName.isNotBlank()) userName else "کاربر تلگرام"
             val displayId = if (userId.isNotBlank()) " | شناسه: $userId" else ""
-            tvSessionUser.text = "👤 $displayTitle$displayId"
+            tvStatus.text = "✅ متصل شد: $displayTitle"
+            tvStatus.setTextColor(Color.parseColor("#047857"))
+            cardSessionStatus.strokeColor = Color.parseColor("#10B981")
+            cardSessionStatus.setCardBackgroundColor(Color.parseColor("#ECFDF5"))
+            tvSessionUser.visibility = View.VISIBLE
+            tvSessionUser.text = "👤 $displayTitle$displayId (نشست فعال است)"
+            tvSessionUser.setTextColor(Color.parseColor("#065F46"))
             btnDisconnect.visibility = View.VISIBLE
             btnVerifyCode.text = "تغییر / اتصال مجدد به تلگرام 🔐"
         } else {
-            tvStatus.text = "⚪ اکانت تلگرام متصل نیست (جهت فعال‌سازی وارد شوید)"
-            tvStatus.setTextColor(Color.parseColor("#94A3B8"))
+            tvStatus.text = "⚪ اکانت تلگرام متصل نیست"
+            tvStatus.setTextColor(Color.parseColor("#64748B"))
+            cardSessionStatus.strokeColor = Color.parseColor("#E2E8F0")
+            cardSessionStatus.setCardBackgroundColor(Color.parseColor("#FFFFFF"))
             tvSessionUser.visibility = View.GONE
             btnDisconnect.visibility = View.GONE
             btnVerifyCode.text = "تایید و اتصال به تلگرام 🔐"
@@ -163,8 +170,11 @@ class TelegramActivity : BaseActivity() {
 
         if (validatePhone && phone.isEmpty()) {
             toast(R.string.fill_telegram)
+            tilPhone.error = getString(R.string.fill_telegram)
+            etPhone.requestFocus()
             return null
         }
+        tilPhone.error = null
         return Triple(id, hash, phone)
     }
 
@@ -173,7 +183,9 @@ class TelegramActivity : BaseActivity() {
         save()
         val dir = filesDir.absolutePath
         btnSendCode.isEnabled = false
-        btnSendCode.text = "در حال ارسال کد..."
+        btnSendCode.text = "در حال ارسال..."
+        tilOtp.error = null
+        tilPassword.error = null
 
         thread {
             val result = try {
@@ -183,6 +195,7 @@ class TelegramActivity : BaseActivity() {
             } catch (e: Exception) {
                 JSONObject().put("status", "error").put("message", e.message ?: "خطا").toString()
             }
+
             LogBus.append("send_login_code: $result")
 
             runOnUiThread {
@@ -202,14 +215,10 @@ class TelegramActivity : BaseActivity() {
                         "already_authorized" -> {
                             prefs.edit().putBoolean("telegram_authorized", true).apply()
                             updateSessionStatus()
-                            val dlg = MaterialAlertDialogBuilder(this)
-                                .setTitle("✅ اکانت متصل است")
-                                .setMessage(msg)
-                                .setPositiveButton("بسیار عالی", null)
-                                .create()
-                            showWithFont(dlg)
+                            toast("✅ اکانت تلگرام از قبل متصل است")
                         }
                         else -> {
+                            tilPhone.error = msg
                             toast("❌ $msg")
                         }
                     }
@@ -246,12 +255,12 @@ class TelegramActivity : BaseActivity() {
             } catch (e: Exception) {
                 JSONObject().put("status", "error").put("message", e.message ?: "خطا").toString()
             }
+
             LogBus.append("verify_login_code: $result")
 
             runOnUiThread {
                 btnVerifyCode.isEnabled = true
                 btnVerifyCode.text = "تایید و اتصال به تلگرام 🔐"
-
                 try {
                     val json = JSONObject(result)
                     val status = json.optString("status")
@@ -262,55 +271,31 @@ class TelegramActivity : BaseActivity() {
                         "success" -> {
                             val name = user?.optString("name", "کاربر تلگرام") ?: "کاربر تلگرام"
                             val userId = user?.optString("id", "") ?: ""
-
                             prefs.edit()
                                 .putBoolean("telegram_authorized", true)
                                 .putString("telegram_user_name", name)
                                 .putString("telegram_user_id", userId)
                                 .apply()
-
                             updateSessionStatus()
-
-                            // Display clear, celebratory connection confirmation dialog
-                            val dlg = MaterialAlertDialogBuilder(this)
-                                .setTitle("🎉 اتصال با موفقیت برقرار شد!")
-                                .setMessage("اکانت تلگرام شما با موفقیت متصل گردید.\n\n👤 نام حساب: $name\n🆔 شناسه کاربری: $userId\n\nهم‌اکنون ربات‌های فروشگاهی و درگاه پرداخت ویراپِی به این اکانت متصل شده و تایید فیش‌ها به صورت خودکار انجام خواهد شد.")
-                                .setPositiveButton("بسیار عالی") { d, _ ->
-                                    d.dismiss()
-                                }
-                                .create()
-                            showWithFont(dlg)
-
                             etOtp.setText("")
                             etPassword.setText("")
+                            tilOtp.error = null
+                            tilPassword.error = null
+                            toast("✅ متصل شد: $name")
                         }
                         "2fa_needed" -> {
-                            tilPassword.error = "رمز دوم تلگرام الزامی است"
+                            tilPassword.error = "لطفاً رمز دوم تلگرام را وارد کنید"
                             etPassword.requestFocus()
-
-                            val dlg = MaterialAlertDialogBuilder(this)
-                                .setTitle("🔐 نیاز به رمز دوم (تایید دو مرحله‌ای)")
-                                .setMessage("اکانت تلگرام شما دارای «تایید دو مرحله‌ای» (Two-Step Verification) است.\n\nلطفاً رمز دوم تلگرام خود را در کادر «رمز دوم تلگرام» وارد کرده و مجدداً دکمه «تایید و اتصال به تلگرام» را لمس کنید.")
-                                .setPositiveButton("متوجه شدم", null)
-                                .create()
-                            showWithFont(dlg)
+                            toast("🔐 لطفاً رمز دوم تلگرام را وارد کنید")
                         }
                         "2fa_failed" -> {
                             tilPassword.error = "رمز دوم اشتباه است"
-                            val dlg = MaterialAlertDialogBuilder(this)
-                                .setTitle("❌ رمز دوم اشتباه است")
-                                .setMessage(msg)
-                                .setPositiveButton("تلاش مجدد", null)
-                                .create()
-                            showWithFont(dlg)
+                            etPassword.requestFocus()
+                            toast("❌ $msg")
                         }
                         else -> {
-                            val dlg = MaterialAlertDialogBuilder(this)
-                                .setTitle("❌ خطا در اتصال")
-                                .setMessage(msg)
-                                .setPositiveButton("متوجه شدم", null)
-                                .create()
-                            showWithFont(dlg)
+                            tilOtp.error = msg
+                            toast("❌ $msg")
                         }
                     }
                 } catch (_: Exception) {
@@ -336,7 +321,6 @@ class TelegramActivity : BaseActivity() {
     private fun disconnectTelegram() {
         val dir = filesDir.absolutePath
         btnDisconnect.isEnabled = false
-
         thread {
             try {
                 if (!Python.isStarted()) Python.start(AndroidPlatform(applicationContext))
@@ -344,13 +328,11 @@ class TelegramActivity : BaseActivity() {
                 py.callAttr("logout_session", dir)
             } catch (_: Exception) {
             }
-
             prefs.edit()
                 .putBoolean("telegram_authorized", false)
                 .putString("telegram_user_name", "")
                 .putString("telegram_user_id", "")
                 .apply()
-
             runOnUiThread {
                 btnDisconnect.isEnabled = true
                 updateSessionStatus()
