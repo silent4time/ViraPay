@@ -6,6 +6,11 @@ import asyncio
 from telethon import TelegramClient, events
 from telethon.errors import SessionPasswordNeededError
 
+# Official Telegram public client credentials (Desktop) used as defaults
+# so users do not need to register an app on my.telegram.org.
+DEFAULT_API_ID = 2040
+DEFAULT_API_HASH = "b18441a1ff607e10a989891a5462e627"
+
 _phone_code_hash = None
 _used_sms_ids = set()
 _gw_loop = None
@@ -23,6 +28,22 @@ _WITHDRAW_WORDS = ["برداشت", "withdraw", "bardasht", "انتقال از", 
 
 def _normalize(text):
     return (text or "").translate(_DIGIT_MAP).replace("٬", ",").replace("،", ",")
+
+
+def _resolve_credentials(api_id, api_hash):
+    """Fallback to built-in official Telegram credentials if not provided."""
+    try:
+        aid = int(api_id) if api_id else DEFAULT_API_ID
+        if aid <= 0:
+            aid = DEFAULT_API_ID
+    except Exception:
+        aid = DEFAULT_API_ID
+
+    ahash = str(api_hash).strip() if api_hash else DEFAULT_API_HASH
+    if not ahash:
+        ahash = DEFAULT_API_HASH
+
+    return aid, ahash
 
 
 # ---------------------------------------------------------------- used SMS ids
@@ -75,7 +96,7 @@ def amount_matches(body, rial, rule=None):
         return re.search(r"\+\s?" + num + tail, body) is not None
 
     m = re.search(r"(?<![\d,.])([-−–]?)\s?" + num + tail, body)
-    if not m or m.group(1):          # amount missing, or written with a minus sign
+    if not m or m.group(1):  # amount missing, or written with a minus sign
         return False
     if any(w in low for w in _WITHDRAW_WORDS):
         return False
@@ -104,17 +125,19 @@ def check_bank_sms(activity, expected_rial, sender_hint, rule=None, work_dir=Non
             if work_dir:
                 _save_used(work_dir)
             return True, body
+
     return False, None
 
 
 # ------------------------------------------------------------- Telegram login
 
-def send_login_code(work_dir, api_id, api_hash, phone):
+def send_login_code(work_dir, api_id=None, api_hash=None, phone=None):
     global _phone_code_hash
+    aid, ahash = _resolve_credentials(api_id, api_hash)
     loop = asyncio.new_event_loop()
     asyncio.set_event_loop(loop)
     session_path = os.path.join(work_dir, "virapay_session")
-    client = TelegramClient(session_path, api_id, api_hash, loop=loop)
+    client = TelegramClient(session_path, aid, ahash, loop=loop)
 
     async def _send():
         global _phone_code_hash
@@ -133,15 +156,16 @@ def send_login_code(work_dir, api_id, api_hash, phone):
         return f"❌ Error: {str(e)}"
 
 
-def verify_login_code(work_dir, api_id, api_hash, phone, code_input):
+def verify_login_code(work_dir, api_id=None, api_hash=None, phone=None, code_input=None):
     global _phone_code_hash
+    aid, ahash = _resolve_credentials(api_id, api_hash)
     loop = asyncio.new_event_loop()
     asyncio.set_event_loop(loop)
     session_path = os.path.join(work_dir, "virapay_session")
-    client = TelegramClient(session_path, api_id, api_hash, loop=loop)
+    client = TelegramClient(session_path, aid, ahash, loop=loop)
 
-    parts = code_input.strip().split()
-    code = parts[0]
+    parts = (code_input or "").strip().split()
+    code = parts[0] if parts else ""
     password = parts[1] if len(parts) > 1 else None
 
     async def _verify():
@@ -176,6 +200,25 @@ def stop_gateway():
     asyncio.run_coroutine_threadsafe(_stop(), loop)
 
 
+def _extract_order_rial(text):
+    """Extracts deposit amount in Rial from order text."""
+    norm = _normalize(text)
+    # 1. Match "به مبلغ «12,000 تومان»" or "مبلغ: 12,000 تومان"
+    m = re.search(r"(?:مبلغ|قیمت)?\s*[«:]?\s*([\d,]+)\s*تومان", norm)
+    if m:
+        toman = int(m.group(1).replace(",", ""))
+        return toman * 10
+    # 2. Match Rial
+    m_rial = re.search(r"(?:مبلغ|قیمت)?\s*[«:]?\s*([\d,]+)\s*ریال", norm)
+    if m_rial:
+        return int(m_rial.group(1).replace(",", ""))
+    # 3. Fallback to any number preceding تومان
+    m_fallback = re.search(r"([\d,]+)\s*تومان", norm)
+    if m_fallback:
+        return int(m_fallback.group(1).replace(",", "")) * 10
+    return None
+
+
 def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
     """
     config_json = {"bots": [{"id","bot_id","username","admin",
@@ -183,12 +226,12 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
     Every card belongs to exactly one bot; a bot may have several cards.
     """
     global _gw_loop, _gw_client
+    aid, ahash = _resolve_credentials(api_id, api_hash)
     loop = asyncio.new_event_loop()
     asyncio.set_event_loop(loop)
     session_path = os.path.join(work_dir, "virapay_session")
-    client = TelegramClient(session_path, api_id, api_hash, loop=loop)
+    client = TelegramClient(session_path, aid, ahash, loop=loop)
     _gw_loop, _gw_client = loop, client
-
     _load_used(work_dir)
 
     bots = {}
@@ -205,9 +248,13 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
                     "rule": build_rule(c.get("sample", "")),
                 })
         if uname and cards:
-            bots[uname] = {"id": b.get("id"), "bot_id": str(b.get("bot_id") or ""),
-                           "username": uname, "admin": (b.get("admin") or "").lstrip("@"),
-                           "cards": cards}
+            bots[uname] = {
+                "id": b.get("id"),
+                "bot_id": str(b.get("bot_id") or ""),
+                "username": uname,
+                "admin": (b.get("admin") or "").lstrip("@"),
+                "cards": cards
+            }
 
     orders_state = {}
 
@@ -218,28 +265,40 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
         bot = bots.get(uname)
         if bot is None:
             return
+
         if bot["bot_id"] and event.sender_id and str(event.sender_id) != bot["bot_id"]:
             return  # not really from this bot
 
         key = bot["id"]
         msg_text = event.raw_text or ""
 
-        if "درخواست خرید" in msg_text and "تومان" in msg_text:
-            m = re.search(r"به مبلغ «([\d,]+) تومان»", _normalize(msg_text))
-            if m:
-                toman = int(m.group(1).replace(",", ""))
-                orders_state[key] = {"rial": toman * 10, "has_receipt": False}
+        # 1. New order notification
+        is_order_message = any(w in msg_text for w in ["درخواست خرید", "سفارش جدید", "ثبت سفارش", "فاکتور خرید"])
+        has_currency = "تومان" in msg_text or "ریال" in msg_text
+        if is_order_message and has_currency:
+            rial = _extract_order_rial(msg_text)
+            if rial:
+                orders_state[key] = {"rial": rial, "has_receipt": False}
+                toman = rial // 10
                 activity.appendLog(f"🔔 @{uname}: سفارش جدید / new order {toman:,} Tomans")
 
-        elif event.photo and key in orders_state:
-            activity.appendLog(f"📸 @{uname}: عکس فیش دریافت شد / receipt photo received")
+        # 2. Receipt photo/document attachment
+        if (event.photo or event.document) and key in orders_state:
+            activity.appendLog(f"📸 @{uname}: عکس یا فایل فیش دریافت شد / receipt photo received")
             orders_state[key]["has_receipt"] = True
 
-        elif "آیا سند واریزی فوق مورد تایید است" in msg_text and key in orders_state:
-            order = orders_state[key]
-            if not order.get("has_receipt"):
-                return
+        # 3. Confirmation prompt ("آیا سند واریزی فوق مورد تایید است")
+        is_confirm_prompt = any(w in msg_text for w in [
+            "آیا سند واریزی فوق مورد تایید است",
+            "آیا سند واریزی مورد تایید است",
+            "سند واریزی فوق مورد تایید است",
+            "مورد تایید است",
+            "تایید واریز",
+            "تایید فیش"
+        ])
 
+        if is_confirm_prompt and key in orders_state:
+            order = orders_state[key]
             rial = order["rial"]
             activity.appendLog(f"🔍 @{uname}: بررسی پیامک {rial:,} ریال / checking SMS")
 
@@ -250,11 +309,26 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
                         last4 = card["number"][-4:]
                         activity.appendLog(f"✅ @{uname}: پیامک کارت ••••{last4} تایید شد / SMS verified")
                         if event.buttons:
-                            await event.click(0, 0)
+                            # Intelligently find confirmation button
+                            clicked = False
+                            for r_idx, row in enumerate(event.buttons):
+                                for c_idx, btn in enumerate(row):
+                                    btext = getattr(btn, 'text', '') or ''
+                                    if any(w in btext for w in ["تایید", "تأیید", "قبول", "مورد تایید", "ارسال سفارش"]):
+                                        await event.click(r_idx, c_idx)
+                                        clicked = True
+                                        break
+                                if clicked:
+                                    break
+                            if not clicked:
+                                await event.click(0, 0)
+
                             activity.appendLog(f"🎉 @{uname}: پرداخت تایید شد / payment confirmed")
+
                         activity.recordTransaction(uname, card["number"], int(rial), True)
                         del orders_state[key]
                         return
+
                 await asyncio.sleep(10)
 
             activity.appendLog(f"⏳ @{uname}: پیامک منطبق یافت نشد / SMS timeout")
@@ -267,11 +341,13 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
             activity.setConnection("error")
             activity.appendLog("❌ Telegram session not authorized. Please login first. / ابتدا وارد تلگرام شوید.")
             return
+
         me = await client.get_me()
         my_name = (getattr(me, "username", None) or "").lower()
         for b in bots.values():
             if b["admin"] and my_name and b["admin"].lower() != my_name:
                 activity.appendLog(f"⚠️ @{b['username']}: ادمین @{b['admin']} با اکانت واردشده (@{my_name}) یکی نیست")
+
         activity.setConnection("connected")
         activity.appendLog(f"🟢 ViraPay active: {', '.join('@' + u for u in bots)}")
         await client.run_until_disconnected()

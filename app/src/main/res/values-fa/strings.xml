@@ -23,4 +23,5 @@
     <string name="pin_wrong">رمز اشتباه است</string>
     <string name="pin_locked">تلاش بیش از حد، ۳۰ ثانیه صبر کنید</string>
     <string name="pin_changed">رمز عبور تغییر کرد</string>
+    <string name="telegram_advanced_toggle">⚙️ تنظیمات API ID/Hash اختصاصی (اختیاری)</string>
 </resources>

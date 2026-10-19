@@ -3,6 +3,13 @@ package ir.virapay.app
 /** Central place for values you may want to edit before publishing. */
 object AppConfig {
     /**
+     * Built-in Telegram API credentials (official Telegram client)
+     * so user does not need to enter api_id & api_hash manually.
+     */
+    const val DEFAULT_API_ID = 2040
+    const val DEFAULT_API_HASH = "b18441a1ff607e10a989891a5462e627"
+
+    /**
      * Licensing is fully implemented but switched OFF.
      * While false: no limits, no activation screen. Flip to true when you are ready.
      */

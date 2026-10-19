@@ -238,9 +238,10 @@ class MainActivity : BaseActivity() {
 
     private fun startGateway() {
         val prefs = getSharedPreferences("ViraPayPrefs", Context.MODE_PRIVATE)
-        val hasTelegram = prefs.getString("api_id", "").orEmpty().isNotBlank() &&
-            prefs.getString("api_hash", "").orEmpty().isNotBlank()
-        if (!hasTelegram) {
+        val sessionFile = java.io.File(filesDir, "virapay_session.session")
+        val hasSession = sessionFile.exists() && sessionFile.length() > 0
+        val hasTelegram = hasSession || prefs.getString("phone", "").orEmpty().isNotBlank()
+        if (!hasTelegram && !hasSession) {
             toast(R.string.need_telegram)
             startActivity(Intent(this, TelegramActivity::class.java))
             return

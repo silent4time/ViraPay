@@ -48,13 +48,9 @@ class GatewayService : Service() {
 
         // Settings come from storage so a system restart (null intent) still works
         val prefs = getSharedPreferences("ViraPayPrefs", Context.MODE_PRIVATE)
-        val apiId = prefs.getString("api_id", "")?.toIntOrNull()
-        val apiHash = prefs.getString("api_hash", "") ?: ""
-        if (apiId == null || apiHash.isEmpty()) {
-            LogBus.append("❌ Telegram credentials missing. / اطلاعات تلگرام ناقص است.")
-            stopSelf()
-            return START_NOT_STICKY
-        }
+        val rawApiId = prefs.getString("api_id", "")?.toIntOrNull()
+        val apiId = if (rawApiId != null && rawApiId > 0) rawApiId else AppConfig.DEFAULT_API_ID
+        val apiHash = prefs.getString("api_hash", "").takeIf { !it.isNullOrBlank() } ?: AppConfig.DEFAULT_API_HASH
         val config = Store.configJson(this, LicenseManager.maxBots(this), LicenseManager.maxCards(this))
         if (org.json.JSONObject(config).getJSONArray("bots").length() == 0) {
             LogBus.append("❌ No bot with a card is defined. / ربات یا کارت تعریف نشده است.")

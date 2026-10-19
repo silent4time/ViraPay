@@ -76,14 +76,15 @@
 
     <!-- Telegram -->
     <string name="section_telegram">🔐 اتصال به تلگرام</string>
-    <string name="telegram_help">اطلاعات API را از my.telegram.org بگیرید. ورود فقط یک‌بار لازم است.</string>
+    <string name="telegram_help">فقط شماره موبایل خود را وارد کرده و کد تایید ارسالی در تلگرام را وارد کنید (بدون نیاز به دریافت API ID و Hash).</string>
+    <string name="telegram_advanced_toggle">⚙️ تنظیمات API ID/Hash اختصاصی (اختیاری)</string>
     <string name="api_id_hint">API ID تلگرام</string>
     <string name="api_hash_hint">API Hash تلگرام</string>
     <string name="phone_hint">شماره موبایل (+98…)</string>
     <string name="send_code">ارسال کد ورود</string>
     <string name="otp_hint">کد ورود (با رمز دوم: کد رمز)</string>
     <string name="verify_code">تایید کد</string>
-    <string name="fill_telegram">API ID، API Hash و شماره موبایل را کامل وارد کنید</string>
+    <string name="fill_telegram">لطفاً شماره موبایل را وارد کنید</string>
     <string name="fill_otp">کد ورود را وارد کنید</string>
 
     <!-- Bots -->

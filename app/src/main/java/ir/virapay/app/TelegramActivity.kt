@@ -2,14 +2,21 @@ package ir.virapay.app
 
 import android.content.Context
 import android.os.Bundle
+import android.view.View
+import android.widget.TextView
 import com.chaquo.python.PyObject
 import com.chaquo.python.Python
 import com.chaquo.python.android.AndroidPlatform
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.textfield.TextInputEditText
+import java.io.File
 import kotlin.concurrent.thread
 
-/** One-time Telegram login (API ID / hash / phone / code). */
+/**
+ * One-time Telegram login.
+ * API ID and API Hash are now OPTIONAL — official built-in Telegram credentials
+ * are used automatically if left empty, so users only need their phone number and code.
+ */
 class TelegramActivity : BaseActivity() {
 
     private val prefs by lazy { getSharedPreferences("ViraPayPrefs", Context.MODE_PRIVATE) }
@@ -20,6 +27,9 @@ class TelegramActivity : BaseActivity() {
     private lateinit var etOtp: TextInputEditText
     private lateinit var btnSendCode: MaterialButton
     private lateinit var btnVerifyCode: MaterialButton
+    private lateinit var tvStatus: TextView
+    private lateinit var btnToggleAdvanced: View
+    private lateinit var layoutAdvanced: View
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -32,18 +42,42 @@ class TelegramActivity : BaseActivity() {
         etOtp = findViewById(R.id.etOtp)
         btnSendCode = findViewById(R.id.btnSendCode)
         btnVerifyCode = findViewById(R.id.btnVerifyCode)
+        tvStatus = findViewById(R.id.tvSessionStatus)
+        btnToggleAdvanced = findViewById(R.id.btnToggleAdvanced)
+        layoutAdvanced = findViewById(R.id.layoutAdvanced)
 
         etApiId.setText(prefs.getString("api_id", ""))
         etApiHash.setText(prefs.getString("api_hash", ""))
         etPhone.setText(prefs.getString("phone", ""))
 
+        updateSessionStatus()
+
+        btnToggleAdvanced.setOnClickListener {
+            layoutAdvanced.visibility = if (layoutAdvanced.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+        }
+
         btnSendCode.setOnClickListener { sendCode() }
         btnVerifyCode.setOnClickListener { verifyCode() }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        updateSessionStatus()
     }
 
     override fun onPause() {
         save()
         super.onPause()
+    }
+
+    private fun updateSessionStatus() {
+        val sessionFile = File(filesDir, "virapay_session.session")
+        if (sessionFile.exists() && sessionFile.length() > 0) {
+            tvStatus.visibility = View.VISIBLE
+            tvStatus.text = "✅ اکانت تلگرام متصل و فعال است"
+        } else {
+            tvStatus.visibility = View.GONE
+        }
     }
 
     private fun TextInputEditText.value(): String = text?.toString()?.trim().orEmpty()
@@ -56,11 +90,17 @@ class TelegramActivity : BaseActivity() {
             .apply()
     }
 
+    /**
+     * Extracts credentials. If custom api_id or api_hash are not provided,
+     * it gracefully falls back to AppConfig built-in Telegram credentials.
+     */
     private fun inputs(): Triple<Int, String, String>? {
-        val id = Digits.normalize(etApiId.value()).toIntOrNull()
-        val hash = etApiHash.value()
+        val rawId = Digits.normalize(etApiId.value()).toIntOrNull()
+        val id = if (rawId != null && rawId > 0) rawId else AppConfig.DEFAULT_API_ID
+        val hash = etApiHash.value().ifBlank { AppConfig.DEFAULT_API_HASH }
         val phone = Digits.normalize(etPhone.value())
-        if (id == null || hash.isEmpty() || phone.isEmpty()) {
+
+        if (phone.isEmpty()) {
             toast(R.string.fill_telegram)
             return null
         }
@@ -84,7 +124,9 @@ class TelegramActivity : BaseActivity() {
         save()
         val dir = filesDir.absolutePath
         runPython(btnVerifyCode) {
-            it.callAttr("verify_login_code", dir, id, hash, phone, code).toString()
+            val res = it.callAttr("verify_login_code", dir, id, hash, phone, code).toString()
+            runOnUiThread { updateSessionStatus() }
+            res
         }
     }
 
@@ -102,6 +144,7 @@ class TelegramActivity : BaseActivity() {
             runOnUiThread {
                 button.isEnabled = true
                 toast(result)
+                updateSessionStatus()
             }
         }
     }
