@@ -239,9 +239,9 @@ class MainActivity : BaseActivity() {
     private fun startGateway() {
         val prefs = getSharedPreferences("ViraPayPrefs", Context.MODE_PRIVATE)
         val sessionFile = java.io.File(filesDir, "virapay_session.session")
-        val hasSession = sessionFile.exists() && sessionFile.length() > 0
-        val hasTelegram = hasSession || prefs.getString("phone", "").orEmpty().isNotBlank()
-        if (!hasTelegram && !hasSession) {
+        val isAuth = prefs.getBoolean("telegram_authorized", false)
+        val hasSession = sessionFile.exists() && sessionFile.length() > 0 && isAuth
+        if (!hasSession) {
             toast(R.string.need_telegram)
             startActivity(Intent(this, TelegramActivity::class.java))
             return

@@ -21,19 +21,60 @@
             android:orientation="vertical"
             android:padding="16dp">
 
-            <TextView
-                android:id="@+id/tvSessionStatus"
+            <!-- SESSION STATUS CARD -->
+            <com.google.android.material.card.MaterialCardView
+                android:id="@+id/cardSessionStatus"
+                style="@style/Widget.Material3.CardView.Outlined"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginBottom="12dp"
-                android:background="@drawable/bg_stat_tile"
-                android:gravity="center"
-                android:padding="12dp"
-                android:textColor="#10B981"
-                android:textSize="13sp"
-                android:textStyle="bold"
-                android:visibility="gone" />
+                android:layout_marginBottom="14dp"
+                app:cardBackgroundColor="@color/vp_card"
+                app:cardCornerRadius="16dp"
+                app:cardElevation="0dp"
+                app:strokeColor="@color/vp_stroke"
+                app:strokeWidth="1dp">
 
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:padding="14dp">
+
+                    <TextView
+                        android:id="@+id/tvSessionStatus"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:gravity="center"
+                        android:text="@string/telegram_status_disconnected"
+                        android:textColor="@color/vp_text_secondary"
+                        android:textSize="13sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/tvSessionUser"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:gravity="center"
+                        android:textColor="@color/vp_text"
+                        android:textSize="12sp"
+                        android:visibility="gone" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnDisconnect"
+                        style="@style/Widget.Material3.Button.TextButton"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_gravity="center"
+                        android:layout_marginTop="6dp"
+                        android:text="@string/disconnect_account"
+                        android:textColor="#EF4444"
+                        android:textSize="11sp"
+                        android:visibility="gone" />
+                </LinearLayout>
+            </com.google.android.material.card.MaterialCardView>
+
+            <!-- LOGIN CARD -->
             <com.google.android.material.card.MaterialCardView
                 style="@style/Widget.Material3.CardView.Outlined"
                 android:layout_width="match_parent"
@@ -68,12 +109,13 @@
                         android:textColor="@color/vp_text_secondary"
                         android:textSize="12sp" />
 
+                    <!-- PHONE NUMBER -->
                     <com.google.android.material.textfield.TextInputLayout
                         android:id="@+id/tilPhone"
                         style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginBottom="12dp"
+                        android:layout_marginBottom="10dp"
                         android:hint="@string/phone_hint"
                         app:boxCornerRadiusBottomEnd="14dp"
                         app:boxCornerRadiusBottomStart="14dp"
@@ -90,22 +132,23 @@
                             android:textDirection="ltr" />
                     </com.google.android.material.textfield.TextInputLayout>
 
+                    <!-- SEND CODE BUTTON -->
                     <com.google.android.material.button.MaterialButton
                         android:id="@+id/btnSendCode"
                         style="@style/Widget.Material3.Button.TonalButton"
                         android:layout_width="match_parent"
-                        android:layout_height="52dp"
-                        android:layout_marginTop="4dp"
+                        android:layout_height="50dp"
                         android:layout_marginBottom="14dp"
                         android:text="@string/send_code"
                         app:cornerRadius="14dp" />
 
+                    <!-- OTP CODE -->
                     <com.google.android.material.textfield.TextInputLayout
                         android:id="@+id/tilOtp"
                         style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginBottom="12dp"
+                        android:layout_marginBottom="10dp"
                         android:hint="@string/otp_hint"
                         app:boxCornerRadiusBottomEnd="14dp"
                         app:boxCornerRadiusBottomStart="14dp"
@@ -116,28 +159,58 @@
                             android:id="@+id/etOtp"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:inputType="text"
+                            android:inputType="number"
                             android:maxLines="1"
                             android:textAlignment="viewStart"
                             android:textDirection="ltr" />
                     </com.google.android.material.textfield.TextInputLayout>
 
+                    <!-- 2FA PASSWORD (TWO-STEP VERIFICATION) -->
+                    <com.google.android.material.textfield.TextInputLayout
+                        android:id="@+id/tilPassword"
+                        style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginBottom="14dp"
+                        android:hint="@string/password_2fa_hint"
+                        app:boxCornerRadiusBottomEnd="14dp"
+                        app:boxCornerRadiusBottomStart="14dp"
+                        app:boxCornerRadiusTopEnd="14dp"
+                        app:boxCornerRadiusTopStart="14dp"
+                        app:endIconMode="password_toggle"
+                        app:helperText="@string/password_2fa_helper"
+                        app:helperTextTextColor="@color/vp_text_secondary">
+
+                        <com.google.android.material.textfield.TextInputEditText
+                            android:id="@+id/etPassword"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:inputType="textPassword"
+                            android:maxLines="1"
+                            android:textAlignment="viewStart"
+                            android:textDirection="ltr" />
+                    </com.google.android.material.textfield.TextInputLayout>
+
+                    <!-- VERIFY & CONNECT BUTTON -->
                     <com.google.android.material.button.MaterialButton
                         android:id="@+id/btnVerifyCode"
-                        style="@style/Widget.Material3.Button.TonalButton"
+                        style="@style/Widget.Material3.Button"
                         android:layout_width="match_parent"
-                        android:layout_height="52dp"
-                        android:layout_marginTop="8dp"
-                        android:layout_marginBottom="12dp"
+                        android:layout_height="54dp"
+                        android:layout_marginTop="4dp"
+                        android:layout_marginBottom="10dp"
                         android:text="@string/verify_code"
+                        android:textSize="15sp"
+                        android:textStyle="bold"
                         app:cornerRadius="14dp" />
 
+                    <!-- ADVANCED CREDENTIALS TOGGLE -->
                     <TextView
                         android:id="@+id/btnToggleAdvanced"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_gravity="center"
-                        android:layout_marginTop="8dp"
+                        android:layout_marginTop="6dp"
                         android:padding="8dp"
                         android:text="@string/telegram_advanced_toggle"
                         android:textColor="@color/vp_text_secondary"

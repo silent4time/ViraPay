@@ -82,10 +82,17 @@
     <string name="api_hash_hint">API Hash تلگرام</string>
     <string name="phone_hint">شماره موبایل (+98…)</string>
     <string name="send_code">ارسال کد ورود</string>
-    <string name="otp_hint">کد ورود (با رمز دوم: کد رمز)</string>
-    <string name="verify_code">تایید کد</string>
+    <string name="otp_hint">کد تایید ۵ رقمی تلگرام</string>
+    <string name="password_2fa_hint">رمز دوم تلگرام (2FA - در صورت فعال بودن)</string>
+    <string name="password_2fa_helper">اگر اکانت شما رمز تایید دو مرحله‌ای دارد، رمز را اینجا بنویسید</string>
+    <string name="verify_code">تایید و اتصال به تلگرام 🔐</string>
+    <string name="disconnect_account">قطع اتصال / خروج از حساب</string>
+    <string name="disconnect_confirm_title">قطع اتصال تلگرام</string>
+    <string name="disconnect_confirm_msg">آیا می‌خواهید اتصال این اکانت تلگرام قطع شود؟</string>
+    <string name="telegram_status_connected">✅ اکانت تلگرام متصل و فعال است</string>
+    <string name="telegram_status_disconnected">⚪ اکانت تلگرام متصل نیست (جهت فعال‌سازی وارد شوید)</string>
     <string name="fill_telegram">لطفاً شماره موبایل را وارد کنید</string>
-    <string name="fill_otp">کد ورود را وارد کنید</string>
+    <string name="fill_otp">کد تایید ۵ رقمی تلگرام را وارد کنید</string>
 
     <!-- Bots -->
     <string name="bots_title">🤖 مدیریت ربات‌ها</string>

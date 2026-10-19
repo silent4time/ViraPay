@@ -131,9 +131,69 @@ def check_bank_sms(activity, expected_rial, sender_hint, rule=None, work_dir=Non
 
 # ------------------------------------------------------------- Telegram login
 
+def _get_hash_file(work_dir):
+    return os.path.join(work_dir, "virapay_phone_code_hash.txt")
+
+
+def check_session_status(work_dir, api_id=None, api_hash=None):
+    """Checks if the session is currently authorized and returns user info."""
+    session_path = os.path.join(work_dir, "virapay_session")
+    if not os.path.exists(session_path + ".session"):
+        return json.dumps({"connected": False, "message": "no_session"})
+
+    aid, ahash = _resolve_credentials(api_id, api_hash)
+    loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(loop)
+    client = TelegramClient(session_path, aid, ahash, loop=loop)
+
+    async def _check():
+        await client.connect()
+        auth = await client.is_user_authorized()
+        user_info = None
+        if auth:
+            me = await client.get_me()
+            name = (me.first_name or "") + (" " + me.last_name if me.last_name else "")
+            user_info = {
+                "id": str(me.id),
+                "name": name.strip() or "کاربر تلگرام",
+                "username": me.username or "",
+                "phone": me.phone or ""
+            }
+        await client.disconnect()
+        return json.dumps({"connected": auth, "user": user_info})
+
+    try:
+        return loop.run_until_complete(_check())
+    except Exception as e:
+        return json.dumps({"connected": False, "error": str(e)})
+
+
+def logout_session(work_dir):
+    """Removes session database to allow clean re-login or switching accounts."""
+    session_path = os.path.join(work_dir, "virapay_session")
+    for ext in [".session", ".session-journal"]:
+        p = session_path + ext
+        if os.path.exists(p):
+            try:
+                os.remove(p)
+            except Exception:
+                pass
+    hash_p = _get_hash_file(work_dir)
+    if os.path.exists(hash_p):
+        try:
+            os.remove(hash_p)
+        except Exception:
+            pass
+    return json.dumps({"status": "logged_out", "message": "اتصال تلگرام با موفقیت قطع شد."})
+
+
 def send_login_code(work_dir, api_id=None, api_hash=None, phone=None):
     global _phone_code_hash
     aid, ahash = _resolve_credentials(api_id, api_hash)
+    phone = (phone or "").strip()
+    if not phone:
+        return json.dumps({"status": "error", "message": "لطفاً شماره موبایل را وارد نمایید."})
+
     loop = asyncio.new_event_loop()
     asyncio.set_event_loop(loop)
     session_path = os.path.join(work_dir, "virapay_session")
@@ -143,48 +203,131 @@ def send_login_code(work_dir, api_id=None, api_hash=None, phone=None):
         global _phone_code_hash
         await client.connect()
         if await client.is_user_authorized():
+            me = await client.get_me()
+            name = (me.first_name or "") + (" " + me.last_name if me.last_name else "")
             await client.disconnect()
-            return "✅ Telegram session already active. / اکانت تلگرام از قبل متصل است."
+            return json.dumps({
+                "status": "already_authorized",
+                "message": f"اکانت تلگرام از قبل متصل است: {name.strip()}",
+                "user": {
+                    "id": str(me.id),
+                    "name": name.strip(),
+                    "username": me.username or ""
+                }
+            })
+
         sent = await client.send_code_request(phone)
         _phone_code_hash = sent.phone_code_hash
+        try:
+            with open(_get_hash_file(work_dir), "w", encoding="utf-8") as f:
+                f.write(_phone_code_hash)
+        except Exception:
+            pass
         await client.disconnect()
-        return "📩 OTP code sent to Telegram. / کد ورود به تلگرام ارسال شد."
+        return json.dumps({
+            "status": "code_sent",
+            "message": "کد ورود به تلگرام شما ارسال شد. لطفاً آن را وارد نمایید."
+        })
 
     try:
         return loop.run_until_complete(_send())
     except Exception as e:
-        return f"❌ Error: {str(e)}"
+        return json.dumps({"status": "error", "message": f"خطا در ارسال کد: {str(e)}"})
 
 
-def verify_login_code(work_dir, api_id=None, api_hash=None, phone=None, code_input=None):
+def verify_login_code(work_dir, api_id=None, api_hash=None, phone=None, code_input=None, password_input=None):
     global _phone_code_hash
     aid, ahash = _resolve_credentials(api_id, api_hash)
+    phone = (phone or "").strip()
+    raw_code = (code_input or "").strip()
+    password = (password_input or "").strip() if password_input else None
+
+    # Support legacy space-separated syntax "CODE PASSWORD" if password_input was empty
+    if " " in raw_code and not password:
+        parts = raw_code.split(None, 1)
+        code = parts[0].strip()
+        password = parts[1].strip()
+    else:
+        code = raw_code
+
+    if not code:
+        return json.dumps({"status": "error", "message": "لطفاً کد ورود را وارد نمایید."})
+
+    if not _phone_code_hash:
+        try:
+            hash_file = _get_hash_file(work_dir)
+            if os.path.exists(hash_file):
+                with open(hash_file, "r", encoding="utf-8") as f:
+                    _phone_code_hash = f.read().strip()
+        except Exception:
+            pass
+
     loop = asyncio.new_event_loop()
     asyncio.set_event_loop(loop)
     session_path = os.path.join(work_dir, "virapay_session")
     client = TelegramClient(session_path, aid, ahash, loop=loop)
 
-    parts = (code_input or "").strip().split()
-    code = parts[0] if parts else ""
-    password = parts[1] if len(parts) > 1 else None
-
     async def _verify():
         await client.connect()
+
+        # Check if already authorized
+        if await client.is_user_authorized():
+            me = await client.get_me()
+            name = (me.first_name or "") + (" " + me.last_name if me.last_name else "")
+            await client.disconnect()
+            return json.dumps({
+                "status": "success",
+                "message": f"اکانت تلگرام از قبل متصل است ({name.strip()})",
+                "user": {"id": str(me.id), "name": name.strip(), "username": me.username or ""}
+            })
+
+        # Try sign in with code
         try:
             await client.sign_in(phone=phone, code=code, phone_code_hash=_phone_code_hash)
         except SessionPasswordNeededError:
+            # Two-Step Verification is active on this Telegram account
             if not password:
                 await client.disconnect()
-                return "🔐 2FA Password required! Format: CODE PASSWORD / رمز دوم نیاز است."
-            await client.sign_in(password=password)
-        await client.disconnect()
-        return "✅ Telegram login successful! / ورود موفقیت‌آمیز به تلگرام."
+                return json.dumps({
+                    "status": "2fa_needed",
+                    "message": "اکانت شما دارای تایید دو مرحله‌ای (رمز دوم) است. لطفاً رمز دوم تلگرام خود را وارد کرده و مجدداً دکمه تایید را بزنید."
+                })
+            try:
+                await client.sign_in(password=password)
+            except Exception as pe:
+                await client.disconnect()
+                return json.dumps({
+                    "status": "2fa_failed",
+                    "message": f"رمز دوم وارد شده اشتباه است: {str(pe)}"
+                })
+
+        # Check if authorization succeeded
+        if await client.is_user_authorized():
+            me = await client.get_me()
+            name = (me.first_name or "") + (" " + me.last_name if me.last_name else "")
+            try:
+                hash_file = _get_hash_file(work_dir)
+                if os.path.exists(hash_file):
+                    os.remove(hash_file)
+            except Exception:
+                pass
+            await client.disconnect()
+            return json.dumps({
+                "status": "success",
+                "message": f"اکانت تلگرام با موفقیت متصل شد! ({name.strip()})",
+                "user": {"id": str(me.id), "name": name.strip(), "username": me.username or ""}
+            })
+        else:
+            await client.disconnect()
+            return json.dumps({
+                "status": "error",
+                "message": "کد ورود نامعتبر است یا منقضی شده است."
+            })
 
     try:
         return loop.run_until_complete(_verify())
     except Exception as e:
-        return f"❌ Verify Error: {str(e)}"
-
+        return json.dumps({"status": "error", "message": f"خطا در تایید: {str(e)}"})
 
 # -------------------------------------------------------------------- gateway
 
