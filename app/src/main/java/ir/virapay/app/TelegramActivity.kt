@@ -43,12 +43,12 @@ class TelegramActivity : BaseActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_telegram)
-        setupToolbar(R.string.telegram_title)
+        setupTopBar(R.string.section_telegram)
 
         cardSessionStatus = findViewById(R.id.cardSessionStatus)
         tvStatus = findViewById(R.id.tvSessionStatus)
         tvSessionUser = findViewById(R.id.tvSessionUser)
-        btnDisconnect = findViewById(R.id.btnLogoutTelegram)
+        btnDisconnect = findViewById(R.id.btnDisconnect)
 
         etApiId = findViewById(R.id.etApiId)
         etApiHash = findViewById(R.id.etApiHash)
@@ -64,7 +64,7 @@ class TelegramActivity : BaseActivity() {
         btnVerifyCode = findViewById(R.id.btnVerifyCode)
 
         val btnToggleAdvanced = findViewById<TextView>(R.id.btnToggleAdvanced)
-        val layoutAdvanced = findViewById<View>(R.id.layoutAdvancedCredentials)
+        val layoutAdvanced = findViewById<View>(R.id.layoutAdvanced)
 
         // Restore saved credentials
         val savedApiId = prefs.getString("api_id", "") ?: ""
