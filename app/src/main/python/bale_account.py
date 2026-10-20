@@ -159,12 +159,14 @@ def _friendly(exc):
     return mapping.get(text, text)
 
 
-async def click_approve(message):
-    """Press the inline تایید button on a message received by the admin account."""
-    from virapay_engine import _APPROVE_BUTTON_WORDS, iter_inline_buttons
+async def click_approve(message, approve_label="تایید پرداخت"):
+    """Press only the approve inline button on the admin's Bale message."""
+    from virapay_engine import button_is_approve, iter_inline_buttons
     raw = getattr(message, "raw", None) or {}
+    seen = []
     for label, data in iter_inline_buttons(raw):
-        if any(word in label for word in _APPROVE_BUTTON_WORDS):
+        seen.append(label)
+        if button_is_approve(label, approve_label):
             await message.click(data)
-            return True
-    return False
+            return True, label
+    return False, " | ".join(seen) if seen else "بدون دکمه"

@@ -84,6 +84,14 @@
     <string name="settings_count_bots">%1$d ربات تعریف شده</string>
     <string name="settings_count_cards">%1$d کارت تعریف شده</string>
     <string name="settings_pin_sub">رمز ۴ تا ۶ رقمی ورود به برنامه</string>
+    <string name="detect_title">عبارت تشخیص پرداخت</string>
+    <string name="detect_sub">دکمه تأیید: %1$s</string>
+    <string name="detect_help">هر خط یک عبارت است. مبلغ فقط از «مبلغ پرداختی» خوانده می‌شود، نه از موجودی یا نام محصول. دکمه باید دقیقاً همین برچسب را داشته باشد.</string>
+    <string name="detect_triggers_hint">عبارت‌های تشخیص (هر خط یکی)</string>
+    <string name="detect_approve_hint">برچسب دکمه تأیید</string>
+    <string name="detect_saved">عبارت‌های تشخیص ذخیره شد</string>
+    <string name="detect_default_triggers">یک پرداخت جدید انجام شده است\nخرید سرویس جدید</string>
+    <string name="detect_default_approve">تایید پرداخت</string>
     <string name="settings_about_sub">سازنده، گزارش خطا، پیام به سازنده</string>
 
     <!-- Telegram -->

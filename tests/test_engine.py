@@ -177,6 +177,59 @@ class BaleParsing(unittest.TestCase):
         self.assertEqual(e._extract_order_rial("به مبلغ 12,000 تومان"), 120000)
 
 
+SAMPLE_PAYMENT = """⭕ یک پرداخت جدید انجام شده است .
+⭕⭕⭕⭕⭕
+خرید سرویس جدید
+نام کاربری سرویس : pasha_17_6467889
+نام محصول : پاشا 20 گیگ زمان نامحدود (200 هزارتومان)
+حجم محصول : 20 گیگ
+زمان محصول : 0 روز
+👤 نام اکانت کاربر : nasr
+👤 شناسه کاربر: 9001489402061
+💸 موجودی فعلی کاربر : 0 تومان
+🛒 کد پیگیری پرداخت: a3a2d62af6
+⚜️ نام کاربری: @carunit2
+💸 مبلغ پرداختی: 200,000 تومان
+
+✍️ در صورت درست بودن رسید پرداخت را تایید نمایید."""
+
+
+class PaymentMessage(unittest.TestCase):
+    def test_exact_admin_message(self):
+        self.assertTrue(e.is_payment_notice(SAMPLE_PAYMENT))
+        self.assertEqual(e.parse_paid_rial(SAMPLE_PAYMENT), 2_000_000)
+        self.assertEqual(e.extract_tracking_code(SAMPLE_PAYMENT), "a3a2d62af6")
+        self.assertEqual(e.dedupe_key(SAMPLE_PAYMENT, 2_000_000), "track:a3a2d62af6")
+
+    def test_balance_and_product_price_are_ignored(self):
+        only_balance = "موجودی فعلی کاربر : 0 تومان\nنام محصول : پاشا (200 هزارتومان)"
+        self.assertIsNone(e.parse_paid_rial(only_balance))
+        self.assertFalse(e.is_payment_notice("سلام، موجودی فعلی کاربر : 0 تومان"))
+
+    def test_persian_digits_and_separator(self):
+        text = "یک پرداخت جدید انجام شده است\nکد پیگیری پرداخت: a3a2d62af6\nمبلغ پرداختی: ۲۰۰٬۰۰۰ تومان"
+        self.assertEqual(e.parse_paid_rial(text), 2_000_000)
+        self.assertEqual(e.extract_tracking_code(text), "a3a2d62af6")
+
+    def test_approve_button_is_exact(self):
+        self.assertTrue(e.button_is_approve("✅ تایید پرداخت"))
+        self.assertTrue(e.button_is_approve("تایید پرداخت", "تایید پرداخت"))
+        self.assertFalse(e.button_is_approve("❌ رد پرداخت"))
+        self.assertFalse(e.button_is_approve("⭕ بلاک کردن کاربر"))
+        self.assertFalse(e.button_is_approve("⭕ اضافه کردن دستی موجودی"))
+        self.assertFalse(e.button_is_approve("✅ تایید"))
+
+    def test_custom_trigger(self):
+        self.assertFalse(e.is_payment_notice("سفارش جدید 10 تومان", ["یک پرداخت جدید انجام شده است"]))
+        self.assertTrue(e.is_payment_notice(SAMPLE_PAYMENT, ["خرید سرویس جدید"]))
+
+    def test_photo_window(self):
+        self.assertEqual(e.bind_receipt_photo(10, 20), "before")
+        self.assertEqual(e.bind_receipt_photo(30, 20), "after")
+        self.assertIsNone(e.bind_receipt_photo(0, 200))
+        self.assertIsNone(e.bind_receipt_photo(None, 20))
+
+
 class TrackingDedupe(unittest.TestCase):
     def test_tracking_code_preferred(self):
         text = "سفارش جدید\nمبلغ 12,000 تومان\nکد پیگیری پرداخت: AB12-99"
