@@ -42,6 +42,7 @@ class MainActivity : BaseActivity() {
     private lateinit var tvStatus: TextView
     private lateinit var statusDot: View
     private lateinit var tvConnTelegram: TextView
+    private lateinit var tvConnBale: TextView
     private lateinit var tvConnSms: TextView
     private lateinit var tvConnBots: TextView
     private lateinit var tvConnCards: TextView
@@ -106,6 +107,7 @@ class MainActivity : BaseActivity() {
         tvStatus = findViewById(R.id.tvStatus)
         statusDot = findViewById(R.id.statusDot)
         tvConnTelegram = findViewById(R.id.tvConnTelegram)
+        tvConnBale = findViewById(R.id.tvConnBale)
         tvConnSms = findViewById(R.id.tvConnSms)
         tvConnBots = findViewById(R.id.tvConnBots)
         tvConnCards = findViewById(R.id.tvConnCards)
@@ -238,12 +240,30 @@ class MainActivity : BaseActivity() {
 
     private fun startGateway() {
         val prefs = getSharedPreferences("ViraPayPrefs", Context.MODE_PRIVATE)
+        val tgEnabled = prefs.getBoolean("telegram_enabled", true)
+        val baleEnabled = prefs.getBoolean("bale_enabled", false)
         val sessionFile = java.io.File(filesDir, "virapay_session.session")
         val isAuth = prefs.getBoolean("telegram_authorized", false)
         val hasSession = sessionFile.exists() && sessionFile.length() > 0 && isAuth
-        if (!hasSession) {
-            toast(R.string.need_telegram)
-            startActivity(Intent(this, TelegramActivity::class.java))
+        val tgReady = tgEnabled && hasSession
+        val baleToken = prefs.getString("bale_token", "").orEmpty()
+        val baleChat = prefs.getString("bale_chat_id", "").orEmpty()
+        val baleReady = baleEnabled && baleToken.isNotBlank() && baleChat.isNotBlank()
+        if (!tgReady && !baleReady) {
+            when {
+                baleEnabled && !tgEnabled -> {
+                    toast(R.string.need_bale)
+                    startActivity(Intent(this, BaleActivity::class.java))
+                }
+                tgEnabled && !baleReady -> {
+                    toast(R.string.need_telegram)
+                    startActivity(Intent(this, TelegramActivity::class.java))
+                }
+                else -> {
+                    toast(R.string.need_channel)
+                    startActivity(Intent(this, SettingsActivity::class.java))
+                }
+            }
             return
         }
         val bots = Store.bots(this)
@@ -305,14 +325,16 @@ class MainActivity : BaseActivity() {
     }
 
     private fun renderConnection() {
-        val (tgText, tgColor) = when (GatewayService.connection) {
-            "connected" -> R.string.conn_connected to R.color.vp_success
-            "connecting" -> R.string.conn_connecting to R.color.vp_gold
-            "error" -> R.string.conn_error to R.color.vp_error
-            else -> R.string.conn_off to R.color.vp_text_secondary
-        }
-        tvConnTelegram.setText(tgText)
-        tvConnTelegram.setTextColor(ContextCompat.getColor(this, tgColor))
+        val prefs = getSharedPreferences("ViraPayPrefs", Context.MODE_PRIVATE)
+        val running = GatewayService.running
+        paintChannel(
+            tvConnTelegram,
+            if (running) GatewayService.telegramConnection else stoppedTelegram(prefs)
+        )
+        paintChannel(
+            tvConnBale,
+            if (running) GatewayService.baleConnection else stoppedBale(prefs)
+        )
 
         val sms = hasSmsPermission()
         tvConnSms.setText(if (sms) R.string.sms_granted else R.string.sms_missing)
@@ -329,6 +351,34 @@ class MainActivity : BaseActivity() {
         } else {
             rowLicense.visibility = View.GONE
         }
+    }
+
+    private fun stoppedTelegram(prefs: android.content.SharedPreferences): String {
+        if (!prefs.getBoolean("telegram_enabled", true)) return "disabled"
+        val session = java.io.File(filesDir, "virapay_session.session")
+        val ready = prefs.getBoolean("telegram_authorized", false) && session.exists() && session.length() > 0
+        return if (ready) "ready" else "off"
+    }
+
+    private fun stoppedBale(prefs: android.content.SharedPreferences): String {
+        if (!prefs.getBoolean("bale_enabled", false)) return "disabled"
+        val token = prefs.getString("bale_token", "").orEmpty()
+        val chat = prefs.getString("bale_chat_id", "").orEmpty()
+        return if (token.isNotBlank() && chat.isNotBlank()) "ready" else "unconfigured"
+    }
+
+    private fun paintChannel(view: TextView, state: String) {
+        val (text, color) = when (state) {
+            "connected" -> R.string.conn_connected to R.color.vp_success
+            "ready" -> R.string.conn_ready to R.color.vp_success
+            "connecting" -> R.string.conn_connecting to R.color.vp_gold
+            "error" -> R.string.conn_error to R.color.vp_error
+            "disabled" -> R.string.conn_disabled to R.color.vp_text_secondary
+            "unconfigured" -> R.string.conn_unconfigured to R.color.vp_gold
+            else -> R.string.conn_off to R.color.vp_text_secondary
+        }
+        view.setText(text)
+        view.setTextColor(ContextCompat.getColor(this, color))
     }
 
     private fun renderStats() {

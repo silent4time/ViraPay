@@ -34,6 +34,11 @@
             android:exported="false" />
 
         <activity
+            android:name=".BaleActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
             android:name=".BotsActivity"
             android:exported="false" />
 

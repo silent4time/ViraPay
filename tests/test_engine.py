@@ -1,5 +1,5 @@
 """Run:  python3 -m unittest discover -s tests -v   (no Android or Telegram needed)"""
-import json, os, sys, tempfile, time, types, unittest
+import json, os, sys, tempfile, time, types, unittest, urllib.error
 
 # stub telethon so the engine module can be imported on a normal PC
 for name in ("telethon", "telethon.errors"):
@@ -88,6 +88,167 @@ class SmsMatching(unittest.TestCase):
         act = FakeActivity([sms("2,500,000 ریال واریز شد", sender="Saman")])
         hit = [c["number"] for c in cards if e.check_bank_sms(act, 2500000, c["sender"], c["rule"])[0]]
         self.assertEqual(hit, ["6219000000002222"])
+
+
+class ChannelOrLogic(unittest.TestCase):
+    def test_either_channel_approves(self):
+        self.assertTrue(e.combine_channel_approvals([
+            {"channel": "telegram", "configured": True, "reachable": False, "approved": False},
+            {"channel": "bale", "configured": True, "reachable": True, "approved": True},
+        ]))
+        self.assertTrue(e.combine_channel_approvals([
+            {"channel": "telegram", "configured": True, "reachable": True, "approved": True},
+            {"channel": "bale", "configured": True, "reachable": False, "approved": False},
+        ]))
+
+    def test_unconfigured_does_not_block(self):
+        self.assertTrue(e.combine_channel_approvals([
+            {"channel": "telegram", "configured": False, "reachable": False, "approved": False},
+            {"channel": "bale", "configured": True, "reachable": True, "approved": True},
+        ]))
+        self.assertFalse(e.combine_channel_approvals([
+            {"channel": "telegram", "configured": False, "reachable": False, "approved": False},
+            {"channel": "bale", "configured": False, "reachable": False, "approved": False},
+        ]))
+
+    def test_unreachable_does_not_veto(self):
+        self.assertFalse(e.combine_channel_approvals([
+            {"channel": "telegram", "configured": True, "reachable": False, "approved": False},
+            {"channel": "bale", "configured": True, "reachable": True, "approved": False, "pending": True},
+        ]))
+        self.assertTrue(e.channel_still_pending([
+            {"channel": "telegram", "configured": True, "reachable": False, "approved": False},
+            {"channel": "bale", "configured": True, "reachable": True, "approved": False, "pending": True},
+        ]))
+
+    def test_both_fail(self):
+        self.assertFalse(e.combine_channel_approvals([
+            {"channel": "telegram", "configured": True, "reachable": True, "approved": False},
+            {"channel": "bale", "configured": True, "reachable": True, "approved": False},
+        ]))
+
+
+class BaleParsing(unittest.TestCase):
+    def test_parse_message_and_callback(self):
+        view = e.parse_bale_update({
+            "update_id": 3,
+            "message": {
+                "message_id": 9,
+                "from": {"id": 50, "username": "ShopBot"},
+                "chat": {"id": 77},
+                "text": "آیا سند واریزی فوق مورد تایید است",
+                "reply_markup": {"inline_keyboard": [[{"text": "تایید", "callback_data": "ok"}]]},
+            },
+        })
+        self.assertEqual(view["chat_id"], "77")
+        self.assertEqual(view["username"], "ShopBot")
+        self.assertEqual(view["approve_label"], "تایید")
+        self.assertTrue(e.is_confirm_text(view["text"]))
+
+        cb = e.parse_bale_update({
+            "update_id": 4,
+            "callback_query": {
+                "id": "abc",
+                "data": "تایید واریز",
+                "from": {"id": 1, "username": "admin"},
+                "message": {"message_id": 9, "chat": {"id": -100}, "text": "سفارش"},
+            },
+        })
+        self.assertEqual(cb["callback_id"], "abc")
+        self.assertIn("تایید واریز", cb["text"])
+        self.assertEqual(cb["chat_id"], "-100")
+
+    def test_chat_filter_and_bot_match(self):
+        self.assertTrue(e.same_chat("-100", "-100"))
+        self.assertTrue(e.same_chat("@Shop", "shop"))
+        self.assertFalse(e.same_chat("1", "2"))
+        bots = {
+            "shopbot": {"id": "b1", "bot_id": "50", "username": "shopbot"},
+            "other": {"id": "b2", "bot_id": "9", "username": "other"},
+        }
+        self.assertEqual(e.match_bot(bots, "ShopBot", "", "")["id"], "b1")
+        self.assertEqual(e.match_bot(bots, "", "9", "")["id"], "b2")
+        self.assertEqual(e.match_bot(bots, "", "", "see @other")["id"], "b2")
+        self.assertIsNone(e.match_bot(bots, "nope", "3", "hello"))
+
+    def test_order_text(self):
+        self.assertTrue(e.is_order_text("سفارش جدید\nمبلغ 12,000 تومان"))
+        self.assertFalse(e.is_order_text("سلام"))
+        self.assertEqual(e._extract_order_rial("به مبلغ 12,000 تومان"), 120000)
+
+
+class BaleClientTests(unittest.TestCase):
+    def test_failover_when_primary_unreachable(self):
+        calls = []
+
+        def urlopen(req, timeout=0):
+            calls.append(req.full_url)
+            if "tapi.bale.ai" in req.full_url:
+                raise urllib.error.URLError("down")
+            return _Resp('{"ok": true, "result": {"id": 7, "username": "vpbot"}}')
+
+        client = e.BaleClient("TOKEN", urlopen=urlopen)
+        me = client.call("getMe")
+        self.assertEqual(me["username"], "vpbot")
+        self.assertTrue(any("api.bale.ai" in u for u in calls))
+        # next call stays on the host that worked
+        calls.clear()
+        client.call("getMe")
+        self.assertTrue(calls and calls[0].startswith("https://api.bale.ai/"))
+
+    def test_api_error_does_not_look_like_success(self):
+        def urlopen(req, timeout=0):
+            raise urllib.error.HTTPError(req.full_url, 403, "Forbidden", hdrs=None, fp=_Body(b'{"ok": false, "description": "Token not found"}'))
+
+        client = e.BaleClient("bad", urlopen=urlopen)
+        with self.assertRaises(e.BaleApiError):
+            client.call("getMe")
+
+    def test_approve_uses_button_label(self):
+        sent = []
+
+        class C:
+            configured = True
+
+            def call(self, method, params=None, timeout=20):
+                sent.append((method, params))
+                return True
+
+        e._bale_send_approval(C(), {
+            "chat_id": "-42",
+            "message_id": 3,
+            "callback_id": "c1",
+            "approve_label": "تایید",
+        })
+        methods = [m for m, _ in sent]
+        self.assertIn("answerCallbackQuery", methods)
+        self.assertIn("sendMessage", methods)
+        msg = [p for m, p in sent if m == "sendMessage"][0]
+        self.assertEqual(msg["chat_id"], -42)
+        self.assertEqual(msg["text"], "تایید")
+        self.assertEqual(msg["reply_to_message_id"], 3)
+
+
+class _Body:
+    def __init__(self, data):
+        self._data = data
+
+    def read(self):
+        return self._data
+
+
+class _Resp:
+    def __init__(self, text):
+        self._text = text.encode()
+
+    def read(self):
+        return self._text
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
 
 
 if __name__ == "__main__":

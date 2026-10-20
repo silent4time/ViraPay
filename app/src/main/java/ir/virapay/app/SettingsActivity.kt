@@ -35,8 +35,11 @@ class SettingsActivity : BaseActivity() {
 
     private fun render() {
         val items = mutableListOf(
-            Item("🔐", R.string.section_telegram, { getString(R.string.settings_telegram_sub) }) {
+            Item("🔐", R.string.section_telegram, { telegramSubtitle() }) {
                 startActivity(Intent(this, TelegramActivity::class.java))
+            },
+            Item("💬", R.string.section_bale, { baleSubtitle() }) {
+                startActivity(Intent(this, BaleActivity::class.java))
             },
             Item("🤖", R.string.bots_title, { getString(R.string.settings_count_bots, Store.bots(this).size) }) {
                 startActivity(Intent(this, BotsActivity::class.java))
@@ -69,6 +72,25 @@ class SettingsActivity : BaseActivity() {
             llItems.addView(v)
         }
         Fonts.apply(llItems)
+    }
+
+    private fun telegramSubtitle(): String {
+        val prefs = getSharedPreferences("ViraPayPrefs", Context.MODE_PRIVATE)
+        if (!prefs.getBoolean("telegram_enabled", true)) return getString(R.string.channel_disabled)
+        val session = java.io.File(filesDir, "virapay_session.session")
+        val on = prefs.getBoolean("telegram_authorized", false) && session.exists() && session.length() > 0
+        return getString(if (on) R.string.channel_connected else R.string.settings_telegram_sub)
+    }
+
+    private fun baleSubtitle(): String {
+        val prefs = getSharedPreferences("ViraPayPrefs", Context.MODE_PRIVATE)
+        if (!prefs.getBoolean("bale_enabled", false)) return getString(R.string.channel_disabled)
+        val token = prefs.getString("bale_token", "").orEmpty()
+        if (token.isBlank() || prefs.getString("bale_chat_id", "").isNullOrBlank()) {
+            return getString(R.string.bale_need_token)
+        }
+        val user = prefs.getString("bale_bot_username", "").orEmpty()
+        return if (user.isNotBlank()) getString(R.string.bale_ready_user, user) else getString(R.string.bale_ready)
     }
 
     /** PIN: 4 to 6 digits; the current PIN is required to change it. */

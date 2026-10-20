@@ -28,6 +28,13 @@ class GatewayService : Service() {
         /** idle | connecting | connected | error */
         @Volatile
         var connection = "idle"
+
+        /** Per-channel: idle | connecting | connected | error | disabled | unconfigured */
+        @Volatile
+        var telegramConnection = "idle"
+
+        @Volatile
+        var baleConnection = "idle"
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -51,14 +58,39 @@ class GatewayService : Service() {
         val rawApiId = prefs.getString("api_id", "")?.toIntOrNull()
         val apiId = if (rawApiId != null && rawApiId > 0) rawApiId else AppConfig.DEFAULT_API_ID
         val apiHash = prefs.getString("api_hash", "").takeIf { !it.isNullOrBlank() } ?: AppConfig.DEFAULT_API_HASH
-        val config = Store.configJson(this, LicenseManager.maxBots(this), LicenseManager.maxCards(this))
-        if (org.json.JSONObject(config).getJSONArray("bots").length() == 0) {
+        val configObj = org.json.JSONObject(
+            Store.configJson(this, LicenseManager.maxBots(this), LicenseManager.maxCards(this))
+        )
+        val tgEnabled = prefs.getBoolean("telegram_enabled", true)
+        val baleEnabled = prefs.getBoolean("bale_enabled", false)
+        configObj.put(
+            "channels",
+            org.json.JSONObject()
+                .put("telegram", org.json.JSONObject().put("enabled", tgEnabled))
+                .put(
+                    "bale",
+                    org.json.JSONObject()
+                        .put("enabled", baleEnabled)
+                        .put("token", prefs.getString("bale_token", "") ?: "")
+                        .put("chat_id", prefs.getString("bale_chat_id", "") ?: "")
+                )
+        )
+        val config = configObj.toString()
+        if (configObj.getJSONArray("bots").length() == 0) {
             LogBus.append("❌ No bot with a card is defined. / ربات یا کارت تعریف نشده است.")
             stopSelf()
             return START_NOT_STICKY
         }
 
         running = true
+        val baleToken = prefs.getString("bale_token", "").orEmpty()
+        val baleChat = prefs.getString("bale_chat_id", "").orEmpty()
+        telegramConnection = if (tgEnabled) "connecting" else "disabled"
+        baleConnection = when {
+            !baleEnabled -> "disabled"
+            baleToken.isBlank() || baleChat.isBlank() -> "unconfigured"
+            else -> "connecting"
+        }
         connection = "connecting"
         val service = this
         thread {
@@ -72,7 +104,9 @@ class GatewayService : Service() {
                 LogBus.append("❌ Service error: ${e.message}")
             } finally {
                 running = false
-                if (connection != "error") connection = "idle"
+                connection = "idle"
+                telegramConnection = "idle"
+                baleConnection = "idle"
                 LogBus.append("🔴 Gateway stopped. / درگاه متوقف شد.")
                 stopSelf()
             }
@@ -99,6 +133,17 @@ class GatewayService : Service() {
 
     fun setConnection(state: String) {
         connection = state
+    }
+
+    /** Called from Python. One channel failing must not clear the other. */
+    fun setChannelConnection(channel: String, state: String) {
+        if (channel == "bale") baleConnection = state else telegramConnection = state
+        connection = when {
+            telegramConnection == "connected" || baleConnection == "connected" -> "connected"
+            telegramConnection == "connecting" || baleConnection == "connecting" -> "connecting"
+            telegramConnection == "error" || baleConnection == "error" -> "error"
+            else -> "idle"
+        }
     }
 
     fun recordTransaction(bot: String, card: String, rial: Long, ok: Boolean) {

@@ -87,6 +87,12 @@ class TelegramActivity : BaseActivity() {
         btnVerifyCode.setOnClickListener { verifyCode() }
         btnDisconnect.setOnClickListener { confirmDisconnect() }
 
+        val switchTelegram = findViewById<com.google.android.material.switchmaterial.SwitchMaterial>(R.id.switchTelegram)
+        switchTelegram.isChecked = prefs.getBoolean("telegram_enabled", true)
+        switchTelegram.setOnCheckedChangeListener { _, checked ->
+            prefs.edit().putBoolean("telegram_enabled", checked).apply()
+        }
+
         updateSessionStatus()
         checkActiveSessionAsync()
     }
