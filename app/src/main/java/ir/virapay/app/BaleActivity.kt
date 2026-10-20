@@ -13,22 +13,25 @@ import com.google.android.material.switchmaterial.SwitchMaterial
 import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.textfield.TextInputLayout
 import org.json.JSONObject
+import java.io.File
 import kotlin.concurrent.thread
 
-/** Bale bot token and chat id. Runs beside Telegram; either channel can approve a receipt. */
+/** Login to the Bale admin user account (phone + OTP), the account that sees the تایید button. */
 class BaleActivity : BaseActivity() {
 
     private val prefs by lazy { getSharedPreferences("ViraPayPrefs", Context.MODE_PRIVATE) }
-
     private lateinit var switchBale: SwitchMaterial
-    private lateinit var etToken: TextInputEditText
-    private lateinit var etChat: TextInputEditText
-    private lateinit var tilToken: TextInputLayout
-    private lateinit var tilChat: TextInputLayout
+    private lateinit var etPhone: TextInputEditText
+    private lateinit var etCode: TextInputEditText
+    private lateinit var etPassword: TextInputEditText
+    private lateinit var tilPhone: TextInputLayout
+    private lateinit var tilCode: TextInputLayout
     private lateinit var tvStatus: TextView
     private lateinit var tvUser: TextView
     private lateinit var cardStatus: MaterialCardView
-    private lateinit var btnTest: MaterialButton
+    private lateinit var btnDisconnect: MaterialButton
+    private lateinit var btnSend: MaterialButton
+    private lateinit var btnVerify: MaterialButton
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -36,56 +39,43 @@ class BaleActivity : BaseActivity() {
         setupTopBar(R.string.section_bale)
 
         switchBale = findViewById(R.id.switchBale)
-        etToken = findViewById(R.id.etBaleToken)
-        etChat = findViewById(R.id.etBaleChat)
-        tilToken = findViewById(R.id.tilBaleToken)
-        tilChat = findViewById(R.id.tilBaleChat)
+        etPhone = findViewById(R.id.etBalePhone)
+        etCode = findViewById(R.id.etBaleCode)
+        etPassword = findViewById(R.id.etBalePassword)
+        tilPhone = findViewById(R.id.tilBalePhone)
+        tilCode = findViewById(R.id.tilBaleCode)
         tvStatus = findViewById(R.id.tvBaleStatus)
         tvUser = findViewById(R.id.tvBaleUser)
         cardStatus = findViewById(R.id.cardBaleStatus)
-        btnTest = findViewById(R.id.btnBaleTest)
+        btnDisconnect = findViewById(R.id.btnBaleDisconnect)
+        btnSend = findViewById(R.id.btnBaleSend)
+        btnVerify = findViewById(R.id.btnBaleVerify)
 
         switchBale.isChecked = prefs.getBoolean("bale_enabled", false)
-        etToken.setText(prefs.getString("bale_token", "") ?: "")
-        etChat.setText(prefs.getString("bale_chat_id", "") ?: "")
-        switchBale.setOnCheckedChangeListener { _, _ -> refreshStatus() }
-
-        findViewById<MaterialButton>(R.id.btnBaleSave).setOnClickListener { save(showToast = true) }
-        btnTest.setOnClickListener { testConnection() }
-        refreshStatus()
-    }
-
-    private fun token(): String = etToken.text?.toString()?.trim().orEmpty()
-
-    private fun chatId(): String = Digits.normalize(etChat.text?.toString()?.trim().orEmpty())
-
-    private fun save(showToast: Boolean): Boolean {
-        val enabled = switchBale.isChecked
-        val token = token()
-        val chat = chatId()
-        if (enabled && (token.isEmpty() || chat.isEmpty())) {
-            if (token.isEmpty()) tilToken.error = getString(R.string.bale_fill) else tilToken.error = null
-            if (chat.isEmpty()) tilChat.error = getString(R.string.bale_fill) else tilChat.error = null
-            toast(R.string.bale_fill)
-            return false
+        etPhone.setText(prefs.getString("bale_phone", "") ?: "")
+        switchBale.setOnCheckedChangeListener { _, checked ->
+            prefs.edit().putBoolean("bale_enabled", checked).apply()
+            refreshStatus()
         }
-        tilToken.error = null
-        tilChat.error = null
-        prefs.edit()
-            .putBoolean("bale_enabled", enabled)
-            .putString("bale_token", token)
-            .putString("bale_chat_id", chat)
-            .apply()
+        btnSend.setOnClickListener { sendCode() }
+        btnVerify.setOnClickListener { verifyCode() }
+        btnDisconnect.setOnClickListener {
+            File(filesDir, "bale_admin.session").delete()
+            prefs.edit().putString("bale_user_name", "").putString("bale_user_id", "").apply()
+            refreshStatus()
+            toast("اتصال بله قطع شد")
+        }
         refreshStatus()
-        if (showToast) toast(R.string.bale_saved_toast)
-        return true
     }
+
+    private fun phone(): String = Digits.normalize(etPhone.text?.toString()?.trim().orEmpty())
+
+    private fun sessionFile() = File(filesDir, "bale_admin.session")
 
     private fun refreshStatus() {
         val enabled = switchBale.isChecked
-        val ready = token().isNotEmpty() && chatId().isNotEmpty()
-        val user = prefs.getString("bale_bot_username", "").orEmpty()
-        val name = prefs.getString("bale_bot_name", "").orEmpty()
+        val ready = sessionFile().let { it.exists() && it.length() > 0 }
+        val name = prefs.getString("bale_user_name", "").orEmpty()
         when {
             !enabled -> {
                 tvStatus.setText(R.string.bale_status_off)
@@ -93,6 +83,7 @@ class BaleActivity : BaseActivity() {
                 cardStatus.strokeColor = Color.parseColor("#E2E8F0")
                 cardStatus.setCardBackgroundColor(Color.parseColor("#FFFFFF"))
                 tvUser.visibility = View.GONE
+                btnDisconnect.visibility = View.GONE
             }
             !ready -> {
                 tvStatus.setText(R.string.bale_status_need)
@@ -100,61 +91,92 @@ class BaleActivity : BaseActivity() {
                 cardStatus.strokeColor = Color.parseColor("#E2E8F0")
                 cardStatus.setCardBackgroundColor(Color.parseColor("#FFFFFF"))
                 tvUser.visibility = View.GONE
+                btnDisconnect.visibility = View.GONE
             }
             else -> {
                 tvStatus.setText(R.string.bale_status_saved)
                 tvStatus.setTextColor(Color.parseColor("#047857"))
                 cardStatus.strokeColor = Color.parseColor("#10B981")
                 cardStatus.setCardBackgroundColor(Color.parseColor("#ECFDF5"))
-                if (user.isNotBlank() || name.isNotBlank()) {
-                    tvUser.visibility = View.VISIBLE
-                    val handle = if (user.isNotBlank()) "@$user" else ""
-                    tvUser.text = listOf(name, handle).filter { it.isNotBlank() }.joinToString(" ")
-                    tvUser.setTextColor(Color.parseColor("#065F46"))
-                } else {
-                    tvUser.visibility = View.GONE
-                }
+                tvUser.visibility = if (name.isBlank()) View.GONE else View.VISIBLE
+                tvUser.text = name
+                tvUser.setTextColor(Color.parseColor("#065F46"))
+                btnDisconnect.visibility = View.VISIBLE
             }
         }
     }
 
-    private fun testConnection() {
-        if (!save(showToast = false)) return
-        val token = token()
-        if (token.isEmpty()) {
-            toast(R.string.bale_fill)
+    private fun ensurePython() {
+        if (!Python.isStarted()) Python.start(AndroidPlatform(applicationContext))
+    }
+
+    private fun sendCode() {
+        val phone = phone()
+        if (phone.isEmpty()) {
+            tilPhone.error = getString(R.string.bale_fill)
             return
         }
-        btnTest.isEnabled = false
-        btnTest.setText(R.string.bale_testing)
+        tilPhone.error = null
+        prefs.edit().putString("bale_phone", phone).putBoolean("bale_enabled", switchBale.isChecked).apply()
+        btnSend.isEnabled = false
+        btnSend.setText(R.string.bale_testing)
+        val dir = filesDir.absolutePath
         thread {
             val result = try {
-                if (!Python.isStarted()) Python.start(AndroidPlatform(applicationContext))
-                Python.getInstance().getModule("virapay_engine").callAttr("bale_check_token", token).toString()
+                ensurePython()
+                Python.getInstance().getModule("bale_account").callAttr("send_login_code", dir, phone).toString()
             } catch (e: Exception) {
-                JSONObject().put("ok", false).put("message", e.message ?: "خطا").toString()
+                JSONObject().put("status", "error").put("message", e.message ?: "خطا").toString()
             }
             runOnUiThread {
-                btnTest.isEnabled = true
-                btnTest.setText(R.string.bale_test)
-                try {
-                    val json = JSONObject(result)
-                    if (json.optBoolean("ok")) {
-                        val user = json.optString("username")
+                btnSend.isEnabled = true
+                btnSend.setText(R.string.bale_send_code)
+                val json = JSONObject(result)
+                val message = json.optString("message")
+                if (json.optString("status") == "code_sent") toast("📩 $message") else toast("❌ $message")
+            }
+        }
+    }
+
+    private fun verifyCode() {
+        val code = Digits.normalize(etCode.text?.toString()?.trim().orEmpty())
+        if (code.isEmpty()) {
+            tilCode.error = getString(R.string.bale_fill_code)
+            return
+        }
+        tilCode.error = null
+        btnVerify.isEnabled = false
+        btnVerify.setText(R.string.bale_testing)
+        val dir = filesDir.absolutePath
+        val password = etPassword.text?.toString()?.trim().orEmpty()
+        thread {
+            val result = try {
+                ensurePython()
+                Python.getInstance().getModule("bale_account")
+                    .callAttr("verify_login_code", dir, code, password).toString()
+            } catch (e: Exception) {
+                JSONObject().put("status", "error").put("message", e.message ?: "خطا").toString()
+            }
+            runOnUiThread {
+                btnVerify.isEnabled = true
+                btnVerify.setText(R.string.bale_verify)
+                val json = JSONObject(result)
+                when (json.optString("status")) {
+                    "success" -> {
                         val name = json.optString("name")
+                        val username = json.optString("username")
+                        val shown = if (username.isNotBlank()) "@$username" else name
                         prefs.edit()
-                            .putString("bale_bot_username", user)
-                            .putString("bale_bot_name", name)
+                            .putBoolean("bale_enabled", true)
+                            .putString("bale_user_name", shown)
+                            .putString("bale_user_id", json.optString("id"))
                             .apply()
+                        switchBale.isChecked = true
                         refreshStatus()
-                        toast("✅ " + (if (user.isNotBlank()) "@$user" else name))
-                    } else {
-                        prefs.edit().putString("bale_bot_username", "").putString("bale_bot_name", "").apply()
-                        refreshStatus()
-                        toast("❌ " + json.optString("message"))
+                        toast("✅ $shown")
                     }
-                } catch (_: Exception) {
-                    toast(result)
+                    "2fa_needed" -> toast("🔐 " + json.optString("message"))
+                    else -> toast("❌ " + json.optString("message"))
                 }
             }
         }

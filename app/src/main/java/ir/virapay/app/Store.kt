@@ -83,7 +83,9 @@ object Store {
             }
             botsArr.put(
                 JSONObject().put("id", bot.id).put("bot_id", bot.botId)
-                    .put("username", bot.username).put("admin", bot.admin).put("cards", cardsArr)
+                    .put("username", bot.username).put("admin", bot.admin)
+                    .put("bale_bot_id", bot.baleBotId).put("bale_username", bot.baleUsername)
+                    .put("prefer", bot.prefer).put("cards", cardsArr)
             )
         }
         return JSONObject().put("bots", botsArr).toString()

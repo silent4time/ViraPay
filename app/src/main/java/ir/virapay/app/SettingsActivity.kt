@@ -85,11 +85,9 @@ class SettingsActivity : BaseActivity() {
     private fun baleSubtitle(): String {
         val prefs = getSharedPreferences("ViraPayPrefs", Context.MODE_PRIVATE)
         if (!prefs.getBoolean("bale_enabled", false)) return getString(R.string.channel_disabled)
-        val token = prefs.getString("bale_token", "").orEmpty()
-        if (token.isBlank() || prefs.getString("bale_chat_id", "").isNullOrBlank()) {
-            return getString(R.string.bale_need_token)
-        }
-        val user = prefs.getString("bale_bot_username", "").orEmpty()
+        val session = java.io.File(filesDir, "bale_admin.session")
+        if (!session.exists() || session.length() == 0L) return getString(R.string.bale_need_token)
+        val user = prefs.getString("bale_user_name", "").orEmpty()
         return if (user.isNotBlank()) getString(R.string.bale_ready_user, user) else getString(R.string.bale_ready)
     }
 

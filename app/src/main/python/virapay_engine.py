@@ -17,6 +17,7 @@ _phone_code_hash = None
 _used_sms_ids = set()
 _gw_loop = None
 _gw_client = None
+_bale_user = None
 _stop_requested = False
 
 # Official Bale bot API (Telegram-compatible). tapi.bale.ai is the current host
@@ -277,6 +278,17 @@ class BaleApiError(Exception):
     pass
 
 
+def bale_method_url(base, token, method):
+    """Bale's bot API is https://tapi.bale.ai/bot<token>/method — no slash after bot."""
+    root = (base or "").rstrip("/")
+    tok = (token or "").strip()
+    if tok.lower().startswith("bot") and len(tok) > 3 and tok[3].isdigit():
+        tok = tok[3:]
+    if root.endswith("/bot"):
+        return root + tok + "/" + method
+    return root + "/" + tok + "/" + method
+
+
 class BaleClient:
     """Minimal Telegram-compatible client for the Bale bot API."""
 
@@ -302,7 +314,7 @@ class BaleClient:
                 order.append(base)
         last = None
         for base in order:
-            url = base.rstrip("/") + "/" + self.token + "/" + method
+            url = bale_method_url(base, self.token, method)
             req = urllib.request.Request(
                 url,
                 data=payload,
@@ -592,16 +604,19 @@ def verify_login_code(work_dir, api_id=None, api_hash=None, phone=None, code_inp
 # -------------------------------------------------------------------- gateway
 
 def stop_gateway():
-    """Called by the Android service on stop: ends both the Telegram and Bale loops."""
+    """Called by the Android service on stop: ends both the Telegram and Bale user sessions."""
     global _stop_requested
     _stop_requested = True
-    loop, client = _gw_loop, _gw_client
-    if loop is None or client is None:
-        return
+    loop, client, bale_user = _gw_loop, _gw_client, _bale_user
 
     async def _stop():
-        await client.disconnect()
+        if client is not None:
+            await client.disconnect()
+        if bale_user is not None:
+            await bale_user.stop()
 
+    if loop is None:
+        return
     try:
         asyncio.run_coroutine_threadsafe(_stop(), loop)
     except Exception:
@@ -723,30 +738,143 @@ def _set_channel(activity, name, state):
             pass
 
 
+_TRACK_PATTERNS = (
+    r"کد\s*پیگیری\s*پرداخت\s*[:：\-]?\s*([0-9A-Za-z][0-9A-Za-z\-]{3,})",
+    r"کد\s*پیگیری\s*[:：\-]?\s*([0-9A-Za-z][0-9A-Za-z\-]{3,})",
+)
+
+
+def extract_tracking_code(text):
+    """Shared payment tracking code (کد پیگیری پرداخت) present on both platforms."""
+    norm = _normalize(text)
+    for pat in _TRACK_PATTERNS:
+        m = re.search(pat, norm)
+        if m:
+            return m.group(1)
+    return None
+
+
+def dedupe_key(text, rial=None, now=None):
+    """Prefer the tracking code. Fall back to amount plus a 10-minute bucket."""
+    code = extract_tracking_code(text)
+    if code:
+        return "track:" + code
+    if not rial:
+        return None
+    bucket = int((now if now is not None else time.time()) // 600)
+    return "amt:%s:%s" % (int(rial), bucket)
+
+
+class ApprovalLedger:
+    """Persistent lock so one receipt is approved, and its SMS consumed, only once."""
+
+    def __init__(self, work_dir):
+        self.path = os.path.join(work_dir, "approved_keys.json")
+        self._data = {}
+        self._load()
+
+    def _load(self):
+        try:
+            with open(self.path, encoding="utf-8") as f:
+                raw = json.load(f)
+            if isinstance(raw, dict):
+                self._data = {
+                    k: v for k, v in raw.items()
+                    if isinstance(v, dict) and v.get("status") == "done"
+                }
+        except Exception:
+            self._data = {}
+
+    def _save(self):
+        try:
+            done = {k: v for k, v in self._data.items() if v.get("status") == "done"}
+            pending = {k: v for k, v in self._data.items() if v.get("status") == "pending"}
+            with open(self.path, "w", encoding="utf-8") as f:
+                json.dump({**done, **pending}, f)
+        except Exception:
+            pass
+
+    def status(self, key):
+        row = self._data.get(key) or {}
+        return row.get("status")
+
+    def begin(self, key, side):
+        row = self._data.get(key)
+        if row and row.get("status") in ("pending", "done"):
+            return False
+        self._data[key] = {"status": "pending", "side": side}
+        self._save()
+        return True
+
+    def finish(self, key):
+        row = self._data.get(key)
+        if not row:
+            return
+        row["status"] = "done"
+        self._save()
+
+    def release(self, key):
+        row = self._data.get(key)
+        if row and row.get("status") == "pending":
+            self._data.pop(key, None)
+            self._save()
+
+
+def iter_inline_buttons(obj):
+    """Yield (label, callback_data) from a Bale message payload."""
+    if isinstance(obj, dict):
+        text = obj.get("text")
+        cb = obj.get("callback_data", obj.get("callbackData"))
+        if isinstance(text, str) and cb is not None:
+            data = cb.get("value") if isinstance(cb, dict) else cb
+            if isinstance(data, str) and data:
+                yield text, data
+        for value in obj.values():
+            yield from iter_inline_buttons(value)
+    elif isinstance(obj, list):
+        for value in obj:
+            yield from iter_inline_buttons(value)
+
+
+def bale_visible_text(message):
+    parts = []
+    content = getattr(message, "content", None) or getattr(message, "text", None) or ""
+    if content:
+        parts.append(str(content))
+    raw = getattr(message, "raw", None) or {}
+    msg = raw.get("message") or {}
+    tmpl = msg.get("template_message") or msg.get("templateMessage") or {}
+    general = tmpl.get("general_message") or tmpl.get("generalMessage") or {}
+    text_m = general.get("text_message") or general.get("textMessage") or {}
+    if text_m.get("text"):
+        parts.append(str(text_m["text"]))
+    doc = msg.get("document_message") or msg.get("documentMessage") or {}
+    cap = doc.get("caption") or {}
+    if isinstance(cap, dict) and cap.get("text"):
+        parts.append(str(cap["text"]))
+    return "\n".join(parts)
+
+
+def bale_has_file(message):
+    raw = getattr(message, "raw", None) or {}
+    msg = raw.get("message") or {}
+    return any(k in msg for k in ("document_message", "documentMessage"))
+
+
 def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
     """
-    config_json = {
-      "bots": [{"id","bot_id","username","admin","cards": [...]}],
-      "channels": {
-        "telegram": {"enabled": true},
-        "bale": {"enabled": false, "token": "", "chat_id": ""}
-      }
-    }
-    Telegram (user session) and Bale (bot API) run together.
-    A receipt is approved when EITHER channel confirms it.
+    Telegram: Telethon user session of the admin.
+    Bale: balenova user session of the admin (phone OTP), not the bot API.
+    One shop links both bots and shares cards. A tracking code is approved once.
     """
-    global _gw_loop, _gw_client, _stop_requested
+    global _gw_loop, _gw_client, _bale_user, _stop_requested
     _stop_requested = False
     cfg = json.loads(config_json)
     channels = cfg.get("channels") or {}
     tg_cfg = channels.get("telegram") or {}
     bale_cfg = channels.get("bale") or {}
-    # Missing key keeps the historical behaviour: Telegram on.
     tg_enabled = bool(tg_cfg.get("enabled", True))
     bale_enabled = bool(bale_cfg.get("enabled", False))
-    bale_token = (bale_cfg.get("token") or "").strip()
-    bale_chat = (bale_cfg.get("chat_id") or "").strip()
-    bale_client = BaleClient(bale_token) if (bale_enabled and bale_token and bale_chat) else None
 
     aid, ahash = _resolve_credentials(api_id, api_hash)
     loop = asyncio.new_event_loop()
@@ -755,125 +883,160 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
     client = TelegramClient(session_path, aid, ahash, loop=loop) if tg_enabled else None
     _gw_loop, _gw_client = loop, client
     _load_used(work_dir)
+    ledger = ApprovalLedger(work_dir)
 
-    bots = {}
+    shops = []
+    tg_index = {}
     for b in cfg.get("bots", []):
-        uname = (b.get("username") or "").strip().lstrip("@").lower()
         cards = []
         for c in b.get("cards", []):
             number = (c.get("number") or "").strip()
             sender = (c.get("sender") or "").strip()
-            if number and sender:  # an empty sender hint would match every SMS
+            if number and sender:
                 cards.append({
                     "number": number,
                     "sender": sender,
                     "rule": build_rule(c.get("sample", "")),
                 })
-        if uname and cards:
-            bots[uname] = {
-                "id": b.get("id"),
-                "bot_id": str(b.get("bot_id") or ""),
-                "username": uname,
-                "admin": (b.get("admin") or "").lstrip("@"),
-                "cards": cards
-            }
+        tg_name = (b.get("username") or "").strip().lstrip("@").lower()
+        bale_name = (b.get("bale_username") or "").strip().lstrip("@").lower()
+        if not cards or not (tg_name or bale_name):
+            continue
+        label_bits = []
+        if tg_name:
+            label_bits.append("@" + tg_name)
+        if bale_name:
+            label_bits.append("بله @" + bale_name)
+        shop = {
+            "id": b.get("id"),
+            "tg": tg_name,
+            "tg_id": str(b.get("bot_id") or ""),
+            "bale": bale_name,
+            "bale_id": str(b.get("bale_bot_id") or ""),
+            "admin": (b.get("admin") or "").lstrip("@"),
+            "prefer": (b.get("prefer") or "first").lower(),
+            "cards": cards,
+            "label": " / ".join(label_bits) or str(b.get("id")),
+        }
+        shops.append(shop)
+        if tg_name:
+            tg_index[tg_name] = shop
 
-    orders_state = {}
+    orders = {}
 
-    async def _verify(bot, channel_name, store_prompt):
-        order = orders_state.get(bot["id"])
+    def _open_for(shop):
+        return [o for o in orders.values() if o["shop"]["id"] == shop["id"] and not o.get("done")]
+
+    def _touch(shop, text, side, prompt, confirm):
+        rial = _extract_order_rial(text) if ("تومان" in (text or "") or "ریال" in (text or "")) else None
+        code = extract_tracking_code(text)
+        if code:
+            key = "track:" + code
+        elif confirm and len(_open_for(shop)) == 1:
+            key = _open_for(shop)[0]["key"]
+        else:
+            key = dedupe_key(text, rial)
+        if not key:
+            return None
+        if ledger.status(key) == "done":
+            activity.appendLog("ℹ️ %s: کد پیگیری قبلاً تأیید شده" % shop["label"])
+            return None
+        order = orders.get(key)
         if order is None or order.get("done"):
+            order = {"key": key, "shop": shop, "rial": rial, "prompts": {}, "done": False}
+            orders[key] = order
+            if is_order_text(text) and rial:
+                activity.appendLog("🔔 %s: سفارش %s" % (shop["label"], key))
+        if rial and not order.get("rial"):
+            order["rial"] = rial
+        if prompt is not None:
+            order["prompts"][side] = prompt
+        return order
+
+    async def _click_side(side, order):
+        if side == "telegram":
+            event = order["prompts"].get("telegram")
+            if event is None or not getattr(event, "buttons", None):
+                return False
+            await _click_approve(event)
+            return True
+        message = order["prompts"].get("bale")
+        if message is None:
+            return False
+        import bale_account
+        return await bale_account.click_approve(message)
+
+    async def _verify(shop, key, side):
+        order = orders.get(key)
+        if order is None or order.get("done") or ledger.status(key) == "done":
             return
-        store_prompt(order)
-        if order.get("checking"):
+        prefer = shop.get("prefer") or "first"
+        if prefer in ("telegram", "bale") and prefer != side:
+            await asyncio.sleep(3)
+            if _stop_requested or ledger.status(key) == "done":
+                activity.appendLog("ℹ️ %s: تأیید به سکوی ترجیحی سپرده شد" % shop["label"])
+                return
+        rial = order.get("rial")
+        if not rial:
+            activity.appendLog("⚠️ %s: مبلغ سفارش در پیام پیدا نشد" % shop["label"])
             return
-        order["checking"] = True
-        uname = bot["username"]
-        rial = order["rial"]
-        try:
-            # Give the other configured channel a moment to deliver the same prompt
-            # so both can be asked. A missing channel must not delay the one we have.
-            if (tg_enabled and client is not None and "telegram" not in order.get("prompts", {})) or (
-                bale_client is not None and "bale" not in order.get("prompts", {})
-            ):
-                await asyncio.sleep(2)
-            activity.appendLog("🔍 @%s: بررسی پیامک %s ریال / checking SMS" % (uname, f"{rial:,}"))
-            saw = None
-            logged_sms = False
-            for _attempt in range(6):
-                if _stop_requested or order.get("done"):
-                    return
-                matched = None
-                for card in bot["cards"]:
-                    ok, _body, sms_id = match_bank_sms(activity, rial, card["sender"], card["rule"])
-                    if ok:
-                        matched = (card, sms_id)
-                        break
-                if matched:
-                    card, sms_id = matched
-                    saw = (card, sms_id)
-                    if not logged_sms:
-                        activity.appendLog("✅ @%s: پیامک کارت ••••%s تایید شد / SMS verified" % (uname, card["number"][-4:]))
-                        logged_sms = True
-                    results = await _approve_both(order, tg_enabled and client is not None, bale_client)
-                    for r in results:
-                        if r.get("error"):
-                            activity.appendLog("⚠️ %s در دسترس نیست و نادیده گرفته شد: %s" % (r["channel"], r["error"]))
-                    if combine_channel_approvals(results):
-                        consume_sms(work_dir, sms_id)
-                        via = [r["channel"] for r in results if r.get("approved") and r.get("configured") and r.get("reachable") is not False]
-                        activity.appendLog("🎉 @%s: پرداخت تایید شد (%s) / payment confirmed" % (uname, " یا ".join(via) or channel_name))
-                        activity.recordTransaction(uname, card["number"], int(rial), True)
-                        order["done"] = True
-                        orders_state.pop(bot["id"], None)
-                        return
-                    if channel_still_pending(results) or any(r.get("configured") and r.get("reachable") is False for r in results):
-                        await asyncio.sleep(5)
-                        continue
-                    consume_sms(work_dir, sms_id)
-                    activity.appendLog("⏳ @%s: هیچ کانالی رسید را تایید نکرد / no channel approved" % uname)
-                    activity.recordTransaction(uname, card["number"], int(rial), False)
-                    order["done"] = True
-                    orders_state.pop(bot["id"], None)
-                    return
+        activity.appendLog("🔍 %s: بررسی پیامک %s ریال / %s" % (shop["label"], f"{rial:,}", key))
+        for _attempt in range(6):
+            if _stop_requested or order.get("done") or ledger.status(key) == "done":
+                return
+            matched = None
+            for card in shop["cards"]:
+                ok, _body, sms_id = match_bank_sms(activity, rial, card["sender"], card["rule"])
+                if ok:
+                    matched = (card, sms_id)
+                    break
+            if not matched:
                 await asyncio.sleep(10)
-            if saw:
-                card, sms_id = saw
-                consume_sms(work_dir, sms_id)
-                activity.appendLog("⏳ @%s: هیچ کانالی رسید را تایید نکرد / no channel approved" % uname)
-                activity.recordTransaction(uname, card["number"], int(rial), False)
-            else:
-                activity.appendLog("⏳ @%s: پیامک منطبق یافت نشد / SMS timeout" % uname)
-                activity.recordTransaction(uname, "", int(rial), False)
+                continue
+            card, sms_id = matched
+            if not ledger.begin(key, side):
+                activity.appendLog("ℹ️ %s: این رسید فقط یک بار تأیید می‌شود" % shop["label"])
+                return
+            try:
+                clicked = await _click_side(side, order)
+            except Exception as exc:
+                ledger.release(key)
+                activity.appendLog("⚠️ %s: دکمه تأیید زده نشد: %s" % (side, exc))
+                return
+            if not clicked:
+                ledger.release(key)
+                activity.appendLog("⚠️ %s: دکمه تأیید در پیام پیدا نشد" % side)
+                return
+            consume_sms(work_dir, sms_id)
+            ledger.finish(key)
             order["done"] = True
-            orders_state.pop(bot["id"], None)
-        finally:
-            if bot["id"] in orders_state:
-                orders_state[bot["id"]]["checking"] = False
+            activity.appendLog("🎉 %s: پرداخت فقط از %s تأیید شد" % (shop["label"], side))
+            activity.recordTransaction(shop["label"], card["number"], int(rial), True)
+            return
+        activity.appendLog("⏳ %s: پیامک منطبق یافت نشد" % shop["label"])
 
     async def _on_telegram(event):
         try:
             chat = await event.get_chat()
             uname = (getattr(chat, "username", None) or "").lower()
-        except Exception as e:
-            activity.appendLog("⚠️ telegram: %s" % e)
+        except Exception as exc:
+            activity.appendLog("⚠️ telegram: %s" % exc)
             return
-        bot = bots.get(uname)
-        if bot is None:
+        shop = tg_index.get(uname)
+        if shop is None:
             return
-        if bot["bot_id"] and event.sender_id and str(event.sender_id) != bot["bot_id"]:
+        if shop["tg_id"] and event.sender_id and str(event.sender_id) != shop["tg_id"]:
             return
-        msg_text = event.raw_text or ""
-        _remember_order(orders_state, bot, msg_text, activity, "تلگرام")
-        if (event.photo or event.document):
-            _remember_receipt(orders_state, bot, activity, "تلگرام")
-        if is_confirm_text(msg_text) and bot["id"] in orders_state:
-            def _store(order, ev=event):
-                order.setdefault("prompts", {})["telegram"] = ev
-            await _verify(bot, "telegram", _store)
+        text = event.raw_text or ""
+        if event.photo or event.document:
+            activity.appendLog("📸 %s: فیش از تلگرام" % shop["label"])
+        confirm = is_confirm_text(text)
+        order = _touch(shop, text, "telegram", event if confirm else None, confirm)
+        if confirm and order is not None:
+            await _verify(shop, order["key"], "telegram")
 
-    if client is not None and bots:
-        client.add_event_handler(_on_telegram, events.NewMessage(chats=list(bots.keys())))
+    if client is not None and tg_index:
+        client.add_event_handler(_on_telegram, events.NewMessage(chats=list(tg_index.keys())))
 
     async def _telegram_main():
         if client is None:
@@ -886,100 +1049,99 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
             if not await client.is_user_authorized():
                 _tg_state["v"] = "error"
                 _set_channel(activity, "telegram", "error")
-                activity.appendLog("❌ نشست تلگرام معتبر نیست. بله در صورت فعال بودن ادامه می‌دهد. / Telegram session missing; Bale continues if enabled.")
+                activity.appendLog("❌ نشست تلگرام معتبر نیست. بله در صورت ورود ادمین ادامه می‌دهد.")
                 return
             me = await client.get_me()
             my_name = (getattr(me, "username", None) or "").lower()
-            for b in bots.values():
-                if b["admin"] and my_name and b["admin"].lower() != my_name:
-                    activity.appendLog("⚠️ @%s: ادمین @%s با اکانت واردشده (@%s) یکی نیست" % (b["username"], b["admin"], my_name))
+            for shop in shops:
+                if shop["admin"] and my_name and shop["admin"].lower() != my_name:
+                    activity.appendLog("⚠️ %s: ادمین تلگرام @%s با اکانت واردشده (@%s) یکی نیست" % (shop["label"], shop["admin"], my_name))
             _tg_state["v"] = "connected"
             _set_channel(activity, "telegram", "connected")
             activity.appendLog("🟢 تلگرام متصل شد / Telegram connected")
             await client.run_until_disconnected()
-        except Exception as e:
+        except Exception as exc:
             _tg_state["v"] = "error"
             _set_channel(activity, "telegram", "error")
-            activity.appendLog("⚠️ تلگرام در دسترس نیست و کانال دیگر مسدود نشد: %s" % e)
+            activity.appendLog("⚠️ تلگرام در دسترس نیست و بله مسدود نشد: %s" % exc)
         finally:
             if not _stop_requested and _tg_state.get("v") == "connected":
                 _set_channel(activity, "telegram", "error")
                 _tg_state["v"] = "error"
 
+    async def _on_bale(event):
+        message = event.message
+        if getattr(message, "is_outgoing", False):
+            return
+        author = getattr(message, "author", None)
+        chat = getattr(message, "chat", None)
+        uname = (getattr(author, "username", None) or getattr(chat, "username", None) or "").lower().lstrip("@")
+        sender_id = str(getattr(author, "id", "") or "")
+        shop = None
+        for item in shops:
+            if item["bale"] and uname == item["bale"]:
+                shop = item
+                break
+            if item["bale_id"] and sender_id == item["bale_id"]:
+                shop = item
+                break
+        if shop is None:
+            return
+        text = bale_visible_text(message)
+        if bale_has_file(message):
+            activity.appendLog("📸 %s: فیش از بله" % shop["label"])
+        confirm = is_confirm_text(text)
+        order = _touch(shop, text, "bale", message if confirm else None, confirm)
+        if confirm and order is not None:
+            await _verify(shop, order["key"], "bale")
+
     async def _bale_main():
+        global _bale_user
         if not bale_enabled:
             _set_channel(activity, "bale", "disabled")
             return
-        if bale_client is None:
+        import bale_account
+        if not bale_account.has_session(work_dir):
             _set_channel(activity, "bale", "unconfigured")
-            activity.appendLog("⚠️ بله فعال است ولی توکن یا شناسه گفتگو کامل نیست.")
+            activity.appendLog("⚠️ اکانت ادمین بله وارد نشده است.")
             return
+        try:
+            from bale.events import NewMessage as BaleNewMessage
+        except Exception as exc:
+            _set_channel(activity, "bale", "error")
+            activity.appendLog("❌ کتابخانه کاربر بله بار نشد: %s" % exc)
+            return
+        user_client = bale_account._client(work_dir)
+        _bale_user = user_client
+        user_client.on(BaleNewMessage)(_on_bale)
+
+        async def _on_connect(connected, *_args):
+            _bale_state["v"] = "connected"
+            _set_channel(activity, "bale", "connected")
+            user = getattr(connected, "user", None)
+            name = getattr(user, "username", None) or getattr(user, "name", None) or ""
+            activity.appendLog("🟢 بله متصل شد: %s / Bale admin connected" % name)
+
+        user_client.on_connect(_on_connect)
         _bale_state["v"] = "connecting"
         _set_channel(activity, "bale", "connecting")
         try:
-            await asyncio.to_thread(bale_client.call, "deleteWebhook", {}, 15)
-        except Exception:
-            pass
-        try:
-            me = await asyncio.to_thread(bale_client.call, "getMe", {}, 15)
-            me = me or {}
-            _bale_state["v"] = "connected"
-            _set_channel(activity, "bale", "connected")
-            activity.appendLog("🟢 بله متصل شد: @%s / Bale connected" % (me.get("username") or ""))
-        except Exception as e:
-            _bale_state["v"] = "error"
-            _set_channel(activity, "bale", "error")
-            activity.appendLog("⚠️ اتصال اولیه بله ناموفق بود؛ تلاش دوباره ادامه دارد و تلگرام مسدود نمی‌شود: %s" % e)
-        offset = None
-        while not _stop_requested:
-            try:
-                params = {"timeout": 25, "limit": 50}
-                if offset is not None:
-                    params["offset"] = offset
-                updates = await asyncio.to_thread(bale_client.call, "getUpdates", params, 40)
-                if _bale_state.get("v") != "connected":
-                    _bale_state["v"] = "connected"
-                    _set_channel(activity, "bale", "connected")
-            except Exception as e:
+            await user_client.run()
+            if not _stop_requested:
                 _bale_state["v"] = "error"
                 _set_channel(activity, "bale", "error")
-                activity.appendLog("⚠️ بله در دسترس نیست؛ کانال دیگر ادامه می‌دهد: %s" % e)
-                await asyncio.sleep(5)
-                continue
-            for upd in updates or []:
-                try:
-                    uid = upd.get("update_id")
-                    if isinstance(uid, int):
-                        offset = uid + 1
-                    view = parse_bale_update(upd)
-                    if bale_chat and not same_chat(view["chat_id"], bale_chat):
-                        continue
-                    bot = match_bot(bots, view["username"], view["sender_id"], view["text"])
-                    if bot is None:
-                        continue
-                    _remember_order(orders_state, bot, view["text"], activity, "بله")
-                    if view["has_photo"] or view["has_document"]:
-                        _remember_receipt(orders_state, bot, activity, "بله")
-                    if is_confirm_text(view["text"]) and bot["id"] in orders_state:
-                        def _store(order, v=view):
-                            order.setdefault("prompts", {})["bale"] = {
-                                "chat_id": v["chat_id"] or bale_chat,
-                                "message_id": v["message_id"],
-                                "callback_id": v["callback_id"],
-                                "approve_label": v["approve_label"],
-                            }
-                        await _verify(bot, "bale", _store)
-                except Exception as e:
-                    activity.appendLog("⚠️ bale update: %s" % e)
-        _set_channel(activity, "bale", "idle")
+        except Exception as exc:
+            _bale_state["v"] = "error"
+            _set_channel(activity, "bale", "error")
+            activity.appendLog("⚠️ اتصال اکانت بله قطع شد و تلگرام مسدود نشد: %s" % exc)
 
     _tg_state = {"v": "idle"}
     _bale_state = {"v": "idle"}
 
     async def _main():
-        if not bots:
+        if not shops:
             activity.setConnection("error")
-            activity.appendLog("❌ No bot with a card is defined. / ربات یا کارت تعریف نشده است.")
+            activity.appendLog("❌ فروشگاه یا کارتی تعریف نشده است.")
             return
         tasks = []
         if tg_enabled:
@@ -994,15 +1156,16 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
             activity.setConnection("error")
             activity.appendLog("❌ هیچ کانالی فعال نیست. تلگرام یا بله را در تنظیمات روشن کنید.")
             return
-        activity.appendLog("🟢 ViraPay active: %s" % ", ".join("@" + u for u in bots))
+        activity.appendLog("🟢 ViraPay active: %s" % ", ".join(s["label"] for s in shops))
         await asyncio.gather(*tasks, return_exceptions=True)
 
     try:
         loop.run_until_complete(_main())
-    except Exception as e:
+    except Exception as exc:
         activity.setConnection("error")
-        activity.appendLog("❌ Gateway Error: %s" % e)
+        activity.appendLog("❌ Gateway Error: %s" % exc)
     finally:
         _gw_loop = None
         _gw_client = None
+        _bale_user = None
         _stop_requested = False

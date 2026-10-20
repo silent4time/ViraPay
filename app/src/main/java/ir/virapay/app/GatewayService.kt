@@ -83,12 +83,11 @@ class GatewayService : Service() {
         }
 
         running = true
-        val baleToken = prefs.getString("bale_token", "").orEmpty()
-        val baleChat = prefs.getString("bale_chat_id", "").orEmpty()
+        val baleSession = java.io.File(filesDir, "bale_admin.session")
         telegramConnection = if (tgEnabled) "connecting" else "disabled"
         baleConnection = when {
             !baleEnabled -> "disabled"
-            baleToken.isBlank() || baleChat.isBlank() -> "unconfigured"
+            !baleSession.exists() || baleSession.length() == 0L -> "unconfigured"
             else -> "connecting"
         }
         connection = "connecting"

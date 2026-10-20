@@ -246,9 +246,7 @@ class MainActivity : BaseActivity() {
         val isAuth = prefs.getBoolean("telegram_authorized", false)
         val hasSession = sessionFile.exists() && sessionFile.length() > 0 && isAuth
         val tgReady = tgEnabled && hasSession
-        val baleToken = prefs.getString("bale_token", "").orEmpty()
-        val baleChat = prefs.getString("bale_chat_id", "").orEmpty()
-        val baleReady = baleEnabled && baleToken.isNotBlank() && baleChat.isNotBlank()
+        val baleReady = baleEnabled && java.io.File(filesDir, "bale_admin.session").let { it.exists() && it.length() > 0 }
         if (!tgReady && !baleReady) {
             when {
                 baleEnabled && !tgEnabled -> {
@@ -362,9 +360,8 @@ class MainActivity : BaseActivity() {
 
     private fun stoppedBale(prefs: android.content.SharedPreferences): String {
         if (!prefs.getBoolean("bale_enabled", false)) return "disabled"
-        val token = prefs.getString("bale_token", "").orEmpty()
-        val chat = prefs.getString("bale_chat_id", "").orEmpty()
-        return if (token.isNotBlank() && chat.isNotBlank()) "ready" else "unconfigured"
+        val session = java.io.File(filesDir, "bale_admin.session")
+        return if (session.exists() && session.length() > 0) "ready" else "unconfigured"
     }
 
     private fun paintChannel(view: TextView, state: String) {
@@ -401,7 +398,7 @@ class MainActivity : BaseActivity() {
             val botOk = botTx.count { it.ok }
             llStats.addView(
                 statRow(
-                    "🤖 @" + bot.username,
+                    "🤖 " + bot.displayLabel(),
                     getString(R.string.stat_counts, botOk, botTx.size - botOk),
                     bold = true, indentDp = 0, topDp = 12
                 )

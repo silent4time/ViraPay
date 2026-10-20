@@ -177,6 +177,40 @@ class BaleParsing(unittest.TestCase):
         self.assertEqual(e._extract_order_rial("به مبلغ 12,000 تومان"), 120000)
 
 
+class TrackingDedupe(unittest.TestCase):
+    def test_tracking_code_preferred(self):
+        text = "سفارش جدید\nمبلغ 12,000 تومان\nکد پیگیری پرداخت: AB12-99"
+        self.assertEqual(e.extract_tracking_code(text), "AB12-99")
+        self.assertEqual(e.dedupe_key(text, 120000), "track:AB12-99")
+
+    def test_amount_fallback_bucket(self):
+        self.assertIsNone(e.extract_tracking_code("سلام"))
+        self.assertEqual(e.dedupe_key("مبلغ 1000 ریال", 1000, now=6000), "amt:1000:10")
+
+    def test_ledger_approves_once(self):
+        tmp = tempfile.mkdtemp()
+        ledger = e.ApprovalLedger(tmp)
+        self.assertTrue(ledger.begin("track:1", "telegram"))
+        self.assertFalse(ledger.begin("track:1", "bale"))
+        ledger.finish("track:1")
+        again = e.ApprovalLedger(tmp)
+        self.assertEqual(again.status("track:1"), "done")
+        self.assertFalse(again.begin("track:1", "bale"))
+
+    def test_pending_lock_does_not_survive_restart(self):
+        tmp = tempfile.mkdtemp()
+        ledger = e.ApprovalLedger(tmp)
+        self.assertTrue(ledger.begin("track:2", "bale"))
+        restarted = e.ApprovalLedger(tmp)
+        self.assertTrue(restarted.begin("track:2", "telegram"))
+
+    def test_inline_button_walk(self):
+        raw = {"message": {"template_message": {"inline_keyboard_markup": {
+            "list_of_inline_list": [[{"text": "تایید", "callback_data": {"value": "ok-1"}}]]
+        }}}}
+        self.assertEqual(list(e.iter_inline_buttons(raw)), [("تایید", "ok-1")])
+
+
 class BaleClientTests(unittest.TestCase):
     def test_failover_when_primary_unreachable(self):
         calls = []
@@ -190,6 +224,8 @@ class BaleClientTests(unittest.TestCase):
         client = e.BaleClient("TOKEN", urlopen=urlopen)
         me = client.call("getMe")
         self.assertEqual(me["username"], "vpbot")
+        self.assertTrue(calls[0].startswith("https://tapi.bale.ai/botTOKEN/"))
+        self.assertNotIn("/bot/TOKEN", calls[0])
         self.assertTrue(any("api.bale.ai" in u for u in calls))
         # next call stays on the host that worked
         calls.clear()
