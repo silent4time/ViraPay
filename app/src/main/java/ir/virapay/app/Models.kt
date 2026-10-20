@@ -8,14 +8,22 @@ data class Bot(
     val id: String,        // internal id
     val botId: String,     // numeric Telegram id of the bot
     val username: String,  // bot username, without @
-    val admin: String      // admin username, without @
+    val admin: String,     // admin username, without @
+    val name: String = ""  // display name / store name
 ) {
     fun toJson(): JSONObject = JSONObject()
-        .put("id", id).put("bot_id", botId).put("username", username).put("admin", admin)
+        .put("id", id).put("bot_id", botId).put("username", username)
+        .put("admin", admin).put("name", name)
 
     companion object {
         fun fromJson(o: JSONObject) =
-            Bot(o.getString("id"), o.optString("bot_id"), o.getString("username"), o.optString("admin"))
+            Bot(
+                o.getString("id"),
+                o.optString("bot_id"),
+                o.getString("username"),
+                o.optString("admin"),
+                o.optString("name")
+            )
 
         fun newId(): String = UUID.randomUUID().toString()
     }
