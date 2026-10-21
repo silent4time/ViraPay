@@ -100,6 +100,11 @@
     <string name="edit_bot">ویرایش ربات</string>
     <string name="bots_screen_help">هر ربات می‌تواند چند کارت داشته باشد. کارت‌ها را در بخش «مدیریت کارت‌ها» به ربات اختصاص دهید.</string>
     <string name="bots_empty">هنوز رباتی تعریف نشده است</string>
+    <string name="store_name_hint">نام فروشگاه</string>
+    <string name="detection_phrase_hint">عبارت تشخیص پرداخت</string>
+    <string name="detection_phrase_helper">عبارتی که برای تشخیص پیام تایید استفاده می‌شود (پیش‌فرض: آیا سند واریزی فوق مورد تایید است)</string>
+    <string name="confirm_button_hint">متن دکمه تایید</string>
+    <string name="confirm_button_helper">متن دکمه‌ای که برای تایید کلیک می‌شود (پیش‌فرض: تایید)</string>
     <string name="bot_id_hint">آیدی عددی ربات</string>
     <string name="bot_username_hint">نام کاربری ربات</string>
     <string name="bot_username_helper">بدون @ ؛ باید به bot ختم شود</string>
@@ -113,6 +118,7 @@
     <string name="err_bot_username">نام کاربری معتبر نیست (۵ تا ۳۲ حرف انگلیسی و باید به bot ختم شود)</string>
     <string name="err_bot_duplicate">این ربات قبلاً اضافه شده است</string>
     <string name="err_admin_username">نام کاربری ادمین معتبر نیست</string>
+    <string name="err_store_name">نام فروشگاه را وارد کنید</string>
     <string name="limit_bots">در نسخه رایگان فقط یک ربات مجاز است</string>
 
     <!-- Cards -->
