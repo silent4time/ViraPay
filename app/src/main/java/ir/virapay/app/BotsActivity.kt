@@ -11,8 +11,12 @@ import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.textfield.TextInputLayout
 
 /**
- * Manage store bots (Telegram + Bale pair sharing cards).
- * The user can define store name, Telegram bot, Bale bot, and custom detection phrase / confirm button.
+ * Manage store bots. Each store can have:
+ * - Store name as header
+ * - Telegram store bot (id, username, admin)
+ * - Bale store bot (id, username, prefer)
+ * - Bank cards assigned to this store
+ * - Dedicated per-store payment detection phrase and confirm button
  */
 class BotsActivity : BaseActivity() {
 
@@ -45,12 +49,40 @@ class BotsActivity : BaseActivity() {
         llList.removeAllViews()
         for (bot in bots) {
             val v = LayoutInflater.from(this).inflate(R.layout.item_bot, llList, false)
+            
+            // Header: Store Name
             val displayName = if (bot.name.isNotBlank()) bot.name else bot.displayLabel()
             v.findViewById<TextView>(R.id.tvName).text = displayName
-            v.findViewById<TextView>(R.id.tvLine1).text = if (bot.botId.isBlank()) "تلگرام: —" else getString(R.string.bot_line_id, bot.botId)
-            v.findViewById<TextView>(R.id.tvLine2).text = if (bot.baleUsername.isBlank()) "بله: —" else getString(R.string.bot_line_bale, bot.baleUsername)
-            v.findViewById<TextView>(R.id.tvLine3).text =
-                getString(R.string.bot_line_cards, Store.cardsOf(this, bot.id).size)
+
+            // Cards count
+            val cardsCount = Store.cardsOf(this, bot.id).size
+            v.findViewById<TextView>(R.id.tvCardsCount).text = "$cardsCount کارت متصل"
+
+            // Telegram bot line
+            val tgInfo = if (bot.username.isNotBlank()) {
+                val adminPart = if (bot.admin.isNotBlank()) " | ادمین: @${bot.admin}" else ""
+                val idPart = if (bot.botId.isNotBlank()) " (آیدی: ${bot.botId})" else ""
+                "@${bot.username}$idPart$adminPart"
+            } else {
+                "ثبت نشده"
+            }
+            v.findViewById<TextView>(R.id.tvLine1).text = "تلگرام: $tgInfo"
+
+            // Bale bot line
+            val baleInfo = if (bot.baleUsername.isNotBlank()) {
+                val idPart = if (bot.baleBotId.isNotBlank()) " (آیدی: ${bot.baleBotId})" else ""
+                "@${bot.baleUsername}$idPart"
+            } else {
+                "ثبت نشده"
+            }
+            v.findViewById<TextView>(R.id.tvLine2).text = "بله: $baleInfo"
+
+            // Per-store detection phrase and confirm button
+            val phrase = if (bot.detectionPhrase.isNotBlank()) bot.detectionPhrase else "آیا سند واریزی فوق مورد تایید است"
+            val btn = if (bot.confirmButton.isNotBlank()) bot.confirmButton else "تایید"
+            v.findViewById<TextView>(R.id.tvDetectionPhrase).text = "عبارت تشخیص پرداخت: «$phrase»"
+            v.findViewById<TextView>(R.id.tvConfirmBtn).text = "دکمه تأیید ربات: «$btn»"
+
             v.findViewById<View>(R.id.btnEdit).setOnClickListener { showBotDialog(bot) }
             v.findViewById<View>(R.id.btnDelete).setOnClickListener { confirmDelete(bot) }
             llList.addView(v)
@@ -78,6 +110,7 @@ class BotsActivity : BaseActivity() {
         val tilId = view.findViewById<TextInputLayout>(R.id.tilBotId)
         val tilUser = view.findViewById<TextInputLayout>(R.id.tilBotUsername)
         val tilAdmin = view.findViewById<TextInputLayout>(R.id.tilBotAdmin)
+        val tilBaleId = view.findViewById<TextInputLayout>(R.id.tilBaleBotId)
         val tilBaleUser = view.findViewById<TextInputLayout>(R.id.tilBaleBotUser)
         val tilPhrase = view.findViewById<TextInputLayout>(R.id.tilDetectionPhrase)
         val tilBtn = view.findViewById<TextInputLayout>(R.id.tilConfirmButton)
@@ -123,7 +156,7 @@ class BotsActivity : BaseActivity() {
         }
 
         val dialog = MaterialAlertDialogBuilder(this)
-            .setTitle(if (existing == null) R.string.add_bot else R.string.edit_bot)
+            .setTitle(if (existing == null) "افزودن فروشگاه جدید" else "ویرایش فروشگاه")
             .setView(view)
             .setPositiveButton(R.string.save, null)
             .setNegativeButton(R.string.cancel, null)
@@ -131,7 +164,7 @@ class BotsActivity : BaseActivity() {
 
         dialog.setOnShowListener {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                listOf(tilName, tilId, tilUser, tilAdmin, tilBaleUser, tilPhrase, tilBtn).forEach { it.error = null }
+                listOf(tilName, tilId, tilUser, tilAdmin, tilBaleId, tilBaleUser, tilPhrase, tilBtn).forEach { it.error = null }
 
                 val name = etName.text?.toString().orEmpty().trim()
                 val botId = Digits.normalize(etId.text?.toString().orEmpty().trim())
@@ -174,10 +207,10 @@ class BotsActivity : BaseActivity() {
                 }
 
                 if (phrase.isEmpty()) {
-                    tilPhrase.error = "عبارت تشخیص را وارد کنید"; ok = false
+                    tilPhrase.error = "عبارت تشخیص پرداخت این فروشگاه را وارد کنید"; ok = false
                 }
                 if (btnText.isEmpty()) {
-                    tilBtn.error = "متن دکمه را وارد کنید"; ok = false
+                    tilBtn.error = "نام دکمه تایید این فروشگاه را وارد کنید"; ok = false
                 }
 
                 if (!ok) return@setOnClickListener

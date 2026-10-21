@@ -1024,8 +1024,15 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
             label_bits.append("@" + tg_name)
         if bale_name:
             label_bits.append("بله @" + bale_name)
+        custom_phrase = (b.get("detection_phrase") or "").strip()
+        custom_btn = (b.get("confirm_button") or "").strip()
+        shop_name = (b.get("name") or "").strip()
+        shop_triggers = [custom_phrase] if custom_phrase else triggers
+        shop_approve = custom_btn if custom_btn else approve_label
+        display_label = f"«{shop_name}» ({' / '.join(label_bits)})" if shop_name else (" / ".join(label_bits) or str(b.get("id")))
         shop = {
             "id": b.get("id"),
+            "name": shop_name,
             "tg": tg_name,
             "tg_id": str(b.get("bot_id") or ""),
             "bale": bale_name,
@@ -1033,7 +1040,11 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
             "admin": (b.get("admin") or "").lstrip("@"),
             "prefer": (b.get("prefer") or "first").lower(),
             "cards": cards,
-            "label": " / ".join(label_bits) or str(b.get("id")),
+            "label": display_label,
+            "detection_phrase": custom_phrase,
+            "confirm_button": custom_btn,
+            "triggers": shop_triggers,
+            "approve_label": shop_approve,
         }
         shops.append(shop)
         if tg_name:
@@ -1087,16 +1098,17 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
         return True
 
     async def _click_side(side, order):
+        shop_btn = order["shop"].get("approve_label") or approve_label
         if side == "telegram":
             event = order["prompts"].get("telegram")
             if event is None:
                 return False, "پیام تلگرام در حافظه نیست"
-            return await _click_approve(event, approve_label)
+            return await _click_approve(event, shop_btn)
         message = order["prompts"].get("bale")
         if message is None:
             return False, "پیام بله در حافظه نیست"
         import bale_account
-        return await bale_account.click_approve(message, approve_label)
+        return await bale_account.click_approve(message, shop_btn)
 
     async def _verify(shop, key, side):
         order = orders.get(key)
@@ -1143,7 +1155,8 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
                 return
             if not clicked:
                 ledger.release(key)
-                activity.appendLog("❌ دکمه «%s» پیدا نشد. دکمه‌های پیام: %s" % (approve_label, detail))
+                shop_btn = shop.get("approve_label") or approve_label
+                activity.appendLog("❌ دکمه «%s» پیدا نشد. دکمه‌های پیام: %s" % (shop_btn, detail))
                 return
             consume_sms(work_dir, sms_id)
             ledger.finish(key)
@@ -1154,7 +1167,8 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
         activity.appendLog("⏳ %s: تا یک دقیقه پیامک منطبق نیامد؛ آخرین دلیل: %s" % (shop["label"], last_reason or "نامشخص"))
 
     async def _handle_shop_message(shop, side, text, prompt, is_media):
-        payment = is_payment_notice(text, triggers)
+        shop_triggers = shop.get("triggers") or triggers
+        payment = is_payment_notice(text, shop_triggers)
         if is_media and not payment:
             _note_photo(shop, side)
             return
