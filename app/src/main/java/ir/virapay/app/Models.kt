@@ -9,11 +9,14 @@ data class Bot(
     val botId: String,     // numeric Telegram id of the bot
     val username: String,  // bot username, without @
     val admin: String,     // admin username, without @
-    val name: String = ""  // display name / store name
+    val name: String = "",  // display name / store name
+    val detectionPhrase: String = "آیا سند واریزی فوق مورد تایید است", // per-store payment detection phrase
+    val confirmButton: String = "تایید" // preferred confirm button text
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("id", id).put("bot_id", botId).put("username", username)
         .put("admin", admin).put("name", name)
+        .put("detection_phrase", detectionPhrase).put("confirm_button", confirmButton)
 
     companion object {
         fun fromJson(o: JSONObject) =
@@ -22,7 +25,9 @@ data class Bot(
                 o.optString("bot_id"),
                 o.getString("username"),
                 o.optString("admin"),
-                o.optString("name")
+                o.optString("name"),
+                o.optString("detection_phrase", "آیا سند واریزی فوق مورد تایید است"),
+                o.optString("confirm_button", "تایید")
             )
 
         fun newId(): String = UUID.randomUUID().toString()
