@@ -50,7 +50,7 @@ class CardsActivity : BaseActivity() {
         tvEmpty.visibility = if (cards.isEmpty()) View.VISIBLE else View.GONE
         llList.removeAllViews()
         for (card in cards) {
-            val botName = bots.firstOrNull { it.id == card.botRef }?.username ?: "?"
+            val botName = bots.firstOrNull { it.id == card.botRef }?.displayLabel() ?: "?"
             val v = LayoutInflater.from(this).inflate(R.layout.item_card, llList, false)
             v.findViewById<TextView>(R.id.tvName).text = card.masked()
             v.findViewById<TextView>(R.id.tvLine1).text = getString(R.string.card_line_holder, card.holder)
@@ -89,7 +89,7 @@ class CardsActivity : BaseActivity() {
         val etSample = view.findViewById<TextInputEditText>(R.id.etSample)
         val spBot = view.findViewById<Spinner>(R.id.spBot)
 
-        val names = bots.map { "@" + it.username }
+        val names = bots.map { it.displayLabel() }
         spBot.adapter = fontAdapter(names)
         if (existing != null) {
             etNumber.setText(existing.number)

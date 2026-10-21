@@ -12,6 +12,7 @@
     <string name="stop_service">خاموش کردن</string>
     <string name="section_connection">📡 وضعیت اتصال</string>
     <string name="conn_telegram">تلگرام</string>
+    <string name="conn_bale">بله</string>
     <string name="conn_sms">دسترسی پیامک</string>
     <string name="conn_bots">ربات‌های تعریف‌شده</string>
     <string name="conn_cards">کارت‌های تعریف‌شده</string>
@@ -20,6 +21,9 @@
     <string name="conn_connecting">در حال اتصال…</string>
     <string name="conn_error">خطا</string>
     <string name="conn_off">قطع</string>
+    <string name="conn_disabled">غیرفعال</string>
+    <string name="conn_ready">آماده</string>
+    <string name="conn_unconfigured">ناقص</string>
     <string name="sms_granted">مجاز</string>
     <string name="sms_missing">نیاز به دسترسی</string>
     <string name="section_stats">📊 آمار تراکنش‌ها</string>
@@ -34,6 +38,8 @@
     <string name="logs_empty">سیستم آماده راه‌اندازی است…</string>
     <string name="gateway_running">درگاه در حال اجراست</string>
     <string name="need_telegram">ابتدا وارد تلگرام شوید</string>
+    <string name="need_bale">اول با اکانت ادمین بله وارد شوید</string>
+    <string name="need_channel">تلگرام یا بله را فعال و تنظیم کنید</string>
     <string name="need_bot">ابتدا یک ربات تعریف کنید</string>
     <string name="need_card">ابتدا برای ربات یک کارت تعریف کنید</string>
     <string name="already_running">درگاه از قبل روشن است</string>
@@ -69,9 +75,23 @@
 
     <!-- Settings list -->
     <string name="settings_telegram_sub">ورود به حساب تلگرام</string>
+    <string name="settings_bale_sub">ورود اکانت ادمین بله</string>
+    <string name="channel_disabled">غیرفعال</string>
+    <string name="channel_connected">متصل</string>
+    <string name="bale_need_token">اکانت ادمین وارد نشده</string>
+    <string name="bale_ready">اکانت ذخیره شده</string>
+    <string name="bale_ready_user">ادمین @%1$s</string>
     <string name="settings_count_bots">%1$d ربات تعریف شده</string>
     <string name="settings_count_cards">%1$d کارت تعریف شده</string>
     <string name="settings_pin_sub">رمز ۴ تا ۶ رقمی ورود به برنامه</string>
+    <string name="detect_title">عبارت تشخیص پرداخت</string>
+    <string name="detect_sub">دکمه تأیید: %1$s</string>
+    <string name="detect_help">هر خط یک عبارت است. مبلغ فقط از «مبلغ پرداختی» خوانده می‌شود، نه از موجودی یا نام محصول. دکمه باید دقیقاً همین برچسب را داشته باشد.</string>
+    <string name="detect_triggers_hint">عبارت‌های تشخیص (هر خط یکی)</string>
+    <string name="detect_approve_hint">برچسب دکمه تأیید</string>
+    <string name="detect_saved">عبارت‌های تشخیص ذخیره شد</string>
+    <string name="detect_default_triggers">یک پرداخت جدید انجام شده است\nخرید سرویس جدید</string>
+    <string name="detect_default_approve">تایید پرداخت</string>
     <string name="settings_about_sub">سازنده، گزارش خطا، پیام به سازنده</string>
 
     <!-- Telegram -->
@@ -93,12 +113,32 @@
     <string name="telegram_status_disconnected">⚪ اکانت تلگرام متصل نیست (جهت فعال‌سازی وارد شوید)</string>
     <string name="fill_telegram">لطفاً شماره موبایل را وارد کنید</string>
     <string name="fill_otp">کد تایید ۵ رقمی تلگرام را وارد کنید</string>
+    <string name="telegram_enable">فعال‌سازی کانال تلگرام</string>
+
+    <!-- Bale -->
+    <string name="section_bale">💬 اتصال اکانت ادمین بله</string>
+    <string name="bale_enable">فعال‌سازی کانال بله</string>
+    <string name="bale_help">با شمارهٔ همان اکانت ادمینی وارد شوید که در بله دکمهٔ تأیید فیش را می‌بیند. این اتصال بازو نیست.</string>
+    <string name="bale_phone_hint">شماره موبایل ادمین بله</string>
+    <string name="bale_code_hint">کد تأیید بله</string>
+    <string name="bale_password_hint">رمز دوم بله (اگر دارید)</string>
+    <string name="bale_send_code">ارسال کد ورود بله</string>
+    <string name="bale_verify">تأیید و اتصال اکانت بله</string>
+    <string name="bale_disconnect">قطع اتصال بله</string>
+    <string name="bale_status_off">⚪ کانال بله خاموش است</string>
+    <string name="bale_status_need">⚪ اکانت ادمین بله وارد نشده</string>
+    <string name="bale_status_saved">✅ اکانت ادمین بله متصل است</string>
+    <string name="bale_fill">شماره موبایل را وارد کنید</string>
+    <string name="bale_fill_code">کد تأیید را وارد کنید</string>
+    <string name="bale_testing">در حال ارتباط با بله…</string>
+    <string name="bale_bot_id_hint">آیدی عددی ربات بله</string>
+    <string name="bale_bot_user_hint">نام کاربری ربات بله</string>
 
     <!-- Bots -->
-    <string name="bots_title">🤖 مدیریت ربات‌ها</string>
-    <string name="add_bot">افزودن ربات</string>
-    <string name="edit_bot">ویرایش ربات</string>
-    <string name="bots_screen_help">هر ربات می‌تواند چند کارت داشته باشد. کارت‌ها را در بخش «مدیریت کارت‌ها» به ربات اختصاص دهید.</string>
+    <string name="bots_title">🏪 فروشگاه‌ها</string>
+    <string name="add_bot">افزودن فروشگاه</string>
+    <string name="edit_bot">ویرایش فروشگاه</string>
+    <string name="bots_screen_help">هر فروشگاه یک ربات تلگرام و یک ربات بله دارد. کارت‌هایش برای هر دو سکو استفاده می‌شود.</string>
     <string name="bots_empty">هنوز رباتی تعریف نشده است</string>
     <string name="store_name_hint">نام فروشگاه</string>
     <string name="detection_phrase_hint">عبارت تشخیص پرداخت</string>
@@ -112,8 +152,15 @@
     <string name="bot_line_id">آیدی ربات: %1$s</string>
     <string name="bot_line_admin">ادمین: @%1$s</string>
     <string name="bot_line_cards">%1$d کارت متصل</string>
-    <string name="delete_bot_title">حذف ربات</string>
-    <string name="delete_bot_message">ربات @%1$s و %2$d کارت متصل به آن حذف شود؟</string>
+    <string name="bot_line_bale">بله: @%1$s</string>
+    <string name="bot_line_prefer">اولویت تأیید: %1$s</string>
+    <string name="prefer_first">هر کدام زودتر</string>
+    <string name="prefer_telegram">تلگرام</string>
+    <string name="prefer_bale">بله</string>
+    <string name="prefer_cycle">اولویت تأیید: %1$s</string>
+    <string name="shop_need_one">حداقل یوزرنیم ربات تلگرام یا بله را وارد کنید</string>
+    <string name="delete_bot_title">حذف فروشگاه</string>
+    <string name="delete_bot_message">فروشگاه %1$s و %2$d کارت متصل به آن حذف شود؟</string>
     <string name="err_bot_id">آیدی عددی ربات را وارد کنید</string>
     <string name="err_bot_username">نام کاربری معتبر نیست (۵ تا ۳۲ حرف انگلیسی و باید به bot ختم شود)</string>
     <string name="err_bot_duplicate">این ربات قبلاً اضافه شده است</string>
@@ -125,7 +172,7 @@
     <string name="cards_title">💳 مدیریت کارت‌ها</string>
     <string name="add_card">افزودن کارت</string>
     <string name="edit_card">ویرایش کارت</string>
-    <string name="cards_screen_help">هر کارت فقط به یک ربات اختصاص داده می‌شود. نمونه پیامک بانک برای تشخیص قالب واریز استفاده می‌شود.</string>
+    <string name="cards_screen_help">هر کارت به یک فروشگاه وصل است و همان شماره برای ربات تلگرام و ربات بلهٔ همان فروشگاه استفاده می‌شود.</string>
     <string name="cards_empty">هنوز کارتی تعریف نشده است</string>
     <string name="card_number_hint">شماره کارت (۱۶ رقم)</string>
     <string name="card_holder_hint">نام دارنده کارت</string>
@@ -133,14 +180,14 @@
     <string name="card_sender_helper">همان نامی که در برنامه پیامک می‌بینید؛ مثلاً 3000xxxx یا Resalat</string>
     <string name="card_sample_hint">نمونه پیامک واریز بانک</string>
     <string name="card_sample_helper">یک پیامک واقعی واریز را عیناً کپی کنید</string>
-    <string name="card_bot_label">ربات مربوط به این کارت</string>
+    <string name="card_bot_label">فروشگاه مربوط به این کارت</string>
     <string name="card_line_holder">دارنده: %1$s</string>
     <string name="card_line_sender">سرشماره پیامک: %1$s</string>
     <string name="card_line_bot">ربات: @%1$s</string>
     <string name="delete_card_title">حذف کارت</string>
     <string name="delete_card_message">کارت پایان %1$s حذف شود؟</string>
     <string name="err_card_number">شماره کارت باید ۱۶ رقم باشد</string>
-    <string name="err_card_duplicate">این کارت قبلاً برای یک ربات تعریف شده است</string>
+    <string name="err_card_duplicate">این کارت قبلاً برای یک فروشگاه ثبت شده است</string>
     <string name="err_card_holder">نام دارنده کارت را وارد کنید</string>
     <string name="err_card_sender">سرشماره پیامک را وارد کنید</string>
     <string name="err_card_sample">نمونه پیامک باید مبلغ واریز را شامل شود</string>
@@ -151,7 +198,7 @@
     <string name="about_title">ℹ️ درباره نرم‌افزار</string>
     <string name="about_version">نسخه %1$s</string>
     <string name="about_builder">سازنده</string>
-    <string name="about_desc">ویراپِی پرداخت‌های کارت‌به‌کارت ربات‌های فروشگاهی تلگرام را از روی پیامک بانک تایید می‌کند. اطلاعات شما فقط روی همین گوشی ذخیره می‌شود.</string>
+    <string name="about_desc">ویراپِی پرداخت‌های کارت‌به‌کارت ربات‌های فروشگاهی تلگرام و بله را از روی پیامک بانک تایید می‌کند. تایید هر کدام از دو کانال کافی است. اطلاعات شما فقط روی همین گوشی ذخیره می‌شود.</string>
     <string name="report_bug">گزارش خطا</string>
     <string name="report_via_apps">ارسال گزارش به‌همراه لاگ‌های اخیر</string>
     <string name="report_via_github">ثبت در گیت‌هاب</string>

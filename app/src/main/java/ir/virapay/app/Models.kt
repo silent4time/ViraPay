@@ -3,32 +3,50 @@ package ir.virapay.app
 import org.json.JSONObject
 import java.util.UUID
 
-/** A Telegram store bot whose payment confirmations are handled. */
+/**
+ * One shop: the Telegram store bot and the Bale store bot share the same cards.
+ * Older saves only have the Telegram fields; Bale fields stay empty until edited.
+ */
 data class Bot(
-    val id: String,        // internal id
-    val botId: String,     // numeric Telegram id of the bot
-    val username: String,  // bot username, without @
-    val admin: String,     // admin username, without @
+    val id: String,
+    val botId: String,
+    val username: String,
+    val admin: String,
+    val baleBotId: String = "",
+    val baleUsername: String = "",
+    val prefer: String = "first",
     val name: String = "",  // display name / store name
     val detectionPhrase: String = "آیا سند واریزی فوق مورد تایید است", // per-store payment detection phrase
     val confirmButton: String = "تایید" // preferred confirm button text
 ) {
+    fun displayLabel(): String {
+        if (name.isNotBlank()) return name
+        val parts = ArrayList<String>()
+        if (username.isNotBlank()) parts.add("تلگرام @$username")
+        if (baleUsername.isNotBlank()) parts.add("بله @$baleUsername")
+        return if (parts.isEmpty()) id else parts.joinToString(" · ")
+    }
+
     fun toJson(): JSONObject = JSONObject()
-        .put("id", id).put("bot_id", botId).put("username", username)
-        .put("admin", admin).put("name", name)
-        .put("detection_phrase", detectionPhrase).put("confirm_button", confirmButton)
+        .put("id", id).put("bot_id", botId).put("username", username).put("admin", admin)
+        .put("bale_bot_id", baleBotId).put("bale_username", baleUsername).put("prefer", prefer)
+        .put("name", name)
+        .put("detection_phrase", detectionPhrase)
+        .put("confirm_button", confirmButton)
 
     companion object {
-        fun fromJson(o: JSONObject) =
-            Bot(
-                o.getString("id"),
-                o.optString("bot_id"),
-                o.getString("username"),
-                o.optString("admin"),
-                o.optString("name"),
-                o.optString("detection_phrase", "آیا سند واریزی فوق مورد تایید است"),
-                o.optString("confirm_button", "تایید")
-            )
+        fun fromJson(o: JSONObject) = Bot(
+            o.getString("id"),
+            o.optString("bot_id"),
+            o.optString("username"),
+            o.optString("admin"),
+            o.optString("bale_bot_id"),
+            o.optString("bale_username"),
+            o.optString("prefer", "first").ifBlank { "first" },
+            o.optString("name"),
+            o.optString("detection_phrase", "آیا سند واریزی فوق مورد تایید است"),
+            o.optString("confirm_button", "تایید")
+        )
 
         fun newId(): String = UUID.randomUUID().toString()
     }

@@ -87,6 +87,9 @@ object Store {
                     .put("name", bot.name)
                     .put("detection_phrase", bot.detectionPhrase)
                     .put("confirm_button", bot.confirmButton)
+                    .put("bale_bot_id", bot.baleBotId)
+                    .put("bale_username", bot.baleUsername)
+                    .put("prefer", bot.prefer)
                     .put("cards", cardsArr)
             )
         }

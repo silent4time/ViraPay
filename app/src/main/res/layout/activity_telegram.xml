@@ -104,10 +104,19 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="4dp"
-                        android:layout_marginBottom="14dp"
+                        android:layout_marginBottom="12dp"
                         android:text="@string/telegram_help"
                         android:textColor="@color/vp_text_secondary"
                         android:textSize="12sp" />
+
+                    <com.google.android.material.switchmaterial.SwitchMaterial
+                        android:id="@+id/switchTelegram"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginBottom="14dp"
+                        android:text="@string/telegram_enable"
+                        android:textColor="@color/vp_text"
+                        android:textSize="14sp" />
 
                     <!-- PHONE NUMBER -->
                     <com.google.android.material.textfield.TextInputLayout

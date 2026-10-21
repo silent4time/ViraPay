@@ -6,12 +6,14 @@ import android.view.View
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
-import com.google.android.material.button.MaterialButton
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.textfield.TextInputLayout
 
-/** Add / edit / delete Telegram store bots. */
+/**
+ * Manage store bots (Telegram + Bale pair sharing cards).
+ * The user can define store name, Telegram bot, Bale bot, and custom detection phrase / confirm button.
+ */
 class BotsActivity : BaseActivity() {
 
     private lateinit var llList: LinearLayout
@@ -20,16 +22,16 @@ class BotsActivity : BaseActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_bots)
-        setupTopBar(R.string.bots_title)
+        applyRtl()
+
+        findViewById<View>(R.id.btnBack).setOnClickListener { finish() }
         llList = findViewById(R.id.llList)
         tvEmpty = findViewById(R.id.tvEmpty)
-        findViewById<MaterialButton>(R.id.btnAdd).setOnClickListener {
-            if (Store.bots(this).size >= LicenseManager.maxBots(this)) {
-                toast(R.string.limit_bots)
-            } else {
-                showBotDialog(null)
-            }
-        }
+
+        findViewById<View>(R.id.fabAdd).setOnClickListener { showBotDialog(null) }
+
+        Fonts.apply(findViewById(android.R.id.content))
+        render()
     }
 
     override fun onResume() {
@@ -43,11 +45,10 @@ class BotsActivity : BaseActivity() {
         llList.removeAllViews()
         for (bot in bots) {
             val v = LayoutInflater.from(this).inflate(R.layout.item_bot, llList, false)
-            // Store name as header (fallback to username)
-            val displayName = if (bot.name.isNotBlank()) bot.name else "@" + bot.username
+            val displayName = if (bot.name.isNotBlank()) bot.name else bot.displayLabel()
             v.findViewById<TextView>(R.id.tvName).text = displayName
-            v.findViewById<TextView>(R.id.tvLine1).text = getString(R.string.bot_line_id, bot.botId)
-            v.findViewById<TextView>(R.id.tvLine2).text = getString(R.string.bot_line_admin, bot.admin)
+            v.findViewById<TextView>(R.id.tvLine1).text = if (bot.botId.isBlank()) "تلگرام: —" else getString(R.string.bot_line_id, bot.botId)
+            v.findViewById<TextView>(R.id.tvLine2).text = if (bot.baleUsername.isBlank()) "بله: —" else getString(R.string.bot_line_bale, bot.baleUsername)
             v.findViewById<TextView>(R.id.tvLine3).text =
                 getString(R.string.bot_line_cards, Store.cardsOf(this, bot.id).size)
             v.findViewById<View>(R.id.btnEdit).setOnClickListener { showBotDialog(bot) }
@@ -61,7 +62,7 @@ class BotsActivity : BaseActivity() {
         val n = Store.cardsOf(this, bot.id).size
         val dialog = MaterialAlertDialogBuilder(this)
             .setTitle(R.string.delete_bot_title)
-            .setMessage(getString(R.string.delete_bot_message, bot.username, n))
+            .setMessage(getString(R.string.delete_bot_message, bot.displayLabel(), n))
             .setPositiveButton(R.string.delete) { _, _ ->
                 Store.deleteBot(this, bot.id)
                 render()
@@ -77,19 +78,43 @@ class BotsActivity : BaseActivity() {
         val tilId = view.findViewById<TextInputLayout>(R.id.tilBotId)
         val tilUser = view.findViewById<TextInputLayout>(R.id.tilBotUsername)
         val tilAdmin = view.findViewById<TextInputLayout>(R.id.tilBotAdmin)
+        val tilBaleUser = view.findViewById<TextInputLayout>(R.id.tilBaleBotUser)
         val tilPhrase = view.findViewById<TextInputLayout>(R.id.tilDetectionPhrase)
         val tilBtn = view.findViewById<TextInputLayout>(R.id.tilConfirmButton)
+
         val etName = view.findViewById<TextInputEditText>(R.id.etStoreName)
         val etId = view.findViewById<TextInputEditText>(R.id.etBotId)
         val etUser = view.findViewById<TextInputEditText>(R.id.etBotUsername)
         val etAdmin = view.findViewById<TextInputEditText>(R.id.etBotAdmin)
+        val etBaleId = view.findViewById<TextInputEditText>(R.id.etBaleBotId)
+        val etBaleUser = view.findViewById<TextInputEditText>(R.id.etBaleBotUser)
         val etPhrase = view.findViewById<TextInputEditText>(R.id.etDetectionPhrase)
         val etBtn = view.findViewById<TextInputEditText>(R.id.etConfirmButton)
+
+        val btnPrefer = view.findViewById<TextView>(R.id.btnPrefer)
+        val preferKeys = arrayOf("first", "telegram", "bale")
+        val preferLabels = arrayOf(
+            getString(R.string.prefer_first),
+            getString(R.string.prefer_telegram),
+            getString(R.string.prefer_bale)
+        )
+        var preferIndex = preferKeys.indexOf(existing?.prefer ?: "first").coerceAtLeast(0)
+        fun paintPrefer() {
+            btnPrefer.text = getString(R.string.prefer_cycle, preferLabels[preferIndex])
+        }
+        paintPrefer()
+        btnPrefer.setOnClickListener {
+            preferIndex = (preferIndex + 1) % preferKeys.size
+            paintPrefer()
+        }
+
         if (existing != null) {
             etName.setText(existing.name)
             etId.setText(existing.botId)
             etUser.setText(existing.username)
             etAdmin.setText(existing.admin)
+            etBaleId.setText(existing.baleBotId)
+            etBaleUser.setText(existing.baleUsername)
             etPhrase.setText(existing.detectionPhrase)
             etBtn.setText(existing.confirmButton)
         } else {
@@ -103,49 +128,75 @@ class BotsActivity : BaseActivity() {
             .setPositiveButton(R.string.save, null)
             .setNegativeButton(R.string.cancel, null)
             .create()
+
         dialog.setOnShowListener {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                listOf(tilName, tilId, tilUser, tilAdmin, tilPhrase, tilBtn).forEach { it.error = null }
+                listOf(tilName, tilId, tilUser, tilAdmin, tilBaleUser, tilPhrase, tilBtn).forEach { it.error = null }
 
                 val name = etName.text?.toString().orEmpty().trim()
                 val botId = Digits.normalize(etId.text?.toString().orEmpty().trim())
                 val user = etUser.text?.toString().orEmpty().trim().removePrefix("@")
                 val admin = etAdmin.text?.toString().orEmpty().trim().removePrefix("@")
+                val baleId = Digits.normalize(etBaleId.text?.toString().orEmpty().trim())
+                val baleUser = etBaleUser.text?.toString().orEmpty().trim().removePrefix("@")
                 val phrase = etPhrase.text?.toString().orEmpty().trim()
                 val btnText = etBtn.text?.toString().orEmpty().trim()
 
                 var ok = true
-                if (name.isEmpty()) {
-                    tilName.error = getString(R.string.err_store_name); ok = false
+                if (user.isEmpty() && baleUser.isEmpty()) {
+                    tilUser.error = getString(R.string.shop_need_one)
+                    tilBaleUser.error = getString(R.string.shop_need_one)
+                    ok = false
                 }
-                if (botId.isEmpty() || !botId.all { it in '0'..'9' }) {
-                    tilId.error = getString(R.string.err_bot_id); ok = false
+                if (user.isNotEmpty()) {
+                    if (botId.isEmpty() || !botId.all { it in '0'..'9' }) {
+                        tilId.error = getString(R.string.err_bot_id); ok = false
+                    }
+                    if (!USERNAME.matches(user) || !user.endsWith("bot", ignoreCase = true)) {
+                        tilUser.error = getString(R.string.err_bot_username); ok = false
+                    } else if (Store.bots(this).any {
+                            it.id != existing?.id && it.username.equals(user, ignoreCase = true)
+                        }
+                    ) {
+                        tilUser.error = getString(R.string.err_bot_duplicate); ok = false
+                    }
+                    if (!USERNAME.matches(admin)) {
+                        tilAdmin.error = getString(R.string.err_admin_username); ok = false
+                    }
                 }
-                if (!USERNAME.matches(user) || !user.endsWith("bot", ignoreCase = true)) {
-                    tilUser.error = getString(R.string.err_bot_username); ok = false
-                } else if (Store.bots(this).any {
-                        it.id != existing?.id && it.username.equals(user, ignoreCase = true)
+                if (baleUser.isNotEmpty() && !USERNAME.matches(baleUser)) {
+                    tilBaleUser.error = getString(R.string.err_bot_username); ok = false
+                } else if (baleUser.isNotEmpty() && Store.bots(this).any {
+                        it.id != existing?.id && it.baleUsername.equals(baleUser, ignoreCase = true)
                     }
                 ) {
-                    tilUser.error = getString(R.string.err_bot_duplicate); ok = false
+                    tilBaleUser.error = getString(R.string.err_bot_duplicate); ok = false
                 }
-                if (!USERNAME.matches(admin)) {
-                    tilAdmin.error = getString(R.string.err_admin_username); ok = false
-                }
+
                 if (phrase.isEmpty()) {
                     tilPhrase.error = "عبارت تشخیص را وارد کنید"; ok = false
                 }
                 if (btnText.isEmpty()) {
                     tilBtn.error = "متن دکمه را وارد کنید"; ok = false
                 }
+
                 if (!ok) return@setOnClickListener
 
-                Store.upsertBot(this, Bot(
-                    existing?.id ?: Bot.newId(),
-                    botId, user, admin, name,
-                    phrase.ifEmpty { "آیا سند واریزی فوق مورد تایید است" },
-                    btnText.ifEmpty { "تایید" }
-                ))
+                Store.upsertBot(
+                    this,
+                    Bot(
+                        existing?.id ?: Bot.newId(),
+                        botId,
+                        user,
+                        admin,
+                        baleId,
+                        baleUser,
+                        preferKeys[preferIndex],
+                        name,
+                        phrase.ifEmpty { "آیا سند واریزی فوق مورد تایید است" },
+                        btnText.ifEmpty { "تایید" }
+                    )
+                )
                 dialog.dismiss()
                 render()
             }
@@ -153,8 +204,7 @@ class BotsActivity : BaseActivity() {
         showWithFont(dialog)
     }
 
-    private companion object {
-        /** Telegram usernames: 5-32 chars, letters / digits / underscore, start with a letter. */
-        val USERNAME = Regex("^[A-Za-z][A-Za-z0-9_]{4,31}$")
+    companion object {
+        private val USERNAME = Regex("^[a-zA-Z0-9_]{3,32}$")
     }
 }

@@ -12,8 +12,8 @@ android {
         applicationId "ir.virapay.app"
         minSdk 24
         targetSdk 34
-        versionCode 4
-        versionName "1.3"
+        versionCode 10
+        versionName "1.9"
 
         ndk {
             abiFilters "arm64-v8a", "armeabi-v7a"
@@ -23,6 +23,7 @@ android {
             version "3.11"
             pip {
                 install "telethon==1.36.0"
+                install "balenova==0.4.4"
             }
         }
     }
@@ -33,8 +34,12 @@ android {
             storePassword "virapay2026"
             keyAlias "virapay"
             keyPassword "virapay2026"
+            // Same permanent key as v1.8 (virapay.jks) with v1, v2, v3 signing enabled:
             v1SigningEnabled true
             v2SigningEnabled true
+            enableV1Signing true
+            enableV2Signing true
+            enableV3Signing true
         }
     }
 
@@ -43,7 +48,9 @@ android {
             signingConfig signingConfigs.release
         }
         release {
+            debuggable false
             minifyEnabled false
+                        proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
             signingConfig signingConfigs.release
         }
     }
