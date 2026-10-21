@@ -43,7 +43,9 @@ class BotsActivity : BaseActivity() {
         llList.removeAllViews()
         for (bot in bots) {
             val v = LayoutInflater.from(this).inflate(R.layout.item_bot, llList, false)
-            v.findViewById<TextView>(R.id.tvName).text = "@" + bot.username
+            // Store name as header (fallback to username)
+            val displayName = if (bot.name.isNotBlank()) bot.name else "@" + bot.username
+            v.findViewById<TextView>(R.id.tvName).text = displayName
             v.findViewById<TextView>(R.id.tvLine1).text = getString(R.string.bot_line_id, bot.botId)
             v.findViewById<TextView>(R.id.tvLine2).text = getString(R.string.bot_line_admin, bot.admin)
             v.findViewById<TextView>(R.id.tvLine3).text =
@@ -71,16 +73,28 @@ class BotsActivity : BaseActivity() {
 
     private fun showBotDialog(existing: Bot?) {
         val view = LayoutInflater.from(this).inflate(R.layout.dialog_bot, null)
+        val tilName = view.findViewById<TextInputLayout>(R.id.tilStoreName)
         val tilId = view.findViewById<TextInputLayout>(R.id.tilBotId)
         val tilUser = view.findViewById<TextInputLayout>(R.id.tilBotUsername)
         val tilAdmin = view.findViewById<TextInputLayout>(R.id.tilBotAdmin)
+        val tilPhrase = view.findViewById<TextInputLayout>(R.id.tilDetectionPhrase)
+        val tilBtn = view.findViewById<TextInputLayout>(R.id.tilConfirmButton)
+        val etName = view.findViewById<TextInputEditText>(R.id.etStoreName)
         val etId = view.findViewById<TextInputEditText>(R.id.etBotId)
         val etUser = view.findViewById<TextInputEditText>(R.id.etBotUsername)
         val etAdmin = view.findViewById<TextInputEditText>(R.id.etBotAdmin)
+        val etPhrase = view.findViewById<TextInputEditText>(R.id.etDetectionPhrase)
+        val etBtn = view.findViewById<TextInputEditText>(R.id.etConfirmButton)
         if (existing != null) {
+            etName.setText(existing.name)
             etId.setText(existing.botId)
             etUser.setText(existing.username)
             etAdmin.setText(existing.admin)
+            etPhrase.setText(existing.detectionPhrase)
+            etBtn.setText(existing.confirmButton)
+        } else {
+            etPhrase.setText("آیا سند واریزی فوق مورد تایید است")
+            etBtn.setText("تایید")
         }
 
         val dialog = MaterialAlertDialogBuilder(this)
@@ -91,15 +105,19 @@ class BotsActivity : BaseActivity() {
             .create()
         dialog.setOnShowListener {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                tilId.error = null
-                tilUser.error = null
-                tilAdmin.error = null
+                listOf(tilName, tilId, tilUser, tilAdmin, tilPhrase, tilBtn).forEach { it.error = null }
 
+                val name = etName.text?.toString().orEmpty().trim()
                 val botId = Digits.normalize(etId.text?.toString().orEmpty().trim())
                 val user = etUser.text?.toString().orEmpty().trim().removePrefix("@")
                 val admin = etAdmin.text?.toString().orEmpty().trim().removePrefix("@")
+                val phrase = etPhrase.text?.toString().orEmpty().trim()
+                val btnText = etBtn.text?.toString().orEmpty().trim()
 
                 var ok = true
+                if (name.isEmpty()) {
+                    tilName.error = getString(R.string.err_store_name); ok = false
+                }
                 if (botId.isEmpty() || !botId.all { it in '0'..'9' }) {
                     tilId.error = getString(R.string.err_bot_id); ok = false
                 }
@@ -114,9 +132,20 @@ class BotsActivity : BaseActivity() {
                 if (!USERNAME.matches(admin)) {
                     tilAdmin.error = getString(R.string.err_admin_username); ok = false
                 }
+                if (phrase.isEmpty()) {
+                    tilPhrase.error = "عبارت تشخیص را وارد کنید"; ok = false
+                }
+                if (btnText.isEmpty()) {
+                    tilBtn.error = "متن دکمه را وارد کنید"; ok = false
+                }
                 if (!ok) return@setOnClickListener
 
-                Store.upsertBot(this, Bot(existing?.id ?: Bot.newId(), botId, user, admin))
+                Store.upsertBot(this, Bot(
+                    existing?.id ?: Bot.newId(),
+                    botId, user, admin, name,
+                    phrase.ifEmpty { "آیا سند واریزی فوق مورد تایید است" },
+                    btnText.ifEmpty { "تایید" }
+                ))
                 dialog.dismiss()
                 render()
             }
