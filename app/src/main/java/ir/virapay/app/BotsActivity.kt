@@ -26,13 +26,12 @@ class BotsActivity : BaseActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_bots)
-        applyRtl()
 
         findViewById<View>(R.id.btnBack).setOnClickListener { finish() }
         llList = findViewById(R.id.llList)
         tvEmpty = findViewById(R.id.tvEmpty)
 
-        findViewById<View>(R.id.fabAdd).setOnClickListener { showBotDialog(null) }
+        findViewById<View>(R.id.btnAdd).setOnClickListener { showBotDialog(null) }
 
         Fonts.apply(findViewById(android.R.id.content))
         render()
@@ -207,10 +206,12 @@ class BotsActivity : BaseActivity() {
                 }
 
                 if (phrase.isEmpty()) {
-                    tilPhrase.error = "عبارت تشخیص پرداخت این فروشگاه را وارد کنید"; ok = false
+                    tilPhrase.error = "عبارت تشخیص پرداخت این فروشگاه را وارد کنید"
+                    ok = false
                 }
                 if (btnText.isEmpty()) {
-                    tilBtn.error = "نام دکمه تایید این فروشگاه را وارد کنید"; ok = false
+                    tilBtn.error = "نام دکمه تایید این فروشگاه را وارد کنید"
+                    ok = false
                 }
 
                 if (!ok) return@setOnClickListener
