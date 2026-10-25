@@ -141,7 +141,7 @@ class MainActivity : BaseActivity() {
 
     private fun enforcePinGate() {
         val prefs = getSharedPreferences("ViraPayPrefs", Context.MODE_PRIVATE)
-        if (Session.unlocked) {
+        if (Session.isUnlocked(this)) {
             root.visibility = View.VISIBLE
             return
         }
@@ -166,8 +166,7 @@ class MainActivity : BaseActivity() {
                     return@setOnClickListener
                 }
                 if (PinStore.verify(prefs, input.text.toString())) {
-                    Session.unlocked = true
-                    Session.failedAttempts = 0
+                    Session.markUnlocked(this)
                     root.visibility = View.VISIBLE
                     dialog.dismiss()
                 } else {
@@ -204,7 +203,7 @@ class MainActivity : BaseActivity() {
                     a != second.text.toString() -> toast(R.string.pin_mismatch)
                     else -> {
                         PinStore.set(prefs, a)
-                        Session.unlocked = true
+                        Session.markUnlocked(this)
                         root.visibility = View.VISIBLE
                         dialog.dismiss()
                     }

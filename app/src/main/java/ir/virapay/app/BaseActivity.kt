@@ -12,15 +12,26 @@ import androidx.appcompat.app.AppCompatActivity
 /** Shared behaviour: Vazirmatn font, PIN protection for inner screens, top bar helper. */
 abstract class BaseActivity : AppCompatActivity() {
 
-    /** Inner screens bounce back to the lock screen if the process was restarted. */
+    /** Inner screens bounce back to the lock screen if the app is locked. */
     protected open val requiresUnlock: Boolean = true
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (requiresUnlock && !Session.unlocked) {
+        if (requiresUnlock && !Session.isUnlocked(this)) {
             startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP))
             finish()
+            return
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        Session.touch(this)
+    }
+
+    override fun onPause() {
+        Session.touch(this)
+        super.onPause()
     }
 
     override fun onContentChanged() {
