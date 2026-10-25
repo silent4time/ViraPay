@@ -3,7 +3,16 @@ name: Build APK
 on:
   push:
     branches: [ main, master ]
+    tags: [ 'v*' ]
   workflow_dispatch:
+    inputs:
+      release:
+        description: 'Publish a GitHub Release (tag v<versionName>) with the signed APK'
+        required: false
+        default: 'false'
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -20,9 +29,59 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.7'
+
+      - name: Read version
+        id: ver
+        run: |
+          VERSION=$(grep -m1 -E '^\s*versionName\s+"' app/build.gradle | sed -E 's/.*"([^"]+)".*/\1/')
+          CODE=$(grep -m1 -E '^\s*versionCode\s+[0-9]+' app/build.gradle | grep -oE '[0-9]+')
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "code=$CODE" >> "$GITHUB_OUTPUT"
+          echo "Version $VERSION ($CODE)"
+
       - name: Build debug APK
         run: gradle assembleDebug --no-daemon
+
+      - name: Unit tests (if any)
+        continue-on-error: true
+        run: |
+          if gradle tasks --all --no-daemon | grep -q '^testDebugUnitTest'; then
+            gradle testDebugUnitTest --no-daemon
+          else
+            echo "No unit test task found, skipping."
+          fi
+
+      - name: Build signed release APK
+        run: gradle assembleRelease --no-daemon
+
+      - name: Prepare release APK
+        run: |
+          APK=$(ls app/build/outputs/apk/release/*.apk | head -n1)
+          mkdir -p dist
+          cp "$APK" "dist/ViraPay-${{ steps.ver.outputs.version }}.apk"
+          ls -l dist
+          BT=$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -n1)
+          "$BT/apksigner" verify --print-certs "dist/ViraPay-${{ steps.ver.outputs.version }}.apk" | grep -i 'SHA-256' || true
+
       - uses: actions/upload-artifact@v4
         with:
           name: ViraPay-debug-apk
           path: app/build/outputs/apk/debug/*.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ViraPay-release-apk
+          path: dist/*.apk
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && github.event.inputs.release == 'true')
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('v{0}', steps.ver.outputs.version) }}
+          target_commitish: ${{ github.sha }}
+          name: ViraPay ${{ steps.ver.outputs.version }}
+          body_path: release_notes.md
+          files: dist/*.apk
+          prerelease: false
+          make_latest: 'true'
+          fail_on_unmatched_files: true

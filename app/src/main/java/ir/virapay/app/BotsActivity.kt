@@ -25,6 +25,7 @@ class BotsActivity : BaseActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (isFinishing) return
         setContentView(R.layout.activity_bots)
 
         findViewById<View>(R.id.btnBack).setOnClickListener { finish() }
@@ -39,6 +40,7 @@ class BotsActivity : BaseActivity() {
 
     override fun onResume() {
         super.onResume()
+        if (isFinishing || !::llList.isInitialized) return
         render()
     }
 
