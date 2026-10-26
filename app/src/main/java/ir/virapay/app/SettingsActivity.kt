@@ -47,9 +47,6 @@ class SettingsActivity : BaseActivity() {
             Item("💳", R.string.cards_title, { getString(R.string.settings_count_cards, Store.cards(this).size) }) {
                 startActivity(Intent(this, CardsActivity::class.java))
             },
-            Item("🧾", R.string.detect_title, {
-                getString(R.string.detect_sub, approveLabel())
-            }) { showDetectDialog() },
             Item("🔑", R.string.change_pin, { getString(R.string.settings_pin_sub) }) { showChangePinDialog() }
         )
         if (LicenseManager.enabled()) {
@@ -92,39 +89,6 @@ class SettingsActivity : BaseActivity() {
         if (!session.exists() || session.length() == 0L) return getString(R.string.bale_need_token)
         val user = prefs.getString("bale_user_name", "").orEmpty()
         return if (user.isNotBlank()) getString(R.string.bale_ready_user, user) else getString(R.string.bale_ready)
-    }
-
-    private fun approveLabel(): String {
-        val prefs = getSharedPreferences("ViraPayPrefs", Context.MODE_PRIVATE)
-        return prefs.getString("pay_approve_label", null)?.trim().orEmpty()
-            .ifBlank { getString(R.string.detect_default_approve) }
-    }
-
-    private fun showDetectDialog() {
-        val prefs = getSharedPreferences("ViraPayPrefs", Context.MODE_PRIVATE)
-        val view = LayoutInflater.from(this).inflate(R.layout.dialog_detect, null)
-        val etTriggers = view.findViewById<com.google.android.material.textfield.TextInputEditText>(R.id.etTriggers)
-        val etApprove = view.findViewById<com.google.android.material.textfield.TextInputEditText>(R.id.etApproveLabel)
-        etTriggers.setText(
-            prefs.getString("pay_triggers", null)?.ifBlank { null }
-                ?: getString(R.string.detect_default_triggers)
-        )
-        etApprove.setText(approveLabel())
-        val dialog = MaterialAlertDialogBuilder(this)
-            .setTitle(R.string.detect_title)
-            .setView(view)
-            .setPositiveButton(R.string.save) { _, _ ->
-                val triggers = etTriggers.text?.toString().orEmpty().trim()
-                val label = etApprove.text?.toString().orEmpty().trim()
-                prefs.edit()
-                    .putString("pay_triggers", triggers.ifBlank { getString(R.string.detect_default_triggers) })
-                    .putString("pay_approve_label", label.ifBlank { getString(R.string.detect_default_approve) })
-                    .apply()
-                toast(R.string.detect_saved)
-            }
-            .setNegativeButton(R.string.cancel, null)
-            .create()
-        showWithFont(dialog)
     }
 
     /** PIN: 4 to 6 digits; the current PIN is required to change it. */

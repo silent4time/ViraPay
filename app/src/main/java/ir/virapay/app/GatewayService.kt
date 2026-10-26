@@ -63,9 +63,9 @@ class GatewayService : Service() {
         )
         val tgEnabled = prefs.getBoolean("telegram_enabled", true)
         val baleEnabled = prefs.getBoolean("bale_enabled", false)
-        val triggerText = prefs.getString("pay_triggers", null).orEmpty().ifBlank {
-            "یک پرداخت جدید انجام شده است\nخرید سرویس جدید"
-        }
+        // Global detection phrase was removed from settings (per-store only since 1.9.6):
+        // ignore any stale pay_triggers / pay_approve_label prefs and always send the defaults.
+        val triggerText = "یک پرداخت جدید انجام شده است\nخرید سرویس جدید"
         val triggerArr = org.json.JSONArray()
         triggerText.split('\n').map { it.trim() }.filter { it.isNotEmpty() }.forEach { triggerArr.put(it) }
         configObj.put(
@@ -74,7 +74,7 @@ class GatewayService : Service() {
                 .put("triggers", triggerArr)
                 .put(
                     "approve_label",
-                    prefs.getString("pay_approve_label", null).orEmpty().ifBlank { "تایید پرداخت" }
+                    "تایید پرداخت"
                 )
         )
         configObj.put(
