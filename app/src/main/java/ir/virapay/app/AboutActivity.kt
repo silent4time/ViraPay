@@ -24,7 +24,117 @@ class AboutActivity : BaseActivity() {
         findViewById<MaterialButton>(R.id.btnReport).setOnClickListener { showReportDialog() }
         findViewById<MaterialButton>(R.id.btnMessage).setOnClickListener { showMessageDialog() }
         findViewById<MaterialButton>(R.id.btnGithub).setOnClickListener { open(AppConfig.GITHUB_URL) }
+
+        tvUpdateStatus = findViewById(R.id.tvUpdateStatus)
+        tvChangelog = findViewById(R.id.tvChangelog)
+        btnUpdate = findViewById(R.id.btnUpdate)
+        btnCheckUpdate = findViewById(R.id.btnCheckUpdate)
+        btnCheckUpdate.setOnClickListener { runCheck(force = true) }
+        btnUpdate.setOnClickListener { startUpdate() }
+        runCheck(force = false)
     }
+
+    private lateinit var tvUpdateStatus: TextView
+    private lateinit var tvChangelog: TextView
+    private lateinit var btnUpdate: MaterialButton
+    private lateinit var btnCheckUpdate: MaterialButton
+    private var pending: Updater.Release? = null
+    private var downloaded: java.io.File? = null
+    private var busy = false
+
+    override fun onResume() {
+        super.onResume()
+        // Returning from the "install unknown apps" screen: continue if allowed now.
+        val f = downloaded
+        if (f != null && f.exists() && Updater.canInstall(this)) launchInstaller(f)
+    }
+
+    private fun runCheck(force: Boolean) {
+        if (busy) return
+        busy = true
+        btnCheckUpdate.isEnabled = false
+        tvUpdateStatus.setText(R.string.update_checking)
+        Thread {
+            val r = Updater.check(this, force)
+            runOnUiThread {
+                busy = false
+                if (isFinishing) return@runOnUiThread
+                btnCheckUpdate.isEnabled = true
+                showResult(r)
+            }
+        }.start()
+    }
+
+    private fun showResult(r: Updater.Result) {
+        val current = BuildConfig.VERSION_NAME
+        pending = null
+        btnUpdate.visibility = android.view.View.GONE
+        tvChangelog.visibility = android.view.View.GONE
+        when {
+            r.hasUpdate() -> {
+                val rel = r.release!!
+                pending = rel
+                tvUpdateStatus.text = getString(R.string.update_available, rel.version, current)
+                if (rel.body.isNotBlank()) {
+                    tvChangelog.text = rel.body.trim()
+                    tvChangelog.visibility = android.view.View.VISIBLE
+                }
+                btnUpdate.visibility = android.view.View.VISIBLE
+            }
+            r.status == Updater.Status.OK -> tvUpdateStatus.text = getString(R.string.update_latest, current)
+            r.status == Updater.Status.NOT_ACCESSIBLE -> tvUpdateStatus.setText(R.string.update_not_accessible)
+            r.status == Updater.Status.NO_RELEASE -> tvUpdateStatus.setText(R.string.update_no_release)
+            else -> tvUpdateStatus.setText(R.string.update_network_error)
+        }
+        Fonts.apply(findViewById(R.id.content))
+    }
+
+    private fun startUpdate() {
+        val rel = pending ?: return
+        val f = downloaded
+        if (f != null && f.exists() && f.name == "ViraPay-${rel.version}.apk") { installOrAsk(f); return }
+        if (busy) return
+        busy = true
+        btnUpdate.isEnabled = false
+        btnCheckUpdate.isEnabled = false
+        btnUpdate.text = getString(R.string.update_downloading, "۰")
+        Thread {
+            val result = runCatching {
+                Updater.download(this, rel) { pct ->
+                    runOnUiThread { btnUpdate.text = getString(R.string.update_downloading, faDigits(pct)) }
+                }
+            }
+            runOnUiThread {
+                busy = false
+                btnUpdate.isEnabled = true
+                btnCheckUpdate.isEnabled = true
+                btnUpdate.setText(R.string.update_now)
+                result.onSuccess { downloaded = it; installOrAsk(it) }
+                    .onFailure { toast(it.message ?: getString(R.string.update_err_download)) }
+            }
+        }.start()
+    }
+
+    private fun installOrAsk(f: java.io.File) {
+        if (Updater.canInstall(this)) {
+            launchInstaller(f)
+        } else {
+            toast(R.string.update_need_permission)
+            try { startActivity(Updater.unknownSourcesIntent(this)) } catch (e: ActivityNotFoundException) { toast(R.string.no_app_found) }
+        }
+    }
+
+    private fun launchInstaller(f: java.io.File) {
+        downloaded = null
+        try {
+            startActivity(Updater.installIntent(this, f))
+        } catch (e: ActivityNotFoundException) {
+            toast(R.string.no_app_found)
+        }
+    }
+
+    private fun faDigits(n: Int): String =
+        n.toString().map { if (it in '0'..'9') '۰' + (it - '0') else it }.joinToString("")
 
     private fun versionName(): String = try {
         packageManager.getPackageInfo(packageName, 0).versionName ?: "?"

@@ -76,6 +76,7 @@ class MainActivity : BaseActivity() {
         bindViews()
         setupListeners()
         enforcePinGate()
+        Updater.checkInBackground(this)
     }
 
     override fun onResume() {

@@ -53,6 +53,8 @@ class GatewayService : Service() {
 
         if (running) return START_STICKY
 
+        Updater.checkInBackground(this)
+
         // Settings come from storage so a system restart (null intent) still works
         val prefs = getSharedPreferences("ViraPayPrefs", Context.MODE_PRIVATE)
         val rawApiId = prefs.getString("api_id", "")?.toIntOrNull()

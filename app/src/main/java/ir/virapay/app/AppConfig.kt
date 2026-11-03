@@ -28,4 +28,12 @@ object AppConfig {
     const val GITHUB_URL = "https://github.com/silent4time/ViraPay"
     const val ISSUES_URL = "https://github.com/silent4time/ViraPay/issues"
     const val CONTACT_TELEGRAM = "silent4time"
+
+    /**
+     * In-app updates: GitHub repo whose *public* Releases API is read
+     * (GET https://api.github.com/repos/<UPDATE_REPO>/releases/latest).
+     * No token is embedded. A private repo answers 404 to anonymous calls, so for updates to
+     * work this must point at a public repo (or a public releases mirror).
+     */
+    const val UPDATE_REPO = "silent4time/ViraPay"
 }

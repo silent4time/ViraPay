@@ -224,4 +224,24 @@
     <string name="license_err_revoked">این لایسنس لغو شده است</string>
     <string name="license_err_network">ارتباط با سرور برقرار نشد</string>
     <string name="license_err_generic">خطا در فعال‌سازی لایسنس</string>
+
+    <!-- In-app update -->
+    <string name="update_section">🔄 به‌روزرسانی</string>
+    <string name="update_idle">برای دریافت نسخهٔ جدید، «بررسی به‌روزرسانی» را بزنید.</string>
+    <string name="update_check">بررسی به‌روزرسانی</string>
+    <string name="update_now">به‌روزرسانی</string>
+    <string name="update_checking">در حال بررسی…</string>
+    <string name="update_available">نسخهٔ جدید %1$s در دسترس است (نسخهٔ فعلی: %2$s)</string>
+    <string name="update_latest">شما از آخرین نسخه (%1$s) استفاده می‌کنید.</string>
+    <string name="update_not_accessible">دسترسی به فهرست نسخه‌ها در گیت‌هاب ممکن نیست؛ مخزن انتشار باید عمومی باشد.</string>
+    <string name="update_network_error">ارتباط با گیت‌هاب برقرار نشد؛ بعداً دوباره تلاش کنید.</string>
+    <string name="update_no_release">نسخهٔ منتشرشده‌ای پیدا نشد.</string>
+    <string name="update_downloading">در حال دریافت… %1$s٪</string>
+    <string name="update_need_permission">برای نصب به‌روزرسانی، اجازهٔ «نصب برنامه‌های ناشناس» را به ویراپِی بدهید و دوباره «به‌روزرسانی» را بزنید.</string>
+    <string name="update_err_download">دریافت فایل به‌روزرسانی ناموفق بود.</string>
+    <string name="update_err_verify">فایل دریافت‌شده سالم نیست (اندازه یا SHA-256 مطابقت ندارد).</string>
+    <string name="update_err_signer">امضای فایل دریافت‌شده با نسخهٔ نصب‌شده یکسان نیست؛ نصب انجام نشد.</string>
+    <string name="update_channel">به‌روزرسانی‌ها</string>
+    <string name="update_notif_title">نسخهٔ جدید ویراپِی (%1$s) آماده است</string>
+    <string name="update_notif_text">برای دیدن تغییرات و به‌روزرسانی بزنید.</string>
 </resources>
