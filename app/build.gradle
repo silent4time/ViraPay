@@ -138,3 +138,7 @@ tasks.register('downloadFonts') {
 }
 
 tasks.matching { it.name == 'preBuild' }.configureEach { dependsOn 'downloadFonts' }
+
+// Unit tests run as part of every debug build (CI's own test step cannot detect the task),
+// so a failing test fails the CI build.
+tasks.matching { it.name == 'assembleDebug' }.configureEach { dependsOn 'testDebugUnitTest' }
