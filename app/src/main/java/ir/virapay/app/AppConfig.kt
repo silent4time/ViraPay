@@ -54,7 +54,7 @@ object AppConfig {
     }
 
     fun isUsablePublicKey(key: String): Boolean {
-        val k = key.trim().replace("\s".toRegex(), "")
+        val k = key.filterNot(Char::isWhitespace)
         return k.isNotEmpty() &&
             !k.startsWith("REPLACE_", ignoreCase = true) &&
             k.length >= 80 &&
