@@ -43,6 +43,7 @@ class MainActivity : BaseActivity() {
     private lateinit var statusDot: View
     private lateinit var tvConnTelegram: TextView
     private lateinit var tvConnBale: TextView
+    private lateinit var tvConnApi: TextView
     private lateinit var tvConnSms: TextView
     private lateinit var tvConnBots: TextView
     private lateinit var tvConnCards: TextView
@@ -109,6 +110,7 @@ class MainActivity : BaseActivity() {
         statusDot = findViewById(R.id.statusDot)
         tvConnTelegram = findViewById(R.id.tvConnTelegram)
         tvConnBale = findViewById(R.id.tvConnBale)
+        tvConnApi = findViewById(R.id.tvConnApi)
         tvConnSms = findViewById(R.id.tvConnSms)
         tvConnBots = findViewById(R.id.tvConnBots)
         tvConnCards = findViewById(R.id.tvConnCards)
@@ -247,8 +249,15 @@ class MainActivity : BaseActivity() {
         val hasSession = sessionFile.exists() && sessionFile.length() > 0 && isAuth
         val tgReady = tgEnabled && hasSession
         val baleReady = baleEnabled && java.io.File(filesDir, "bale_admin.session").let { it.exists() && it.length() > 0 }
-        if (!tgReady && !baleReady) {
-            when {
+        val bots = Store.bots(this)
+        val cards = Store.cards(this)
+        val readyVitrin = bots.any { it.isReadyVitrin() }
+        val onlyVitrin = bots.isNotEmpty() && bots.all { it.isVitrin() }
+        if (!readyVitrin && !tgReady && !baleReady) {
+            if (onlyVitrin) {
+                toast(R.string.need_vitrin)
+                startActivity(Intent(this, BotsActivity::class.java))
+            } else when {
                 baleEnabled && !tgEnabled -> {
                     toast(R.string.need_bale)
                     startActivity(Intent(this, BaleActivity::class.java))
@@ -264,16 +273,14 @@ class MainActivity : BaseActivity() {
             }
             return
         }
-        val bots = Store.bots(this)
-        val cards = Store.cards(this)
         if (bots.isEmpty()) {
             toast(R.string.need_bot)
             startActivity(Intent(this, BotsActivity::class.java))
             return
         }
-        if (cards.isEmpty()) {
-            toast(R.string.need_card)
-            startActivity(Intent(this, CardsActivity::class.java))
+        if (!readyVitrin && cards.isEmpty()) {
+            toast(if (onlyVitrin) R.string.need_vitrin else R.string.need_card)
+            startActivity(Intent(this, if (onlyVitrin) BotsActivity::class.java else CardsActivity::class.java))
             return
         }
         if (GatewayService.running) {
@@ -333,6 +340,10 @@ class MainActivity : BaseActivity() {
             tvConnBale,
             if (running) GatewayService.baleConnection else stoppedBale(prefs)
         )
+        paintChannel(
+            tvConnApi,
+            if (running) GatewayService.apiConnection else stoppedApi()
+        )
 
         val sms = hasSmsPermission()
         tvConnSms.setText(if (sms) R.string.sms_granted else R.string.sms_missing)
@@ -353,6 +364,8 @@ class MainActivity : BaseActivity() {
 
     private fun stoppedTelegram(prefs: android.content.SharedPreferences): String {
         if (!prefs.getBoolean("telegram_enabled", true)) return "disabled"
+        val bots = Store.bots(this)
+        if (bots.isNotEmpty() && bots.none { !it.isVitrin() && it.username.isNotBlank() }) return "disabled"
         val session = java.io.File(filesDir, "virapay_session.session")
         val ready = prefs.getBoolean("telegram_authorized", false) && session.exists() && session.length() > 0
         return if (ready) "ready" else "off"
@@ -360,8 +373,19 @@ class MainActivity : BaseActivity() {
 
     private fun stoppedBale(prefs: android.content.SharedPreferences): String {
         if (!prefs.getBoolean("bale_enabled", false)) return "disabled"
+        val bots = Store.bots(this)
+        if (bots.isNotEmpty() && bots.none { !it.isVitrin() && it.baleUsername.isNotBlank() }) return "disabled"
         val session = java.io.File(filesDir, "bale_admin.session")
         return if (session.exists() && session.length() > 0) "ready" else "unconfigured"
+    }
+
+    private fun stoppedApi(): String {
+        val bots = Store.bots(this)
+        return when {
+            bots.none { it.isVitrin() } -> "disabled"
+            bots.any { it.isReadyVitrin() } -> "ready"
+            else -> "unconfigured"
+        }
     }
 
     private fun paintChannel(view: TextView, state: String) {
@@ -372,6 +396,7 @@ class MainActivity : BaseActivity() {
             "error" -> R.string.conn_error to R.color.vp_error
             "disabled" -> R.string.conn_disabled to R.color.vp_text_secondary
             "unconfigured" -> R.string.conn_unconfigured to R.color.vp_gold
+            "auth" -> R.string.conn_auth to R.color.vp_error
             else -> R.string.conn_off to R.color.vp_text_secondary
         }
         view.setText(text)

@@ -318,6 +318,105 @@ class BaleClientTests(unittest.TestCase):
         self.assertEqual(msg["reply_to_message_id"], 3)
 
 
+class VitrinKeepalive(unittest.TestCase):
+    def test_interval_is_three_minutes(self):
+        self.assertEqual(e.health_interval_seconds(), 180)
+        self.assertEqual(e.VITRIN_SMS_SECONDS, 15)
+
+    def test_classify_http_health(self):
+        self.assertEqual(e.classify_http_health(200), "connected")
+        self.assertEqual(e.classify_http_health(204), "connected")
+        self.assertEqual(e.classify_http_health(401), "auth")
+        self.assertEqual(e.classify_http_health(403), "auth")
+        self.assertEqual(e.classify_http_health(500), "down")
+        self.assertEqual(e.classify_http_health(None, "timed out"), "down")
+        self.assertEqual(e.classify_http_health(200, "boom"), "down")
+
+    def test_safe_vitrin_url(self):
+        self.assertEqual(e.safe_vitrin_url("  https://shop.example/hook  "), "https://shop.example/hook")
+        self.assertIsNone(e.safe_vitrin_url("http://shop.example/hook"))
+        self.assertIsNone(e.safe_vitrin_url("https://user:pass@shop.example/hook"))
+        self.assertIsNone(e.safe_vitrin_url("https://user@shop.example/hook"))
+        self.assertIsNone(e.safe_vitrin_url(""))
+        self.assertIsNone(e.safe_vitrin_url("not a url"))
+
+    def test_payloads_hide_sms_body_and_full_card(self):
+        ping = e.vitrin_ping_payload("فروش")
+        self.assertEqual(ping, {"event": "ping", "source": "virapay", "store": "فروش"})
+        pay = e.vitrin_payment_payload("فروش", 2_000_000, 99, "Resalat", "1111")
+        self.assertEqual(set(pay), {"event", "source", "store", "rial", "toman", "sms_id", "sender", "card_last4"})
+        self.assertEqual(pay["event"], "payment")
+        self.assertEqual(pay["rial"], 2_000_000)
+        self.assertEqual(pay["toman"], 200_000)
+        self.assertEqual(pay["sms_id"], "99")
+        self.assertEqual(pay["card_last4"], "1111")
+
+    def test_post_signed_json(self):
+        status, err = e.post_signed_json("http://shop.example/hook", "tok", {"a": 1})
+        self.assertEqual((status, err), (None, "bad_url"))
+        status, err = e.post_signed_json("https://user:secret@shop.example/hook", "tok", {"a": 1})
+        self.assertEqual(err, "bad_url")
+        status, err = e.post_signed_json("https://shop.example/hook", "  ", {"a": 1})
+        self.assertEqual(err, "no_token")
+
+        def down(*_a, **_k):
+            raise urllib.error.URLError("down")
+
+        status, err = e.post_signed_json("https://shop.example/hook", "tok", {"a": 1}, urlopen=down)
+        self.assertIsNone(status)
+        self.assertIn("down", err)
+
+        class Resp:
+            status = 200
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_a):
+                return False
+
+        def ok(req, timeout=15):
+            self.assertEqual(req.get_header("Authorization"), "Bearer tok")
+            self.assertIn(b'"event": "ping"', req.data)
+            return Resp()
+
+        status, err = e.post_signed_json(
+            "https://shop.example/hook", "tok", {"event": "ping"}, urlopen=ok
+        )
+        self.assertEqual((status, err), (200, None))
+
+        def denied(req, timeout=15):
+            raise urllib.error.HTTPError(req.full_url, 401, "no", hdrs=None, fp=None)
+
+        status, err = e.post_signed_json("https://shop.example/hook", "tok", {}, urlopen=denied)
+        self.assertEqual((status, err), (401, None))
+        self.assertEqual(e.classify_http_health(status, err), "auth")
+
+    def test_extract_deposit_rial(self):
+        plus = e.build_rule("+1,000")
+        self.assertEqual(e.extract_deposit_rial("واریز +5,000,000 مانده 12", plus), 5_000_000)
+        self.assertNotEqual(e.extract_deposit_rial("+5,000,000", plus), 5_000)
+        self.assertIsNone(e.extract_deposit_rial("برداشت -5,000,000", plus))
+        word = {"plus": False, "word": "واریز"}
+        self.assertEqual(e.extract_deposit_rial("2,500,000 ریال واریز شد", word), 2_500_000)
+        self.assertIsNone(e.extract_deposit_rial("2,500,000 ریال برداشت شد", word))
+        self.assertIsNone(e.extract_deposit_rial("-2,500,000 واریز", word))
+        self.assertIsNone(e.extract_deposit_rial("2,500,000 ریال", word))
+
+    def test_fresh_deposits_sender_and_used_once(self):
+        e._used_sms_ids.clear()
+        act = FakeActivity([
+            sms("+5,000,000", sender="Mellat", sid="1"),
+            sms("+5,000,000", sender="Resalat", sid="2"),
+            sms("+5,000,000", sender="Resalat", sid="3", age_min=45),
+        ])
+        rule = e.build_rule("+1,000")
+        self.assertEqual(e.fresh_deposits(act, "Resalat", rule), [("2", 5_000_000)])
+        self.assertEqual(e.fresh_deposits(act, "", rule), [])
+        e.consume_sms(None, "2")
+        self.assertEqual(e.fresh_deposits(act, "Resalat", rule), [])
+
+
 class _Body:
     def __init__(self, data):
         self._data = data

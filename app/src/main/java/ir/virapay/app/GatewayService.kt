@@ -35,6 +35,10 @@ class GatewayService : Service() {
 
         @Volatile
         var baleConnection = "idle"
+
+        /** idle | connecting | connected | error | auth | disabled */
+        @Volatile
+        var apiConnection = "idle"
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -92,20 +96,35 @@ class GatewayService : Service() {
                 )
         )
         val config = configObj.toString()
-        if (configObj.getJSONArray("bots").length() == 0) {
-            LogBus.append("❌ No bot with a card is defined. / ربات یا کارت تعریف نشده است.")
+        val botsArr = configObj.getJSONArray("bots")
+        if (botsArr.length() == 0) {
+            LogBus.append("❌ فروشگاهی برای شروع درگاه نیست. کیوسک به کارت نیاز دارد و ویترین به آدرس، توکن و سرشماره.")
             stopSelf()
             return START_NOT_STICKY
         }
 
+        var useTg = false
+        var useBale = false
+        var useApi = false
+        for (i in 0 until botsArr.length()) {
+            val bot = botsArr.getJSONObject(i)
+            if (bot.optString("kind") == "vitrin") {
+                useApi = true
+            } else {
+                if (bot.optString("username").isNotBlank()) useTg = true
+                if (bot.optString("bale_username").isNotBlank()) useBale = true
+            }
+        }
+
         running = true
         val baleSession = java.io.File(filesDir, "bale_admin.session")
-        telegramConnection = if (tgEnabled) "connecting" else "disabled"
+        telegramConnection = if (tgEnabled && useTg) "connecting" else "disabled"
         baleConnection = when {
-            !baleEnabled -> "disabled"
+            !baleEnabled || !useBale -> "disabled"
             !baleSession.exists() || baleSession.length() == 0L -> "unconfigured"
             else -> "connecting"
         }
+        apiConnection = if (useApi) "connecting" else "disabled"
         connection = "connecting"
         val service = this
         thread {
@@ -122,6 +141,7 @@ class GatewayService : Service() {
                 connection = "idle"
                 telegramConnection = "idle"
                 baleConnection = "idle"
+                apiConnection = "idle"
                 LogBus.append("🔴 Gateway stopped. / درگاه متوقف شد.")
                 stopSelf()
             }
@@ -152,11 +172,16 @@ class GatewayService : Service() {
 
     /** Called from Python. One channel failing must not clear the other. */
     fun setChannelConnection(channel: String, state: String) {
-        if (channel == "bale") baleConnection = state else telegramConnection = state
+        when (channel) {
+            "bale" -> baleConnection = state
+            "api" -> apiConnection = state
+            else -> telegramConnection = state
+        }
+        val channels = listOf(telegramConnection, baleConnection, apiConnection)
         connection = when {
-            telegramConnection == "connected" || baleConnection == "connected" -> "connected"
-            telegramConnection == "connecting" || baleConnection == "connecting" -> "connecting"
-            telegramConnection == "error" || baleConnection == "error" -> "error"
+            channels.any { it == "connected" } -> "connected"
+            channels.any { it == "connecting" } -> "connecting"
+            channels.any { it == "error" || it == "auth" } -> "error"
             else -> "idle"
         }
     }

@@ -13,6 +13,7 @@
     <string name="section_connection">📡 وضعیت اتصال</string>
     <string name="conn_telegram">تلگرام</string>
     <string name="conn_bale">بله</string>
+    <string name="conn_api">ویترین (API)</string>
     <string name="conn_sms">دسترسی پیامک</string>
     <string name="conn_bots">ربات‌های تعریف‌شده</string>
     <string name="conn_cards">کارت‌های تعریف‌شده</string>
@@ -24,6 +25,7 @@
     <string name="conn_disabled">غیرفعال</string>
     <string name="conn_ready">آماده</string>
     <string name="conn_unconfigured">ناقص</string>
+    <string name="conn_auth">توکن رد شد</string>
     <string name="sms_granted">مجاز</string>
     <string name="sms_missing">نیاز به دسترسی</string>
     <string name="section_stats">📊 آمار تراکنش‌ها</string>
@@ -42,6 +44,7 @@
     <string name="need_channel">تلگرام یا بله را فعال و تنظیم کنید</string>
     <string name="need_bot">ابتدا یک ربات تعریف کنید</string>
     <string name="need_card">ابتدا برای ربات یک کارت تعریف کنید</string>
+    <string name="need_vitrin">برای ویترین، آدرس https، توکن، سرشماره و نمونه پیامک لازم است</string>
     <string name="already_running">درگاه از قبل روشن است</string>
     <string name="sms_permission_needed">برای تایید پرداخت، دسترسی خواندن پیامک لازم است</string>
     <string name="log_starting">🚀 در حال روشن کردن درگاه…</string>
