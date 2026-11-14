@@ -10,8 +10,9 @@ object AppConfig {
     const val DEFAULT_API_HASH = "b18441a1ff607e10a989891a5462e627"
 
     /**
-     * Licensing is fully implemented but switched OFF.
-     * While false: no limits, no activation screen. Flip to true when you are ready.
+     * Feature limits (1 bot / 1 card without a license) are switched OFF.
+     * The activation screen is shown anyway, because in-app updates require a valid license.
+     * Flip this to true when you are ready to enforce the free-tier limits.
      */
     const val LICENSE_ENABLED = false
 
@@ -19,9 +20,19 @@ object AppConfig {
     const val FREE_MAX_BOTS = 1
     const val FREE_MAX_CARDS = 1
 
-    /** Your license server (see /license-server) and its public key (X.509, Base64). */
-    const val LICENSE_SERVER_URL = "https://license.example.com"
-    const val LICENSE_PUBLIC_KEY = "REPLACE_WITH_BASE64_X509_PUBLIC_KEY"
+    /**
+     * License + update server origin. Comes from BuildConfig (gradle.properties
+     * VIRAPAY_LICENSE_SERVER_URL, overridable with -P at build time).
+     * Default is the placeholder https://license.example.com — do not guess a real host.
+     */
+    val LICENSE_SERVER_URL: String get() = BuildConfig.LICENSE_SERVER_URL
+
+    /**
+     * X.509 SubjectPublicKeyInfo, Base64 (printed by license-server/gen_keys.py).
+     * Comes from BuildConfig (VIRAPAY_LICENSE_PUBLIC_KEY). Default is a placeholder;
+     * do not generate or commit a real production key in the repo.
+     */
+    val LICENSE_PUBLIC_KEY: String get() = BuildConfig.LICENSE_PUBLIC_KEY
 
     /** About screen. */
     const val BUILDER_NAME = "Nasrollah Valizadeh (silent4time)"
@@ -29,11 +40,24 @@ object AppConfig {
     const val ISSUES_URL = "https://github.com/silent4time/ViraPay/issues"
     const val CONTACT_TELEGRAM = "silent4time"
 
-    /**
-     * In-app updates: GitHub repo whose *public* Releases API is read
-     * (GET https://api.github.com/repos/<UPDATE_REPO>/releases/latest).
-     * No token is embedded. A private repo answers 404 to anonymous calls, so for updates to
-     * work this must point at a public repo (or a public releases mirror).
-     */
-    const val UPDATE_REPO = "silent4time/ViraPay"
+    /** True only when a real HTTPS origin has been provided (not the example.com placeholder). */
+    fun licenseServerConfigured(): Boolean = isUsableServerUrl(LICENSE_SERVER_URL)
+
+    /** True only when a real Base64 public key has been provided (not the REPLACE_ placeholder). */
+    fun licensePublicKeyConfigured(): Boolean = isUsablePublicKey(LICENSE_PUBLIC_KEY)
+
+    fun isUsableServerUrl(url: String): Boolean {
+        val u = url.trim()
+        return u.startsWith("https://") &&
+            !u.contains("example.com", ignoreCase = true) &&
+            !u.contains("example.ir", ignoreCase = true)
+    }
+
+    fun isUsablePublicKey(key: String): Boolean {
+        val k = key.trim().replace("\s".toRegex(), "")
+        return k.isNotEmpty() &&
+            !k.startsWith("REPLACE_", ignoreCase = true) &&
+            k.length >= 80 &&
+            k.matches(Regex("^[A-Za-z0-9+/=]+$"))
+    }
 }

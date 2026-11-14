@@ -24,16 +24,38 @@ class SemVerTest {
         assertFalse(SemVer.isNewer("latest", "1.9.7"))
     }
     @Test fun releaseParse() {
-        val json = """{"tag_name":"v1.9.8","draft":false,"prerelease":false,"body":"x","html_url":"h",
-          "assets":[{"name":"other.zip","browser_download_url":"z","size":1},
-                    {"name":"ViraPay-1.9.8.apk","browser_download_url":"u","size":123,
-                     "digest":"sha256:ABCDEF"}]}"""
-        val r = Updater.parseRelease(json)!!
-        assertEquals("1.9.8", r.version)
-        assertEquals("u", r.apkUrl)
+        val base = "https://lic.example.ir"
+        val sha = "a".repeat(64)
+        val json = """{"ok":true,"version":"1.9.9","body":"x","name":"ViraPay-1.9.9.apk","size":123,
+          "sha256":"${sha.uppercase()}","expires":1700000000,"url":"/update/download?t=abc.def"}"""
+        val r = Updater.parseRelease(json, base)!!
+        assertEquals("1.9.9", r.version)
+        assertEquals("$base/update/download?t=abc.def", r.apkUrl)
         assertEquals(123L, r.apkSize)
-        assertEquals("abcdef", r.sha256)
-        assertEquals(null, Updater.parseRelease(json.replace("\"draft\":false", "\"draft\":true")))
-        assertEquals(null, Updater.parseRelease(json.replace("\"prerelease\":false", "\"prerelease\":true")))
+        assertEquals(sha, r.sha256)
+        assertEquals(1700000000L, r.expires)
+        assertEquals(null, Updater.parseRelease(json.replace("\"ok\":true", "\"ok\":false"), base))
+        assertEquals(null, Updater.parseRelease(json.replace("ViraPay-1.9.9.apk", "evil.apk"), base))
+        // a link to any other host is refused
+        assertEquals(null, Updater.parseRelease(json.replace("/update/download", "https://evil.com/x"), base))
+        assertEquals(null, Updater.parseRelease(json.replace("\"1.9.9\"", "\"latest\""), base))
+    }
+
+    @Test fun statusMapping() {
+        assertEquals(Updater.Status.LICENSE_REQUIRED, Updater.statusFor(403, "license_required"))
+        assertEquals(Updater.Status.RATE_LIMITED, Updater.statusFor(429, "rate_limited"))
+        assertEquals(Updater.Status.NO_RELEASE, Updater.statusFor(404, "no_release"))
+        assertEquals(Updater.Status.NOT_ACCESSIBLE, Updater.statusFor(503, "not_configured"))
+        assertEquals(Updater.Status.NETWORK_ERROR, Updater.statusFor(502, "upstream"))
+    }
+
+    @Test fun serverUrlAndKey() {
+        assertFalse(AppConfig.isUsableServerUrl("https://license.example.com"))
+        assertFalse(AppConfig.isUsableServerUrl("http://any.invalid"))
+        assertFalse(AppConfig.isUsableServerUrl(""))
+        assertTrue(AppConfig.isUsableServerUrl("https://updates.invalid"))
+        assertFalse(AppConfig.isUsablePublicKey("REPLACE_WITH_BASE64_X509_PUBLIC_KEY"))
+        assertFalse(AppConfig.isUsablePublicKey("short"))
+        assertTrue(AppConfig.isUsablePublicKey("A".repeat(88) + "=="))
     }
 }

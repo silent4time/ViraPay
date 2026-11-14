@@ -341,14 +341,14 @@ class MainActivity : BaseActivity() {
         tvConnBots.text = fa(Store.bots(this).size)
         tvConnCards.text = fa(Store.cards(this).size)
 
-        if (LicenseManager.enabled()) {
-            rowLicense.visibility = View.VISIBLE
-            tvConnLicense.setText(
-                if (LicenseManager.isLicensed(this)) R.string.license_active else R.string.license_free
-            )
-        } else {
-            rowLicense.visibility = View.GONE
-        }
+        rowLicense.visibility = View.VISIBLE
+        tvConnLicense.setText(
+            when {
+                LicenseManager.isLicensed(this) -> R.string.license_active
+                LicenseManager.enabled() -> R.string.license_free
+                else -> R.string.license_none
+            }
+        )
     }
 
     private fun stoppedTelegram(prefs: android.content.SharedPreferences): String {

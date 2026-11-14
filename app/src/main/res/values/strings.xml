@@ -210,10 +210,11 @@
 
     <!-- License (built, not active yet) -->
     <string name="section_license">🛡️ لایسنس</string>
-    <string name="license_help">نسخه رایگان یک ربات و یک کارت دارد. با ثبت لایسنس، برنامه فقط روی همین دستگاه به‌صورت نامحدود فعال می‌شود.</string>
+    <string name="license_help">به‌روزرسانی درون‌برنامه‌ای فقط با لایسنس فعال روی همین دستگاه انجام می‌شود. کد لایسنس را وارد کنید تا برای همین گوشی ثبت شود. محدودیت تعداد ربات و کارت فعلاً اعمال نمی‌شود و بعداً قابل‌فعال‌سازی است.</string>
     <string name="license_status">وضعیت</string>
     <string name="license_active">فعال (نامحدود)</string>
     <string name="license_free">رایگان (۱ ربات، ۱ کارت)</string>
+    <string name="license_none">ثبت نشده (برای به‌روزرسانی لازم است)</string>
     <string name="license_device">شناسه دستگاه: %1$s</string>
     <string name="license_key_hint">کد لایسنس</string>
     <string name="license_activate">فعال‌سازی</string>
@@ -223,6 +224,7 @@
     <string name="license_err_used">این لایسنس روی دستگاه دیگری فعال شده است</string>
     <string name="license_err_revoked">این لایسنس لغو شده است</string>
     <string name="license_err_network">ارتباط با سرور برقرار نشد</string>
+    <string name="license_err_not_configured">آدرس سرور یا کلید عمومی هنوز در این ساخت تنظیم نشده است.</string>
     <string name="license_err_generic">خطا در فعال‌سازی لایسنس</string>
 
     <!-- In-app update -->
@@ -233,8 +235,11 @@
     <string name="update_checking">در حال بررسی…</string>
     <string name="update_available">نسخهٔ جدید %1$s در دسترس است (نسخهٔ فعلی: %2$s)</string>
     <string name="update_latest">شما از آخرین نسخه (%1$s) استفاده می‌کنید.</string>
-    <string name="update_not_accessible">دسترسی به فهرست نسخه‌ها در گیت‌هاب ممکن نیست؛ مخزن انتشار باید عمومی باشد.</string>
-    <string name="update_network_error">ارتباط با گیت‌هاب برقرار نشد؛ بعداً دوباره تلاش کنید.</string>
+    <string name="update_not_accessible">سرور به‌روزرسانی فعلاً در دسترس نیست؛ بعداً دوباره تلاش کنید.</string>
+    <string name="update_network_error">ارتباط با سرور به‌روزرسانی برقرار نشد؛ بعداً دوباره تلاش کنید.</string>
+    <string name="update_license_required">دریافت به‌روزرسانی به لایسنس فعال نیاز دارد.</string>
+    <string name="update_not_configured">سرور به‌روزرسانی هنوز تنظیم نشده است.</string>
+    <string name="update_rate_limited">درخواست‌ها بیش از حد مجاز است؛ کمی بعد دوباره تلاش کنید.</string>
     <string name="update_no_release">نسخهٔ منتشرشده‌ای پیدا نشد.</string>
     <string name="update_downloading">در حال دریافت… %1$s٪</string>
     <string name="update_need_permission">برای نصب به‌روزرسانی، اجازهٔ «نصب برنامه‌های ناشناس» را به ویراپِی بدهید و دوباره «به‌روزرسانی» را بزنید.</string>

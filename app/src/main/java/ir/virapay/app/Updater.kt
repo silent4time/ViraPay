@@ -19,9 +19,11 @@ import java.net.URL
 import java.security.MessageDigest
 
 /**
- * In-app updater based on GitHub Releases (modelled on Carunit-login-WP src/Updater.php):
- * latest release -> tag without "v" = version -> SemVer compare with BuildConfig.VERSION_NAME.
- * Result is cached 6h (failure 1h); draft / pre-release are ignored.
+ * In-app updater. Version info and the APK come ONLY from ViraPay's own server
+ * (AppConfig.LICENSE_SERVER_URL + /update/latest, see license-server/server.py), which reads the
+ * private GitHub Releases with a server-side token. The app never talks to api.github.com and
+ * holds no token. Draft / pre-release are filtered by the server; SemVer compare with
+ * BuildConfig.VERSION_NAME here. Result is cached 6h (failure 1h).
  * APK asset must be named ViraPay-<version>.apk; size and sha256 (GitHub "digest") are verified,
  * and the APK must be signed with the same certificate as the installed app.
  */
@@ -32,10 +34,12 @@ object Updater {
         val htmlUrl: String,
         val apkUrl: String,
         val apkSize: Long,
-        val sha256: String?
+        val sha256: String?,
+        /** Unix seconds after which [apkUrl] (a short-lived signed link) is no longer valid. */
+        val expires: Long = 0
     )
 
-    enum class Status { OK, NOT_ACCESSIBLE, NETWORK_ERROR, NO_RELEASE }
+    enum class Status { OK, NOT_ACCESSIBLE, NETWORK_ERROR, NO_RELEASE, LICENSE_REQUIRED, NOT_CONFIGURED, RATE_LIMITED }
 
     data class Result(val status: Status, val release: Release?) {
         fun hasUpdate(): Boolean = release != null && SemVer.isNewer(release.version, BuildConfig.VERSION_NAME)
@@ -48,27 +52,35 @@ object Updater {
     private const val NOTIF_ID = 4107
     private val APK_RE = Regex("^ViraPay-.+\\.apk$")
 
-    val apiUrl: String get() = "https://api.github.com/repos/${AppConfig.UPDATE_REPO}/releases/latest"
+    private val base: String get() = AppConfig.LICENSE_SERVER_URL.trimEnd('/')
 
-    /** Parses a GitHub release JSON; null for draft/prerelease/no APK asset. */
-    fun parseRelease(json: String): Release? {
+    val apiUrl: String get() = "$base/update/latest"
+
+    fun configured(): Boolean = AppConfig.licenseServerConfigured()
+
+    /** Parses the server's /update/latest JSON; null when not ok / no valid APK. */
+    fun parseRelease(json: String, baseUrl: String = base): Release? {
         val o = JSONObject(json)
-        if (o.optBoolean("draft") || o.optBoolean("prerelease")) return null
-        val version = SemVer.normalize(o.optString("tag_name"))
+        if (!o.optBoolean("ok")) return null
+        val version = SemVer.normalize(o.optString("version"))
         if (!SemVer.isValid(version)) return null
-        val assets = o.optJSONArray("assets") ?: return null
-        for (i in 0 until assets.length()) {
-            val a = assets.getJSONObject(i)
-            val name = a.optString("name")
-            if (!APK_RE.matches(name)) continue
-            val digest = a.optString("digest", "")
-            val sha = if (digest.startsWith("sha256:")) digest.removePrefix("sha256:").lowercase() else null
-            return Release(
-                version, o.optString("body", ""), o.optString("html_url", ""),
-                a.optString("browser_download_url"), a.optLong("size", -1), sha
-            )
-        }
-        return null
+        val name = o.optString("name", "ViraPay-$version.apk")
+        if (!APK_RE.matches(name)) return null
+        val url = o.optString("url")
+        if (url.isEmpty()) return null
+        val abs = if (url.startsWith("/")) baseUrl.trimEnd('/') + url else url
+        if (!abs.startsWith(baseUrl.trimEnd('/') + "/")) return null // only our own server
+        val sha = o.optString("sha256", "").lowercase().takeIf { Regex("^[0-9a-f]{64}$").matches(it) }
+        return Release(version, o.optString("body", ""), "", abs, o.optLong("size", -1), sha, o.optLong("expires", 0))
+    }
+
+    /** Maps server error codes/HTTP status to a Status. */
+    fun statusFor(code: Int, error: String): Status = when {
+        error == "license_required" || code == 403 && error.isEmpty() -> Status.LICENSE_REQUIRED
+        error == "rate_limited" || code == 429 -> Status.RATE_LIMITED
+        error == "no_release" || code == 404 -> Status.NO_RELEASE
+        error == "not_configured" || code == 503 -> Status.NOT_ACCESSIBLE
+        else -> Status.NETWORK_ERROR
     }
 
     /** Blocking. Uses the cache unless [force]. Call off the main thread. */
@@ -82,20 +94,28 @@ object Updater {
                 return Result(st, raw?.let { runCatching { parseRelease(it) }.getOrNull() })
             }
         }
+        if (!configured()) return Result(Status.NOT_CONFIGURED, null)
         var json: String? = null
         val status = try {
             val c = URL(apiUrl).openConnection() as HttpURLConnection
             c.connectTimeout = 15000
             c.readTimeout = 20000
-            c.setRequestProperty("Accept", "application/vnd.github+json")
+            c.instanceFollowRedirects = false
+            c.setRequestProperty("Accept", "application/json")
             c.setRequestProperty("User-Agent", "ViraPay/" + BuildConfig.VERSION_NAME)
-            when (val code = c.responseCode) {
-                200 -> {
-                    json = c.inputStream.bufferedReader().use { it.readText() }
-                    if (parseRelease(json!!) != null) Status.OK else Status.NO_RELEASE
-                }
-                401, 403, 404 -> Status.NOT_ACCESSIBLE.also { LogBus.append("⚠️ Update check: HTTP $code") }
-                else -> Status.NETWORK_ERROR.also { LogBus.append("⚠️ Update check: HTTP $code") }
+            c.setRequestProperty("X-Device", LicenseManager.deviceHash(ctx))
+            c.setRequestProperty("X-License", LicenseManager.storedToken(ctx) ?: "")
+            c.setRequestProperty("X-App-Version", BuildConfig.VERSION_NAME)
+            val code = c.responseCode
+            if (code == 200) {
+                json = c.inputStream.bufferedReader().use { it.readText() }
+                if (parseRelease(json!!) != null) Status.OK else Status.NO_RELEASE
+            } else {
+                val err = runCatching {
+                    JSONObject(c.errorStream.bufferedReader().use { it.readText() }).optString("error")
+                }.getOrDefault("")
+                LogBus.append("⚠️ Update check: HTTP $code $err")
+                statusFor(code, err)
             }
         } catch (e: Exception) {
             Status.NETWORK_ERROR
@@ -157,7 +177,7 @@ object Updater {
         val c = URL(rel.apkUrl).openConnection() as HttpURLConnection
         c.connectTimeout = 15000
         c.readTimeout = 60000
-        c.instanceFollowRedirects = true
+        c.instanceFollowRedirects = false // the server streams the file itself
         c.setRequestProperty("Accept", "application/octet-stream")
         c.setRequestProperty("User-Agent", "ViraPay/" + BuildConfig.VERSION_NAME)
         if (c.responseCode != 200) throw IllegalStateException(ctx.getString(R.string.update_err_download))

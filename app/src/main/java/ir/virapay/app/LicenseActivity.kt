@@ -7,8 +7,8 @@ import com.google.android.material.textfield.TextInputEditText
 import kotlin.concurrent.thread
 
 /**
- * Activation screen. Built and ready, but NOT reachable while AppConfig.LICENSE_ENABLED = false
- * (the Settings entry is hidden). See License.kt for the algorithm.
+ * Activation screen. Reachable from Settings (and from About when an update needs a license).
+ * AppConfig.LICENSE_ENABLED only controls feature limits, not this screen.
  */
 class LicenseActivity : BaseActivity() {
 
@@ -49,7 +49,16 @@ class LicenseActivity : BaseActivity() {
     }
 
     private fun refresh() {
-        tvStatus.setText(if (LicenseManager.isLicensed(this)) R.string.license_active else R.string.license_free)
+        tvStatus.setText(
+            when {
+                LicenseManager.isLicensed(this) -> R.string.license_active
+                LicenseManager.enabled() -> R.string.license_free
+                else -> R.string.license_none
+            }
+        )
+        if (!AppConfig.licenseServerConfigured() || !AppConfig.licensePublicKeyConfigured()) {
+            btnActivate.isEnabled = false
+        }
     }
 
     private fun errorText(code: String): Int = when (code) {
@@ -57,6 +66,7 @@ class LicenseActivity : BaseActivity() {
         "already_used" -> R.string.license_err_used
         "revoked" -> R.string.license_err_revoked
         "network" -> R.string.license_err_network
+        "not_configured" -> R.string.license_err_not_configured
         else -> R.string.license_err_generic
     }
 }

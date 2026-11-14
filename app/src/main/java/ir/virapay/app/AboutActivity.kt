@@ -29,8 +29,12 @@ class AboutActivity : BaseActivity() {
         tvChangelog = findViewById(R.id.tvChangelog)
         btnUpdate = findViewById(R.id.btnUpdate)
         btnCheckUpdate = findViewById(R.id.btnCheckUpdate)
+        btnActivateLicense = findViewById(R.id.btnActivateLicense)
         btnCheckUpdate.setOnClickListener { runCheck(force = true) }
         btnUpdate.setOnClickListener { startUpdate() }
+        btnActivateLicense.setOnClickListener {
+            startActivity(Intent(this, LicenseActivity::class.java))
+        }
         runCheck(force = false)
     }
 
@@ -38,6 +42,7 @@ class AboutActivity : BaseActivity() {
     private lateinit var tvChangelog: TextView
     private lateinit var btnUpdate: MaterialButton
     private lateinit var btnCheckUpdate: MaterialButton
+    private lateinit var btnActivateLicense: MaterialButton
     private var pending: Updater.Release? = null
     private var downloaded: java.io.File? = null
     private var busy = false
@@ -70,6 +75,7 @@ class AboutActivity : BaseActivity() {
         pending = null
         btnUpdate.visibility = android.view.View.GONE
         tvChangelog.visibility = android.view.View.GONE
+        btnActivateLicense.visibility = android.view.View.GONE
         when {
             r.hasUpdate() -> {
                 val rel = r.release!!
@@ -84,6 +90,12 @@ class AboutActivity : BaseActivity() {
             r.status == Updater.Status.OK -> tvUpdateStatus.text = getString(R.string.update_latest, current)
             r.status == Updater.Status.NOT_ACCESSIBLE -> tvUpdateStatus.setText(R.string.update_not_accessible)
             r.status == Updater.Status.NO_RELEASE -> tvUpdateStatus.setText(R.string.update_no_release)
+            r.status == Updater.Status.LICENSE_REQUIRED -> {
+                tvUpdateStatus.setText(R.string.update_license_required)
+                btnActivateLicense.visibility = android.view.View.VISIBLE
+            }
+            r.status == Updater.Status.NOT_CONFIGURED -> tvUpdateStatus.setText(R.string.update_not_configured)
+            r.status == Updater.Status.RATE_LIMITED -> tvUpdateStatus.setText(R.string.update_rate_limited)
             else -> tvUpdateStatus.setText(R.string.update_network_error)
         }
         Fonts.apply(findViewById(R.id.content))
@@ -100,7 +112,12 @@ class AboutActivity : BaseActivity() {
         btnUpdate.text = getString(R.string.update_downloading, "۰")
         Thread {
             val result = runCatching {
-                Updater.download(this, rel) { pct ->
+                // The download link is short-lived: refresh it from the server when (nearly) expired.
+                val fresh = if (rel.expires * 1000 < System.currentTimeMillis() + 60_000) {
+                    Updater.check(this, force = true).release?.takeIf { it.version == rel.version }
+                        ?: throw IllegalStateException(getString(R.string.update_err_download))
+                } else rel
+                Updater.download(this, fresh) { pct ->
                     runOnUiThread { btnUpdate.text = getString(R.string.update_downloading, faDigits(pct)) }
                 }
             }

@@ -159,6 +159,16 @@
                 android:text="@string/update_check"
                 app:cornerRadius="14dp" />
 
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnActivateLicense"
+                style="@style/Widget.Material3.Button.TonalButton"
+                android:layout_width="match_parent"
+                android:layout_height="52dp"
+                android:layout_marginTop="10dp"
+                android:text="@string/license_activate"
+                android:visibility="gone"
+                app:cornerRadius="14dp" />
+
         </LinearLayout>
     </com.google.android.material.card.MaterialCardView>
 
