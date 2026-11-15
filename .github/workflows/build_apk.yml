@@ -68,11 +68,13 @@ jobs:
           "$BT/apksigner" verify --print-certs "dist/ViraPay-${{ steps.ver.outputs.version }}.apk" | grep -i 'SHA-256' || true
 
       - uses: actions/upload-artifact@v4
+        continue-on-error: true
         with:
           name: ViraPay-debug-apk
           path: app/build/outputs/apk/debug/*.apk
 
       - uses: actions/upload-artifact@v4
+        continue-on-error: true
         with:
           name: ViraPay-release-apk
           path: dist/*.apk
