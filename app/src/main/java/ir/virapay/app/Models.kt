@@ -17,10 +17,25 @@ data class Bot(
     val prefer: String = "first",
     val name: String = "",  // display name / store name
     val detectionPhrase: String = "آیا سند واریزی فوق مورد تایید است", // per-store payment detection phrase
-    val confirmButton: String = "تایید" // preferred confirm button text
+    val confirmButton: String = "تایید", // preferred confirm button text
+    val kind: String = "kiosk", // kiosk = bot shop, vitrin = site shop
+    val apiUrl: String = "",
+    val apiToken: String = "",
+    val smsSender: String = "",
+    val smsSample: String = ""
 ) {
+    fun isVitrin(): Boolean = kind == "vitrin"
+
+    /** A site shop can start with no card row: sender and sample live on the shop. */
+    fun isReadyVitrin(): Boolean {
+        if (!isVitrin() || apiToken.isBlank() || smsSender.isBlank() || smsSample.isBlank()) return false
+        val uri = android.net.Uri.parse(apiUrl.trim())
+        return uri.scheme == "https" && !uri.host.isNullOrBlank() && uri.userInfo.isNullOrBlank()
+    }
+
     fun displayLabel(): String {
         if (name.isNotBlank()) return name
+        if (isVitrin()) return "ویترین"
         val parts = ArrayList<String>()
         if (username.isNotBlank()) parts.add("تلگرام @$username")
         if (baleUsername.isNotBlank()) parts.add("بله @$baleUsername")
@@ -33,6 +48,11 @@ data class Bot(
         .put("name", name)
         .put("detection_phrase", detectionPhrase)
         .put("confirm_button", confirmButton)
+        .put("kind", if (isVitrin()) "vitrin" else "kiosk")
+        .put("api_url", apiUrl)
+        .put("api_token", apiToken)
+        .put("sms_sender", smsSender)
+        .put("sms_sample", smsSample)
 
     companion object {
         fun fromJson(o: JSONObject) = Bot(
@@ -45,7 +65,12 @@ data class Bot(
             o.optString("prefer", "first").ifBlank { "first" },
             o.optString("name"),
             o.optString("detection_phrase", "آیا سند واریزی فوق مورد تایید است"),
-            o.optString("confirm_button", "تایید")
+            o.optString("confirm_button", "تایید"),
+            o.optString("kind", "kiosk").ifBlank { "kiosk" }.let { if (it == "vitrin") "vitrin" else "kiosk" },
+            o.optString("api_url"),
+            o.optString("api_token"),
+            o.optString("sms_sender"),
+            o.optString("sms_sample")
         )
 
         fun newId(): String = UUID.randomUUID().toString()

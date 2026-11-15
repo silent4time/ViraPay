@@ -72,8 +72,9 @@ object Store {
         val botsArr = JSONArray()
         for (bot in bots(ctx).take(maxBots)) {
             val mine = allCards.filter { it.botRef == bot.id }.take(cardsLeft.coerceAtLeast(0))
-            if (mine.isEmpty()) continue
-            cardsLeft -= mine.size
+            val vitrinReady = bot.isReadyVitrin()
+            if (mine.isEmpty() && !vitrinReady) continue
+            if (mine.isNotEmpty()) cardsLeft -= mine.size
             val cardsArr = JSONArray()
             mine.forEach {
                 cardsArr.put(
@@ -90,6 +91,11 @@ object Store {
                     .put("bale_bot_id", bot.baleBotId)
                     .put("bale_username", bot.baleUsername)
                     .put("prefer", bot.prefer)
+                    .put("kind", if (bot.isVitrin()) "vitrin" else "kiosk")
+                    .put("api_url", bot.apiUrl)
+                    .put("api_token", bot.apiToken)
+                    .put("sms_sender", bot.smsSender)
+                    .put("sms_sample", bot.smsSample)
                     .put("cards", cardsArr)
             )
         }

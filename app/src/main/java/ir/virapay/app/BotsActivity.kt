@@ -51,38 +51,43 @@ class BotsActivity : BaseActivity() {
         for (bot in bots) {
             val v = LayoutInflater.from(this).inflate(R.layout.item_bot, llList, false)
             
-            // Header: Store Name
             val displayName = if (bot.name.isNotBlank()) bot.name else bot.displayLabel()
             v.findViewById<TextView>(R.id.tvName).text = displayName
 
-            // Cards count
             val cardsCount = Store.cardsOf(this, bot.id).size
-            v.findViewById<TextView>(R.id.tvCardsCount).text = "$cardsCount کارت متصل"
-
-            // Telegram bot line
-            val tgInfo = if (bot.username.isNotBlank()) {
-                val adminPart = if (bot.admin.isNotBlank()) " | ادمین: @${bot.admin}" else ""
-                val idPart = if (bot.botId.isNotBlank()) " (آیدی: ${bot.botId})" else ""
-                "@${bot.username}$idPart$adminPart"
+            if (bot.isVitrin()) {
+                v.findViewById<TextView>(R.id.tvCardsCount).text = "ویترین"
+                v.findViewById<TextView>(R.id.tvLine1).text = "سایت: " + (bot.apiUrl.ifBlank { "ثبت نشده" })
+                v.findViewById<TextView>(R.id.tvLine2).text = "سرشماره: " + (bot.smsSender.ifBlank { "ثبت نشده" })
+                val sample = bot.smsSample.ifBlank { "ثبت نشده" }
+                v.findViewById<TextView>(R.id.tvDetectionPhrase).text = "نمونه پیامک: «$sample»"
+                v.findViewById<TextView>(R.id.tvConfirmBtn).text =
+                    if (bot.apiToken.isNotBlank()) "توکن: ثبت شده" else "توکن: ثبت نشده"
             } else {
-                "ثبت نشده"
-            }
-            v.findViewById<TextView>(R.id.tvLine1).text = "تلگرام: $tgInfo"
+                v.findViewById<TextView>(R.id.tvCardsCount).text = "$cardsCount کارت متصل"
 
-            // Bale bot line
-            val baleInfo = if (bot.baleUsername.isNotBlank()) {
-                val idPart = if (bot.baleBotId.isNotBlank()) " (آیدی: ${bot.baleBotId})" else ""
-                "@${bot.baleUsername}$idPart"
-            } else {
-                "ثبت نشده"
-            }
-            v.findViewById<TextView>(R.id.tvLine2).text = "بله: $baleInfo"
+                val tgInfo = if (bot.username.isNotBlank()) {
+                    val adminPart = if (bot.admin.isNotBlank()) " | ادمین: @${bot.admin}" else ""
+                    val idPart = if (bot.botId.isNotBlank()) " (آیدی: ${bot.botId})" else ""
+                    "@${bot.username}$idPart$adminPart"
+                } else {
+                    "ثبت نشده"
+                }
+                v.findViewById<TextView>(R.id.tvLine1).text = "تلگرام: $tgInfo"
 
-            // Per-store detection phrase and confirm button
-            val phrase = if (bot.detectionPhrase.isNotBlank()) bot.detectionPhrase else "آیا سند واریزی فوق مورد تایید است"
-            val btn = if (bot.confirmButton.isNotBlank()) bot.confirmButton else "تایید"
-            v.findViewById<TextView>(R.id.tvDetectionPhrase).text = "عبارت تشخیص پرداخت: «$phrase»"
-            v.findViewById<TextView>(R.id.tvConfirmBtn).text = "دکمه تأیید ربات: «$btn»"
+                val baleInfo = if (bot.baleUsername.isNotBlank()) {
+                    val idPart = if (bot.baleBotId.isNotBlank()) " (آیدی: ${bot.baleBotId})" else ""
+                    "@${bot.baleUsername}$idPart"
+                } else {
+                    "ثبت نشده"
+                }
+                v.findViewById<TextView>(R.id.tvLine2).text = "بله: $baleInfo"
+
+                val phrase = if (bot.detectionPhrase.isNotBlank()) bot.detectionPhrase else "آیا سند واریزی فوق مورد تایید است"
+                val btn = if (bot.confirmButton.isNotBlank()) bot.confirmButton else "تایید"
+                v.findViewById<TextView>(R.id.tvDetectionPhrase).text = "عبارت تشخیص پرداخت: «$phrase»"
+                v.findViewById<TextView>(R.id.tvConfirmBtn).text = "دکمه تأیید ربات: «$btn»"
+            }
 
             v.findViewById<View>(R.id.btnEdit).setOnClickListener { showBotDialog(bot) }
             v.findViewById<View>(R.id.btnDelete).setOnClickListener { confirmDelete(bot) }
@@ -115,6 +120,10 @@ class BotsActivity : BaseActivity() {
         val tilBaleUser = view.findViewById<TextInputLayout>(R.id.tilBaleBotUser)
         val tilPhrase = view.findViewById<TextInputLayout>(R.id.tilDetectionPhrase)
         val tilBtn = view.findViewById<TextInputLayout>(R.id.tilConfirmButton)
+        val tilApiUrl = view.findViewById<TextInputLayout>(R.id.tilApiUrl)
+        val tilApiToken = view.findViewById<TextInputLayout>(R.id.tilApiToken)
+        val tilSmsSender = view.findViewById<TextInputLayout>(R.id.tilSmsSender)
+        val tilSmsSample = view.findViewById<TextInputLayout>(R.id.tilSmsSample)
 
         val etName = view.findViewById<TextInputEditText>(R.id.etStoreName)
         val etId = view.findViewById<TextInputEditText>(R.id.etBotId)
@@ -124,6 +133,26 @@ class BotsActivity : BaseActivity() {
         val etBaleUser = view.findViewById<TextInputEditText>(R.id.etBaleBotUser)
         val etPhrase = view.findViewById<TextInputEditText>(R.id.etDetectionPhrase)
         val etBtn = view.findViewById<TextInputEditText>(R.id.etConfirmButton)
+        val etApiUrl = view.findViewById<TextInputEditText>(R.id.etApiUrl)
+        val etApiToken = view.findViewById<TextInputEditText>(R.id.etApiToken)
+        val etSmsSender = view.findViewById<TextInputEditText>(R.id.etSmsSender)
+        val etSmsSample = view.findViewById<TextInputEditText>(R.id.etSmsSample)
+
+        val boxKiosk = view.findViewById<View>(R.id.boxKiosk)
+        val boxVitrin = view.findViewById<View>(R.id.boxVitrin)
+        val btnKind = view.findViewById<TextView>(R.id.btnKind)
+        var kind = if (existing?.isVitrin() == true) "vitrin" else "kiosk"
+        fun paintKind() {
+            val vitrin = kind == "vitrin"
+            btnKind.text = if (vitrin) "نوع: ویترین (فروشگاه سایتی)" else "نوع: کیوسک (فروشگاه رباتی)"
+            boxKiosk.visibility = if (vitrin) View.GONE else View.VISIBLE
+            boxVitrin.visibility = if (vitrin) View.VISIBLE else View.GONE
+        }
+        paintKind()
+        btnKind.setOnClickListener {
+            kind = if (kind == "vitrin") "kiosk" else "vitrin"
+            paintKind()
+        }
 
         val btnPrefer = view.findViewById<TextView>(R.id.btnPrefer)
         val preferKeys = arrayOf("first", "telegram", "bale")
@@ -151,6 +180,10 @@ class BotsActivity : BaseActivity() {
             etBaleUser.setText(existing.baleUsername)
             etPhrase.setText(existing.detectionPhrase)
             etBtn.setText(existing.confirmButton)
+            etApiUrl.setText(existing.apiUrl)
+            etApiToken.setText(existing.apiToken)
+            etSmsSender.setText(existing.smsSender)
+            etSmsSample.setText(existing.smsSample)
         } else {
             etPhrase.setText("آیا سند واریزی فوق مورد تایید است")
             etBtn.setText("تایید")
@@ -165,7 +198,10 @@ class BotsActivity : BaseActivity() {
 
         dialog.setOnShowListener {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                listOf(tilName, tilId, tilUser, tilAdmin, tilBaleId, tilBaleUser, tilPhrase, tilBtn).forEach { it.error = null }
+                listOf(
+                    tilName, tilId, tilUser, tilAdmin, tilBaleId, tilBaleUser, tilPhrase, tilBtn,
+                    tilApiUrl, tilApiToken, tilSmsSender, tilSmsSample
+                ).forEach { it.error = null }
 
                 val name = etName.text?.toString().orEmpty().trim()
                 val botId = Digits.normalize(etId.text?.toString().orEmpty().trim())
@@ -175,8 +211,35 @@ class BotsActivity : BaseActivity() {
                 val baleUser = etBaleUser.text?.toString().orEmpty().trim().removePrefix("@")
                 val phrase = etPhrase.text?.toString().orEmpty().trim()
                 val btnText = etBtn.text?.toString().orEmpty().trim()
+                val apiUrl = etApiUrl.text?.toString().orEmpty().trim()
+                val apiToken = etApiToken.text?.toString().orEmpty().trim()
+                val smsSender = etSmsSender.text?.toString().orEmpty().trim()
+                val smsSample = etSmsSample.text?.toString().orEmpty().trim()
 
                 var ok = true
+                if (kind == "vitrin") {
+                    if (name.isEmpty()) {
+                        tilName.error = "نام فروشگاه را وارد کنید"
+                        ok = false
+                    }
+                    val uri = android.net.Uri.parse(apiUrl)
+                    if (uri.scheme != "https" || uri.host.isNullOrBlank() || !uri.userInfo.isNullOrBlank()) {
+                        tilApiUrl.error = "آدرس باید https باشد و نام کاربری داخل آدرس نباشد"
+                        ok = false
+                    }
+                    if (apiToken.isEmpty()) {
+                        tilApiToken.error = "توکن سایت را وارد کنید"
+                        ok = false
+                    }
+                    if (smsSender.isEmpty()) {
+                        tilSmsSender.error = "سرشماره پیامک را وارد کنید"
+                        ok = false
+                    }
+                    if (smsSample.isEmpty()) {
+                        tilSmsSample.error = "نمونه پیامک واریز را وارد کنید"
+                        ok = false
+                    }
+                } else {
                 if (user.isEmpty() && baleUser.isEmpty()) {
                     tilUser.error = getString(R.string.shop_need_one)
                     tilBaleUser.error = getString(R.string.shop_need_one)
@@ -215,22 +278,29 @@ class BotsActivity : BaseActivity() {
                     tilBtn.error = "نام دکمه تایید این فروشگاه را وارد کنید"
                     ok = false
                 }
+                }
 
                 if (!ok) return@setOnClickListener
 
+                val savedKind = if (kind == "vitrin") "vitrin" else "kiosk"
                 Store.upsertBot(
                     this,
                     Bot(
                         existing?.id ?: Bot.newId(),
-                        botId,
-                        user,
-                        admin,
-                        baleId,
-                        baleUser,
+                        if (savedKind == "vitrin") "" else botId,
+                        if (savedKind == "vitrin") "" else user,
+                        if (savedKind == "vitrin") "" else admin,
+                        if (savedKind == "vitrin") "" else baleId,
+                        if (savedKind == "vitrin") "" else baleUser,
                         preferKeys[preferIndex],
                         name,
-                        phrase.ifEmpty { "آیا سند واریزی فوق مورد تایید است" },
-                        btnText.ifEmpty { "تایید" }
+                        if (savedKind == "vitrin") phrase.ifEmpty { "آیا سند واریزی فوق مورد تایید است" } else phrase,
+                        if (savedKind == "vitrin") btnText.ifEmpty { "تایید" } else btnText,
+                        savedKind,
+                        if (savedKind == "vitrin") apiUrl else "",
+                        if (savedKind == "vitrin") apiToken else "",
+                        if (savedKind == "vitrin") smsSender else "",
+                        if (savedKind == "vitrin") smsSample else ""
                     )
                 )
                 dialog.dismiss()

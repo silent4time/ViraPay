@@ -10,6 +10,10 @@ on:
         description: 'Publish a GitHub Release (tag v<versionName>) with the signed APK'
         required: false
         default: 'false'
+      prerelease:
+        description: 'Mark that release as a pre-release and do not make it the latest'
+        required: false
+        default: 'false'
 
 permissions:
   contents: write
@@ -82,6 +86,6 @@ jobs:
           name: ViraPay ${{ steps.ver.outputs.version }}
           body_path: release_notes.md
           files: dist/*.apk
-          prerelease: false
-          make_latest: 'true'
+          prerelease: ${{ (github.event_name == 'workflow_dispatch' && github.event.inputs.prerelease == 'true') || contains(github.ref_name, '-rc') }}
+          make_latest: ${{ ((github.event_name == 'workflow_dispatch' && github.event.inputs.prerelease == 'true') || contains(github.ref_name, '-rc')) && 'false' || 'true' }}
           fail_on_unmatched_files: true

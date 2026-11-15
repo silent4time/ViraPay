@@ -4,6 +4,7 @@ import json
 import time
 import asyncio
 import urllib.error
+import urllib.parse
 import urllib.request
 from telethon import TelegramClient, events
 from telethon.errors import SessionPasswordNeededError
@@ -41,6 +42,8 @@ _APPROVE_BUTTON_WORDS = ["تایید", "تأیید", "قبول", "مورد تا�
 
 SMS_MAX_AGE_MS = 30 * 60 * 1000  # only SMS received in the last 30 minutes
 _USED_FILE = "used_sms.json"
+LINK_CHECK_SECONDS = 180  # reconnect Telegram, Bale and site APIs on this cadence
+VITRIN_SMS_SECONDS = 15  # bank SMS must not wait for the 3-minute link check
 
 # Persian / Arabic-Indic digits -> ASCII, so "+۵٬۰۰۰" is read as "+5,000"
 _DIGIT_MAP = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789")
@@ -819,8 +822,7 @@ async def _approve_both(order, tg_enabled, bale_client):
 
 
 def _set_channel(activity, name, state):
-    """Push one channel's state. The Android side folds the two channels into the
-    overall status (connected if either side is up)."""
+    """Push one channel's state. Android folds telegram, bale and api into one lamp."""
     try:
         activity.setChannelConnection(name, state)
     except Exception:
@@ -828,6 +830,141 @@ def _set_channel(activity, name, state):
             activity.setConnection(state)
         except Exception:
             pass
+
+
+def health_interval_seconds():
+    """How often a live link is probed and a dead one is opened again."""
+    return LINK_CHECK_SECONDS
+
+
+def classify_http_health(status, error=None):
+    """connected, auth (token rejected) or down (network / other HTTP)."""
+    if error:
+        return "down"
+    if status in (401, 403):
+        return "auth"
+    if isinstance(status, int) and 200 <= int(status) < 300:
+        return "connected"
+    return "down"
+
+
+def safe_vitrin_url(url):
+    """HTTPS only, no userinfo, so a token is not sent to a surprise host."""
+    raw = (url or "").strip()
+    parsed = urllib.parse.urlparse(raw)
+    if parsed.scheme != "https" or not parsed.netloc:
+        return None
+    if parsed.username or parsed.password:
+        return None
+    return raw
+
+
+def vitrin_ping_payload(store_name):
+    return {"event": "ping", "source": "virapay", "store": store_name or ""}
+
+
+def vitrin_payment_payload(store_name, rial, sms_id, sender, card_last4=""):
+    rial = int(rial)
+    return {
+        "event": "payment",
+        "source": "virapay",
+        "store": store_name or "",
+        "rial": rial,
+        "toman": rial // 10,
+        "sms_id": str(sms_id or ""),
+        "sender": sender or "",
+        "card_last4": card_last4 or "",
+    }
+
+
+def post_signed_json(url, token, payload, timeout=15, urlopen=None):
+    """POST JSON with a bearer token. Returns (status, error). Never raises."""
+    target = safe_vitrin_url(url)
+    if not target:
+        return None, "bad_url"
+    secret = (token or "").strip()
+    if not secret:
+        return None, "no_token"
+    opener = urlopen or urllib.request.urlopen
+    data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    req = urllib.request.Request(
+        target,
+        data=data,
+        headers={
+            "Content-Type": "application/json; charset=utf-8",
+            "Accept": "application/json",
+            "Authorization": "Bearer " + secret,
+            "User-Agent": "ViraPay",
+        },
+        method="POST",
+    )
+    try:
+        with opener(req, timeout=timeout) as resp:
+            status = getattr(resp, "status", None) or getattr(resp, "code", None) or 0
+            return int(status), None
+    except urllib.error.HTTPError as exc:
+        return int(exc.code), None
+    except Exception as exc:
+        return None, str(exc)
+
+
+def extract_deposit_rial(body, rule=None):
+    """Rials written as a deposit in one SMS. None for withdrawals or the wrong shape."""
+    rule = rule or {"plus": True, "word": None}
+    text = _normalize(body or "")
+    low = text.lower()
+    if rule.get("plus"):
+        match = re.search(r"\+\s?(\d[\d,]*)(?!\d)", text)
+        if not match:
+            return None
+        raw = match.group(1).replace(",", "")
+        if not raw.isdigit():
+            return None
+        value = int(raw)
+        return value if value > 0 else None
+    if any(word in low for word in _WITHDRAW_WORDS):
+        return None
+    word = rule.get("word")
+    if word and word not in low:
+        return None
+    match = re.search(r"(?<![\d,.])(\d[\d,]*)(?!\d)", text)
+    if not match:
+        return None
+    prefix = text[max(0, match.start() - 2):match.start()]
+    if any(mark in prefix for mark in ("-", "−", "–")):
+        return None
+    raw = match.group(1).replace(",", "")
+    if not raw.isdigit():
+        return None
+    value = int(raw)
+    return value if value > 0 else None
+
+
+def fresh_deposits(activity, sender, rule, now_ms=None):
+    """Unconsumed deposit SMS from this sender. Each item is (sms_id, rial)."""
+    hint = (sender or "").strip().lower()
+    if not hint:
+        return []
+    try:
+        inbox = json.loads(activity.getSmsInboxJson())
+    except Exception:
+        return []
+    now_ms = int(time.time() * 1000) if now_ms is None else now_ms
+    found = []
+    for sms in inbox:
+        sms_id = str(sms.get("id", ""))
+        if not sms_id or sms_id in _used_sms_ids:
+            continue
+        date_ms = sms.get("date") or 0
+        if date_ms and now_ms - date_ms > SMS_MAX_AGE_MS:
+            continue
+        who = (sms.get("sender") or "")
+        if hint not in who.lower():
+            continue
+        rial = extract_deposit_rial(sms.get("body") or "", rule)
+        if rial:
+            found.append((sms_id, rial))
+    return found
 
 
 _TRACK_PATTERNS = (
@@ -997,8 +1134,10 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
     loop = asyncio.new_event_loop()
     asyncio.set_event_loop(loop)
     session_path = os.path.join(work_dir, "virapay_session")
-    client = TelegramClient(session_path, aid, ahash, loop=loop) if tg_enabled else None
-    _gw_loop, _gw_client = loop, client
+    # Open Telegram only when a kiosk shop actually uses it. A vitrin-only
+    # gateway must not sit in a Telegram error just because the toggle is on.
+    client = None
+    _gw_loop, _gw_client = loop, None
     _load_used(work_dir)
     ledger = ApprovalLedger(work_dir)
 
@@ -1015,9 +1154,24 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
                     "sender": sender,
                     "rule": build_rule(c.get("sample", "")),
                 })
+        kind = (b.get("kind") or "kiosk").strip().lower()
+        if kind not in ("kiosk", "vitrin"):
+            kind = "kiosk"
         tg_name = (b.get("username") or "").strip().lstrip("@").lower()
         bale_name = (b.get("bale_username") or "").strip().lstrip("@").lower()
-        if not cards or not (tg_name or bale_name):
+        api_url = safe_vitrin_url(b.get("api_url") or "")
+        api_token = (b.get("api_token") or "").strip()
+        if kind == "vitrin":
+            sender = (b.get("sms_sender") or "").strip()
+            if sender and not any((c.get("sender") or "").strip() == sender for c in cards):
+                cards.append({
+                    "number": "",
+                    "sender": sender,
+                    "rule": build_rule(b.get("sms_sample") or ""),
+                })
+            if not cards or not api_url or not api_token:
+                continue
+        elif not cards or not (tg_name or bale_name):
             continue
         label_bits = []
         if tg_name:
@@ -1029,7 +1183,14 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
         shop_name = (b.get("name") or "").strip()
         shop_triggers = [custom_phrase] if custom_phrase else triggers
         shop_approve = custom_btn if custom_btn else approve_label
-        display_label = f"«{shop_name}» ({' / '.join(label_bits)})" if shop_name else (" / ".join(label_bits) or str(b.get("id")))
+        if shop_name and label_bits:
+            display_label = "«%s» (%s)" % (shop_name, " / ".join(label_bits))
+        elif shop_name:
+            display_label = "«%s»" % shop_name
+        else:
+            display_label = " / ".join(label_bits) or str(b.get("id"))
+        if kind == "vitrin":
+            display_label = "ویترین " + display_label
         shop = {
             "id": b.get("id"),
             "name": shop_name,
@@ -1045,6 +1206,9 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
             "confirm_button": custom_btn,
             "triggers": shop_triggers,
             "approve_label": shop_approve,
+            "kind": kind,
+            "api_url": api_url or "",
+            "api_token": api_token,
         }
         shops.append(shop)
         if tg_name:
@@ -1220,39 +1384,98 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
             return
         await _handle_shop_message(shop, "telegram", text, event, bool(event.photo or event.document))
 
+    need_tg = tg_enabled and any(s["kind"] == "kiosk" and s["tg"] for s in shops)
+    need_bale = bale_enabled and any(s["kind"] == "kiosk" and s["bale"] for s in shops)
+    has_vitrin = any(s["kind"] == "vitrin" for s in shops)
+    if need_tg:
+        client = TelegramClient(session_path, aid, ahash, loop=loop)
+        _gw_client = client
+
     if client is not None:
         client.add_event_handler(_on_telegram, events.NewMessage())
+
+    async def _sleep_chunk(seconds):
+        left = float(seconds)
+        while left > 0 and not _stop_requested:
+            step = min(1.0, left)
+            await asyncio.sleep(step)
+            left -= step
 
     async def _telegram_main():
         if client is None:
             _set_channel(activity, "telegram", "disabled")
             return
-        _tg_state["v"] = "connecting"
-        _set_channel(activity, "telegram", "connecting")
-        try:
-            await client.connect()
-            if not await client.is_user_authorized():
+        announced = False
+        while not _stop_requested:
+            _tg_state["v"] = "connecting"
+            _set_channel(activity, "telegram", "connecting")
+            try:
+                if not client.is_connected():
+                    await client.connect()
+                if not await client.is_user_authorized():
+                    _tg_state["v"] = "error"
+                    _set_channel(activity, "telegram", "error")
+                    activity.appendLog("❌ نشست تلگرام معتبر نیست. سه دقیقهٔ دیگر دوباره بررسی می‌شود.")
+                    await _sleep_chunk(health_interval_seconds())
+                    continue
+                me = await client.get_me()
+                my_name = (getattr(me, "username", None) or "").lower()
+                if not announced:
+                    for shop in shops:
+                        if shop["kind"] != "kiosk":
+                            continue
+                        if shop["admin"] and my_name and shop["admin"].lower() != my_name:
+                            activity.appendLog("⚠️ %s: ادمین تلگرام @%s با اکانت واردشده (@%s) یکی نیست" % (shop["label"], shop["admin"], my_name))
+                    announced = True
+                _tg_state["v"] = "connected"
+                _set_channel(activity, "telegram", "connected")
+                activity.appendLog("🟢 تلگرام متصل شد / Telegram connected")
+                waiter = asyncio.create_task(client.run_until_disconnected())
+                waited = 0
+                while not _stop_requested and not waiter.done():
+                    await asyncio.sleep(1)
+                    waited += 1
+                    if _stop_requested or waiter.done():
+                        break
+                    if waited < health_interval_seconds():
+                        continue
+                    waited = 0
+                    try:
+                        await asyncio.wait_for(client.get_me(), timeout=20)
+                    except Exception as exc:
+                        activity.appendLog("⚠️ تلگرام پاسخ نداد؛ اتصال از نو ساخته می‌شود: %s" % exc)
+                        try:
+                            await client.disconnect()
+                        except Exception:
+                            pass
+                        break
+                if not waiter.done():
+                    try:
+                        await client.disconnect()
+                    except Exception:
+                        pass
+                    waiter.cancel()
+                try:
+                    await waiter
+                except Exception:
+                    pass
+                if _stop_requested:
+                    return
+            except Exception as exc:
                 _tg_state["v"] = "error"
                 _set_channel(activity, "telegram", "error")
-                activity.appendLog("❌ نشست تلگرام معتبر نیست. بله در صورت ورود ادمین ادامه می‌دهد.")
+                activity.appendLog("⚠️ تلگرام در دسترس نیست و بله مسدود نشد: %s" % exc)
+                try:
+                    if client.is_connected():
+                        await client.disconnect()
+                except Exception:
+                    pass
+            if _stop_requested:
                 return
-            me = await client.get_me()
-            my_name = (getattr(me, "username", None) or "").lower()
-            for shop in shops:
-                if shop["admin"] and my_name and shop["admin"].lower() != my_name:
-                    activity.appendLog("⚠️ %s: ادمین تلگرام @%s با اکانت واردشده (@%s) یکی نیست" % (shop["label"], shop["admin"], my_name))
-            _tg_state["v"] = "connected"
-            _set_channel(activity, "telegram", "connected")
-            activity.appendLog("🟢 تلگرام متصل شد / Telegram connected")
-            await client.run_until_disconnected()
-        except Exception as exc:
             _tg_state["v"] = "error"
             _set_channel(activity, "telegram", "error")
-            activity.appendLog("⚠️ تلگرام در دسترس نیست و بله مسدود نشد: %s" % exc)
-        finally:
-            if not _stop_requested and _tg_state.get("v") == "connected":
-                _set_channel(activity, "telegram", "error")
-                _tg_state["v"] = "error"
+            activity.appendLog("🔁 تلگرام قطع شد. سه دقیقهٔ دیگر دوباره وصل می‌شود.")
+            await _sleep_chunk(health_interval_seconds())
 
     async def _on_bale(event):
         message = event.message
@@ -1283,39 +1506,160 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
             _set_channel(activity, "bale", "disabled")
             return
         import bale_account
-        if not bale_account.has_session(work_dir):
-            _set_channel(activity, "bale", "unconfigured")
-            activity.appendLog("⚠️ اکانت ادمین بله وارد نشده است.")
-            return
         try:
             from bale.events import NewMessage as BaleNewMessage
         except Exception as exc:
             _set_channel(activity, "bale", "error")
             activity.appendLog("❌ کتابخانه کاربر بله بار نشد: %s" % exc)
             return
-        user_client = bale_account._client(work_dir)
-        _bale_user = user_client
-        user_client.on(BaleNewMessage)(_on_bale)
+        warned_session = False
+        while not _stop_requested:
+            if not bale_account.has_session(work_dir):
+                _bale_state["v"] = "unconfigured"
+                _set_channel(activity, "bale", "unconfigured")
+                if not warned_session:
+                    activity.appendLog("⚠️ اکانت ادمین بله وارد نشده است. سه دقیقهٔ دیگر دوباره بررسی می‌شود.")
+                    warned_session = True
+                await _sleep_chunk(health_interval_seconds())
+                continue
+            warned_session = False
+            user_client = bale_account._client(work_dir)
+            _bale_user = user_client
+            user_client.on(BaleNewMessage)(_on_bale)
 
-        async def _on_connect(connected, *_args):
-            _bale_state["v"] = "connected"
-            _set_channel(activity, "bale", "connected")
-            user = getattr(connected, "user", None)
-            name = getattr(user, "username", None) or getattr(user, "name", None) or ""
-            activity.appendLog("🟢 بله متصل شد: %s / Bale admin connected" % name)
+            async def _on_connect(connected, *_args):
+                _bale_state["v"] = "connected"
+                _set_channel(activity, "bale", "connected")
+                user = getattr(connected, "user", None)
+                name = getattr(user, "username", None) or getattr(user, "name", None) or ""
+                activity.appendLog("🟢 بله متصل شد: %s" % (name or "ادمین"))
 
-        user_client.on_connect(_on_connect)
-        _bale_state["v"] = "connecting"
-        _set_channel(activity, "bale", "connecting")
-        try:
-            await user_client.run()
-            if not _stop_requested:
-                _bale_state["v"] = "error"
-                _set_channel(activity, "bale", "error")
-        except Exception as exc:
+            user_client.on_connect(_on_connect)
+            _bale_state["v"] = "connecting"
+            _set_channel(activity, "bale", "connecting")
+            runner = asyncio.create_task(user_client.run())
+            waited = 0
+            try:
+                while not _stop_requested and not runner.done():
+                    await asyncio.sleep(1)
+                    waited += 1
+                    if _stop_requested or runner.done():
+                        break
+                    if waited < health_interval_seconds():
+                        continue
+                    waited = 0
+                    try:
+                        await asyncio.wait_for(user_client.get_me(), timeout=20)
+                    except Exception as exc:
+                        activity.appendLog("⚠️ بله پاسخ نداد؛ اتصال از نو ساخته می‌شود: %s" % exc)
+                        try:
+                            await user_client.stop()
+                        except Exception:
+                            pass
+                        break
+                if not runner.done():
+                    try:
+                        await user_client.stop()
+                    except Exception:
+                        pass
+                    runner.cancel()
+                try:
+                    await runner
+                except Exception:
+                    pass
+            finally:
+                if _bale_user is user_client:
+                    _bale_user = None
+            if _stop_requested:
+                return
             _bale_state["v"] = "error"
             _set_channel(activity, "bale", "error")
-            activity.appendLog("⚠️ اتصال اکانت بله قطع شد و تلگرام مسدود نشد: %s" % exc)
+            activity.appendLog("🔁 بله قطع شد. سه دقیقهٔ دیگر دوباره وصل می‌شود.")
+            await _sleep_chunk(health_interval_seconds())
+
+    def _card_last4(number):
+        digits = "".join(ch for ch in (number or "") if ch.isdigit())
+        return digits[-4:] if len(digits) >= 4 else ""
+
+    async def _vitrin_sms():
+        """Push a matched deposit as soon as the SMS arrives. Do not wait 3 minutes."""
+        noted = {}
+        while not _stop_requested:
+            for shop in shops:
+                if shop.get("kind") != "vitrin" or _stop_requested:
+                    continue
+                for card in shop["cards"]:
+                    deposits = fresh_deposits(activity, card.get("sender"), card.get("rule"))
+                    if not deposits:
+                        continue
+                    for sms_id, rial in deposits:
+                        if _stop_requested:
+                            return
+                        payload = vitrin_payment_payload(
+                            shop.get("name") or "",
+                            rial,
+                            sms_id,
+                            card.get("sender") or "",
+                            _card_last4(card.get("number")),
+                        )
+                        status, error = await asyncio.to_thread(
+                            post_signed_json,
+                            shop.get("api_url") or "",
+                            shop.get("api_token") or "",
+                            payload,
+                        )
+                        health = classify_http_health(status, error)
+                        if health == "connected":
+                            consume_sms(work_dir, sms_id)
+                            noted.pop(shop["id"], None)
+                            activity.appendLog("🟢 %s: واریز %s ریال به سایت ارسال شد" % (shop["label"], f"{int(rial):,}"))
+                            activity.recordTransaction(
+                                shop["label"], card.get("number") or _card_last4(card.get("number")), int(rial), True
+                            )
+                            continue
+                        if noted.get(shop["id"]) != health:
+                            noted[shop["id"]] = health
+                            if health == "auth":
+                                activity.appendLog("❌ %s: توکن رد شد؛ پیامک مصرف نشد. این خطای فیلترشکن نیست." % shop["label"])
+                            else:
+                                activity.appendLog("⚠️ %s: سایت جواب نداد؛ پیامک نگه داشته شد تا دوباره ارسال شود." % shop["label"])
+                        break
+            await _sleep_chunk(VITRIN_SMS_SECONDS)
+
+    async def _api_watch():
+        """Ping each vitrin now, then every 3 minutes. Log only when the state changes."""
+        last = {}
+        while not _stop_requested:
+            states = []
+            for shop in shops:
+                if shop.get("kind") != "vitrin":
+                    continue
+                status, error = await asyncio.to_thread(
+                    post_signed_json,
+                    shop.get("api_url") or "",
+                    shop.get("api_token") or "",
+                    vitrin_ping_payload(shop.get("name") or ""),
+                )
+                health = classify_http_health(status, error)
+                states.append(health)
+                if last.get(shop["id"]) == health:
+                    continue
+                last[shop["id"]] = health
+                if health == "connected":
+                    activity.appendLog("🟢 %s: سایت پاسخ داد" % shop["label"])
+                elif health == "auth":
+                    activity.appendLog("❌ %s: توکن رد شد. توکن را در فروشگاه درست کنید؛ این خطای فیلترشکن نیست." % shop["label"])
+                else:
+                    activity.appendLog("⚠️ %s: سایت در دسترس نیست. سه دقیقهٔ دیگر دوباره چک می‌شود." % shop["label"])
+            if any(item == "connected" for item in states):
+                _set_channel(activity, "api", "connected")
+            elif any(item == "auth" for item in states):
+                _set_channel(activity, "api", "auth")
+            elif states:
+                _set_channel(activity, "api", "error")
+            else:
+                _set_channel(activity, "api", "disabled")
+            await _sleep_chunk(health_interval_seconds())
 
     _tg_state = {"v": "idle"}
     _bale_state = {"v": "idle"}
@@ -1326,20 +1670,26 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
             activity.appendLog("❌ فروشگاه یا کارتی تعریف نشده است.")
             return
         tasks = []
-        if tg_enabled:
+        if need_tg:
             tasks.append(asyncio.create_task(_telegram_main()))
         else:
             _set_channel(activity, "telegram", "disabled")
-        if bale_enabled:
+        if need_bale:
             tasks.append(asyncio.create_task(_bale_main()))
         else:
             _set_channel(activity, "bale", "disabled")
+        if has_vitrin:
+            tasks.append(asyncio.create_task(_vitrin_sms()))
+            tasks.append(asyncio.create_task(_api_watch()))
+        else:
+            _set_channel(activity, "api", "disabled")
         if not tasks:
             activity.setConnection("error")
-            activity.appendLog("❌ هیچ کانالی فعال نیست. تلگرام یا بله را در تنظیمات روشن کنید.")
+            activity.appendLog("❌ هیچ کانالی برای این فروشگاه‌ها روشن نیست.")
             return
         activity.appendLog("🟢 ViraPay active: %s" % ", ".join(s["label"] for s in shops))
         activity.appendLog("🧭 عبارت تشخیص: %s | دکمه تأیید: %s" % (" ؛ ".join(triggers), approve_label))
+        activity.appendLog("🔁 اتصال هر ۳ دقیقه دوباره چک می‌شود.")
         await asyncio.gather(*tasks, return_exceptions=True)
 
     try:
