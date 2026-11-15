@@ -45,17 +45,27 @@
                 android:textAlignment="viewStart" />
         </com.google.android.material.textfield.TextInputLayout>
 
-        <TextView
-            android:id="@+id/btnKind"
+        <com.google.android.material.textfield.TextInputLayout
+            android:id="@+id/tilKind"
+            style="@style/Widget.Material3.TextInputLayout.OutlinedBox.ExposedDropdownMenu"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginBottom="14dp"
-            android:paddingTop="4dp"
-            android:paddingBottom="4dp"
-            android:text="نوع: کیوسک (فروشگاه رباتی)"
-            android:textColor="@color/vp_primary"
-            android:textSize="14sp"
-            android:textStyle="bold" />
+            android:hint="@string/store_kind_hint"
+            app:boxCornerRadiusBottomEnd="14dp"
+            app:boxCornerRadiusBottomStart="14dp"
+            app:boxCornerRadiusTopEnd="14dp"
+            app:boxCornerRadiusTopStart="14dp"
+            app:endIconMode="dropdown_menu"
+            app:helperText="@string/store_kind_helper">
+
+            <com.google.android.material.textfield.MaterialAutoCompleteTextView
+                android:id="@+id/actKind"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:inputType="none"
+                android:textAlignment="viewStart" />
+        </com.google.android.material.textfield.TextInputLayout>
 
         <LinearLayout
             android:id="@+id/boxKiosk"

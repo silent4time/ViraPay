@@ -129,6 +129,30 @@
                 android:textColor="@color/vp_text_secondary"
                 android:textSize="13sp" />
 
+            <com.google.android.material.textfield.TextInputLayout
+                android:id="@+id/tilUpdateToken"
+                style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:hint="@string/update_token_hint"
+                app:boxCornerRadiusBottomEnd="14dp"
+                app:boxCornerRadiusBottomStart="14dp"
+                app:boxCornerRadiusTopEnd="14dp"
+                app:boxCornerRadiusTopStart="14dp"
+                app:endIconMode="password_toggle"
+                app:helperText="@string/update_token_helper">
+
+                <com.google.android.material.textfield.TextInputEditText
+                    android:id="@+id/etUpdateToken"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:inputType="textPassword"
+                    android:maxLines="1"
+                    android:textAlignment="viewStart"
+                    android:textDirection="ltr" />
+            </com.google.android.material.textfield.TextInputLayout>
+
             <TextView
                 android:id="@+id/tvChangelog"
                 android:layout_width="match_parent"

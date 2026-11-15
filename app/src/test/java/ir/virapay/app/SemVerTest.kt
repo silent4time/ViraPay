@@ -36,4 +36,26 @@ class SemVerTest {
         assertEquals(null, Updater.parseRelease(json.replace("\"draft\":false", "\"draft\":true")))
         assertEquals(null, Updater.parseRelease(json.replace("\"prerelease\":false", "\"prerelease\":true")))
     }
+    @Test fun privateAssetUsesApiUrl() {
+        val json = """{"tag_name":"v2.0.1","draft":false,"prerelease":false,"body":"","html_url":"h",
+          "assets":[{"name":"ViraPay-2.0.1.apk",
+            "url":"https://api.github.com/repos/silent4time/ViraPay/releases/assets/9",
+            "browser_download_url":"https://github.com/silent4time/ViraPay/releases/download/v2.0.1/ViraPay-2.0.1.apk",
+            "size":10,"digest":"sha256:aa"}]}"""
+        val r = Updater.parseRelease(json)!!
+        assertEquals("https://api.github.com/repos/silent4time/ViraPay/releases/assets/9", r.apkUrl)
+    }
+    @Test fun tokenStaysOffTheFileHost() {
+        assertEquals(null, Updater.authorizationValue(""))
+        assertEquals(null, Updater.authorizationValue("bad token"))
+        assertEquals("Bearer abc", Updater.authorizationValue(" abc "))
+        assertTrue(Updater.hostAllowsAuth("api.github.com"))
+        assertTrue(Updater.hostAllowsAuth("github.com"))
+        assertFalse(Updater.hostAllowsAuth("objects.githubusercontent.com"))
+        assertFalse(Updater.hostAllowsAuth("release-assets.githubusercontent.com"))
+        assertEquals(
+            "https://objects.githubusercontent.com/a",
+            Updater.nextUrl("https://api.github.com/repos/silent4time/ViraPay/releases/assets/9", "https://objects.githubusercontent.com/a")
+        )
+    }
 }

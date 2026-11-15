@@ -143,7 +143,10 @@
     <string name="edit_bot">ویرایش فروشگاه</string>
     <string name="bots_screen_help">هر فروشگاه یک ربات تلگرام و یک ربات بله دارد. کارت‌هایش برای هر دو سکو استفاده می‌شود.</string>
     <string name="bots_empty">هنوز رباتی تعریف نشده است</string>
-    <string name="store_name_hint">نام فروشگاه</string>
+    <string name="store_kind_hint">نوع فروشگاه</string>
+    <string name="store_kind_helper">از فهرست یکی را انتخاب کنید. کیوسک همان ربات است و ویترین فروشگاه سایت.</string>
+    <string name="store_kind_kiosk">کیوسک (فروشگاه رباتی)</string>
+    <string name="store_kind_vitrin">ویترین (فروشگاه سایتی)</string>
     <string name="detection_phrase_hint">عبارت تشخیص پرداخت</string>
     <string name="detection_phrase_helper">عبارتی که برای تشخیص پیام تایید استفاده می‌شود (پیش‌فرض: آیا سند واریزی فوق مورد تایید است)</string>
     <string name="confirm_button_hint">متن دکمه تایید</string>
@@ -236,7 +239,11 @@
     <string name="update_checking">در حال بررسی…</string>
     <string name="update_available">نسخهٔ جدید %1$s در دسترس است (نسخهٔ فعلی: %2$s)</string>
     <string name="update_latest">شما از آخرین نسخه (%1$s) استفاده می‌کنید.</string>
-    <string name="update_not_accessible">دسترسی به فهرست نسخه‌ها در گیت‌هاب ممکن نیست؛ مخزن انتشار باید عمومی باشد.</string>
+    <string name="update_not_accessible">مخزن خصوصی است. توکن گیت‌هاب را در کادر بنویسید و دوباره بررسی کنید. لازم نیست مخزن عمومی شود.</string>
+    <string name="update_token_denied">این توکن مخزن را نمی‌بیند. توکن باید اجازهٔ خواندن همین مخزن را داشته باشد.</string>
+    <string name="update_bad_token">توکن پذیرفته نشد. توکن را عوض کنید. این خطا به معنی قطع اینترنت نیست.</string>
+    <string name="update_token_hint">توکن گیت‌هاب</string>
+    <string name="update_token_helper">فقط روی همین گوشی می‌ماند. برای مخزن خصوصی لازم است و داخل فایل برنامه گذاشته نمی‌شود.</string>
     <string name="update_network_error">ارتباط با گیت‌هاب برقرار نشد؛ بعداً دوباره تلاش کنید.</string>
     <string name="update_no_release">نسخهٔ منتشرشده‌ای پیدا نشد.</string>
     <string name="update_downloading">در حال دریافت… %1$s٪</string>
