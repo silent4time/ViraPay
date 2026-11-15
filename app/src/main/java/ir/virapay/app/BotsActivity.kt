@@ -3,10 +3,12 @@ package ir.virapay.app
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
+import android.widget.ArrayAdapter
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.android.material.textfield.MaterialAutoCompleteTextView
 import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.textfield.TextInputLayout
 
@@ -140,17 +142,20 @@ class BotsActivity : BaseActivity() {
 
         val boxKiosk = view.findViewById<View>(R.id.boxKiosk)
         val boxVitrin = view.findViewById<View>(R.id.boxVitrin)
-        val btnKind = view.findViewById<TextView>(R.id.btnKind)
+        val actKind = view.findViewById<MaterialAutoCompleteTextView>(R.id.actKind)
+        val kindLabels = arrayOf(getString(R.string.store_kind_kiosk), getString(R.string.store_kind_vitrin))
+        val kindKeys = arrayOf("kiosk", "vitrin")
         var kind = if (existing?.isVitrin() == true) "vitrin" else "kiosk"
+        actKind.setAdapter(ArrayAdapter(this, android.R.layout.simple_dropdown_item_1line, kindLabels))
         fun paintKind() {
             val vitrin = kind == "vitrin"
-            btnKind.text = if (vitrin) "نوع: ویترین (فروشگاه سایتی)" else "نوع: کیوسک (فروشگاه رباتی)"
+            actKind.setText(kindLabels[if (vitrin) 1 else 0], false)
             boxKiosk.visibility = if (vitrin) View.GONE else View.VISIBLE
             boxVitrin.visibility = if (vitrin) View.VISIBLE else View.GONE
         }
         paintKind()
-        btnKind.setOnClickListener {
-            kind = if (kind == "vitrin") "kiosk" else "vitrin"
+        actKind.setOnItemClickListener { _, _, pos, _ ->
+            kind = kindKeys[pos]
             paintKind()
         }
 

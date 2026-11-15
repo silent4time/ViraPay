@@ -29,6 +29,8 @@ class AboutActivity : BaseActivity() {
         tvChangelog = findViewById(R.id.tvChangelog)
         btnUpdate = findViewById(R.id.btnUpdate)
         btnCheckUpdate = findViewById(R.id.btnCheckUpdate)
+        etUpdateToken = findViewById(R.id.etUpdateToken)
+        etUpdateToken.setText(Updater.githubToken(this))
         btnCheckUpdate.setOnClickListener { runCheck(force = true) }
         btnUpdate.setOnClickListener { startUpdate() }
         runCheck(force = false)
@@ -38,6 +40,7 @@ class AboutActivity : BaseActivity() {
     private lateinit var tvChangelog: TextView
     private lateinit var btnUpdate: MaterialButton
     private lateinit var btnCheckUpdate: MaterialButton
+    private lateinit var etUpdateToken: TextInputEditText
     private var pending: Updater.Release? = null
     private var downloaded: java.io.File? = null
     private var busy = false
@@ -51,6 +54,7 @@ class AboutActivity : BaseActivity() {
 
     private fun runCheck(force: Boolean) {
         if (busy) return
+        Updater.saveGithubToken(this, etUpdateToken.text?.toString().orEmpty())
         busy = true
         btnCheckUpdate.isEnabled = false
         tvUpdateStatus.setText(R.string.update_checking)
@@ -82,7 +86,11 @@ class AboutActivity : BaseActivity() {
                 btnUpdate.visibility = android.view.View.VISIBLE
             }
             r.status == Updater.Status.OK -> tvUpdateStatus.text = getString(R.string.update_latest, current)
-            r.status == Updater.Status.NOT_ACCESSIBLE -> tvUpdateStatus.setText(R.string.update_not_accessible)
+            r.status == Updater.Status.BAD_TOKEN -> tvUpdateStatus.setText(R.string.update_bad_token)
+            r.status == Updater.Status.NOT_ACCESSIBLE -> {
+                val hasToken = etUpdateToken.text?.toString().orEmpty().isNotBlank()
+                tvUpdateStatus.setText(if (hasToken) R.string.update_token_denied else R.string.update_not_accessible)
+            }
             r.status == Updater.Status.NO_RELEASE -> tvUpdateStatus.setText(R.string.update_no_release)
             else -> tvUpdateStatus.setText(R.string.update_network_error)
         }
