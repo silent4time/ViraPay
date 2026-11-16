@@ -211,18 +211,38 @@ class ViraCard_Orders {
             return;
         }
         $rows = self::inbox();
+        $open = self::open_snapshots();
+        $snap = self::snapshot($order);
+        $known = false;
+        foreach ($open as $row) {
+            if ((int) $row['id'] === (int) $snap['id']) {
+                $known = true;
+            }
+        }
+        if (!$known) {
+            $open[] = $snap;
+        }
         $changed = false;
         foreach ($rows as $index => $deposit) {
             if (!is_array($deposit) || (isset($deposit['state']) ? $deposit['state'] : '') !== 'open') {
                 continue;
             }
-            $match = viracard_match_deposit($deposit, array(self::snapshot($order)), time());
-            if ($match['status'] !== 'matched') {
+            $match = viracard_match_deposit($deposit, $open, time());
+            if ($match['status'] !== 'matched' || empty($match['order'])) {
                 continue;
             }
-            self::finish_match($order, $deposit);
+            if (!viracard_inbox_can_bind($deposit, $match['order'])) {
+                continue;
+            }
+            $target = ((int) $match['order']['id'] === (int) $order->get_id())
+                ? $order
+                : wc_get_order($match['order']['id']);
+            if (!$target) {
+                continue;
+            }
+            self::finish_match($target, $deposit);
             $rows[$index]['state'] = 'applied';
-            $rows[$index]['order_id'] = (int) $order->get_id();
+            $rows[$index]['order_id'] = (int) $target->get_id();
             $changed = true;
             break;
         }
@@ -437,7 +457,8 @@ class ViraCard_Orders {
         if (defined('IMAGETYPE_WEBP')) {
             $types[IMAGETYPE_WEBP] = 'webp';
         }
-        if (!is_array($info) || !isset($types[$info[0]])) {
+        $kind = is_array($info) && isset($info[2]) ? $info[2] : null;
+        if (!isset($types[$kind])) {
             return new WP_Error('viracard_file', 'رسید باید تصویر JPG یا PNG یا WEBP یا GIF باشد.');
         }
         $upload = wp_upload_dir();
@@ -455,7 +476,7 @@ class ViraCard_Orders {
         if (!file_exists($ht)) {
             file_put_contents($ht, "Require all denied\nDeny from all\n");
         }
-        $name = bin2hex(random_bytes(12)) . '.' . $types[$info[0]];
+        $name = bin2hex(random_bytes(12)) . '.' . $types[$kind];
         $dest = $dir . '/' . $name;
         if (!move_uploaded_file($file['tmp_name'], $dest)) {
             return new WP_Error('viracard_file', 'ذخیرهٔ رسید ناموفق بود.');

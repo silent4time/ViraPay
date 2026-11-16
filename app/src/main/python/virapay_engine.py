@@ -1001,7 +1001,11 @@ def extract_card_last4s(text):
 
 
 def classify_sms_cards(last4s, dest_last4):
-    """(card shown in the SMS, other card if a second one is printed)."""
+    """(destination last4 confirmed by the SMS, payer last4).
+
+    A single last4 that is not the shop card is the other party. It must not be
+    reported as the destination, or the site will reject an otherwise matching deposit.
+    """
     items = []
     for item in last4s or []:
         if item and item not in items:
@@ -1010,10 +1014,12 @@ def classify_sms_cards(last4s, dest_last4):
     if dest and dest in items:
         rest = [item for item in items if item != dest]
         return dest, (rest[0] if rest else "")
+    if dest:
+        return "", (items[0] if items else "")
     if len(items) >= 2:
         return items[0], items[1]
     if len(items) == 1:
-        return items[0], ""
+        return "", items[0]
     return "", ""
 
 

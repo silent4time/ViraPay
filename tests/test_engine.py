@@ -436,6 +436,10 @@ class VitrinKeepalive(unittest.TestCase):
         self.assertEqual(e.extract_card_last4s(text), ["7890"])
         sms_last4, payer = e.classify_sms_cards(["7890", "1111"], "7890")
         self.assertEqual((sms_last4, payer), ("7890", "1111"))
+        sms_last4, payer = e.classify_sms_cards(["4321"], "7890")
+        self.assertEqual((sms_last4, payer), ("", "4321"))
+        sms_last4, payer = e.classify_sms_cards(["4321"], "")
+        self.assertEqual((sms_last4, payer), ("", "4321"))
         pay = e.vitrin_payment_payload(
             "فروش", 1_500_000, "5", "Resalat", "7890",
             occurred_at=1700000000, tracking="458219", sms_card_last4="7890", payer_last4="1111",

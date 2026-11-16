@@ -59,13 +59,25 @@ function viracard_allocate_amount($base_rial, array $used_rials, $unique, $min, 
 function viracard_deposit_last4(array $deposit) {
     $sms = isset($deposit['sms_card_last4']) ? viracard_digits($deposit['sms_card_last4']) : '';
     $configured = isset($deposit['card_last4']) ? viracard_digits($deposit['card_last4']) : '';
-    if (strlen($sms) >= 4) {
-        return substr($sms, -4);
-    }
     if (strlen($configured) >= 4) {
         return substr($configured, -4);
     }
+    if (strlen($sms) >= 4) {
+        return substr($sms, -4);
+    }
     return '';
+}
+
+function viracard_inbox_can_bind(array $deposit, array $order) {
+    $when = (int) (isset($deposit['occurred_at']) ? $deposit['occurred_at'] : 0);
+    if ($when <= 0) {
+        $when = (int) (isset($deposit['received_at']) ? $deposit['received_at'] : 0);
+    }
+    $created = (int) (isset($order['created']) ? $order['created'] : 0);
+    if ($when > 0 && $created > 0 && $when < $created) {
+        return false;
+    }
+    return true;
 }
 
 /**
