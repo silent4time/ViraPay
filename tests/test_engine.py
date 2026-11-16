@@ -392,6 +392,59 @@ class VitrinKeepalive(unittest.TestCase):
         self.assertEqual((status, err), (401, None))
         self.assertEqual(e.classify_http_health(status, err), "auth")
 
+    def test_signature_covers_the_raw_body(self):
+        seen = {}
+
+        class Resp:
+            status = 204
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_a):
+                return False
+
+        def grab(req, timeout=15):
+            seen["items"] = list(req.header_items())
+            seen["data"] = req.data
+            return Resp()
+
+        body = {"event": "ping", "source": "virapay", "store": "فروش"}
+        status, err = e.post_signed_json(
+            "https://shop.example/hook",
+            "secret-token-value",
+            body,
+            urlopen=grab,
+            now=1700000000,
+            event_id="abc123def4567890",
+        )
+        self.assertEqual((status, err), (204, None))
+        headers = {name.lower(): value for name, value in seen["items"]}
+        raw = seen["data"]
+        self.assertEqual(headers["x-virapay-timestamp"], "1700000000")
+        self.assertEqual(headers["x-virapay-id"], "abc123def4567890")
+        self.assertEqual(headers["authorization"], "Bearer secret-token-value")
+        self.assertEqual(
+            headers["x-virapay-signature"],
+            e.virapay_sign("secret-token-value", "1700000000", "abc123def4567890", raw),
+        )
+        self.assertNotIn(b"secret-token-value", raw)
+
+    def test_sms_tracking_and_masked_card(self):
+        text = "واریز به کارت 6037****7890 مبلغ +1,500,000 شماره پیگیری: 458219"
+        self.assertEqual(e.extract_sms_tracking(text), "458219")
+        self.assertEqual(e.extract_card_last4s(text), ["7890"])
+        sms_last4, payer = e.classify_sms_cards(["7890", "1111"], "7890")
+        self.assertEqual((sms_last4, payer), ("7890", "1111"))
+        pay = e.vitrin_payment_payload(
+            "فروش", 1_500_000, "5", "Resalat", "7890",
+            occurred_at=1700000000, tracking="458219", sms_card_last4="7890", payer_last4="1111",
+        )
+        self.assertEqual(pay["occurred_at"], 1700000000)
+        self.assertEqual(pay["tracking"], "458219")
+        self.assertNotIn("body", pay)
+        self.assertNotIn("6037997512345670", json.dumps(pay))
+
     def test_extract_deposit_rial(self):
         plus = e.build_rule("+1,000")
         self.assertEqual(e.extract_deposit_rial("واریز +5,000,000 مانده 12", plus), 5_000_000)
@@ -411,7 +464,9 @@ class VitrinKeepalive(unittest.TestCase):
             sms("+5,000,000", sender="Resalat", sid="3", age_min=45),
         ])
         rule = e.build_rule("+1,000")
-        self.assertEqual(e.fresh_deposits(act, "Resalat", rule), [("2", 5_000_000)])
+        rows = e.fresh_deposits(act, "Resalat", rule)
+        self.assertEqual([(r["sms_id"], r["rial"]) for r in rows], [("2", 5_000_000)])
+        self.assertNotIn("body", rows[0])
         self.assertEqual(e.fresh_deposits(act, "", rule), [])
         e.consume_sms(None, "2")
         self.assertEqual(e.fresh_deposits(act, "Resalat", rule), [])

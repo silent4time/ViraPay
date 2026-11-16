@@ -1,0 +1,103 @@
+.viracard-admin {
+    direction: rtl;
+    color: #0D0D0D;
+    font-family: Vazirmatn, Tahoma, sans-serif;
+    max-width: 1080px;
+    margin: 16px 0 32px;
+}
+
+.viracard-admin h1,
+.viracard-admin h2,
+.viracard-admin p { font-family: inherit; }
+
+.vc-hero {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 16px;
+    padding: 24px;
+    border-radius: 24px;
+    background: #0D0D0D;
+    color: #fff;
+}
+
+.vc-hero-copy { display: flex; gap: 14px; align-items: center; }
+.vc-hero h1 { margin: 0; font-size: 32px; line-height: 1.2; color: #fff; }
+.vc-hero p { margin: 4px 0 0; color: #F4F4F4; }
+.vc-hero .vc-kicker { color: #F5C518; }
+.vc-hero .vc-btn-dark { background: #fff; color: #0D0D0D; }
+.vc-hero .vc-btn-dark:hover { background: #F4F4F4; color: #0D0D0D; }
+.vc-hero .vc-actions { flex: 0 0 auto; flex-wrap: nowrap; }
+.vc-hero .vc-actions .vc-btn { flex: 0 0 auto; }
+.vc-card .vc-actions .vc-btn { flex: 0 0 auto; }
+.vc-mark {
+    width: 56px;
+    height: 56px;
+    border-radius: 16px;
+    display: grid;
+    place-items: center;
+    background: #F5C518;
+    color: #0D0D0D;
+    font-weight: 700;
+    font-size: 24px;
+    flex: 0 0 auto;
+}
+
+.vc-kicker { margin: 0; color: #D4A70F; font-weight: 700; }
+.vc-section {
+    margin-top: 16px;
+    padding: 22px;
+    background: #fff;
+    border-radius: 20px;
+    box-shadow: 0 1px 2px rgba(13, 13, 13, .04);
+}
+.vc-section h2 { margin: 0 0 8px; font-size: 20px; }
+.vc-section-head { display: flex; justify-content: space-between; gap: 12px; align-items: center; }
+.vc-section-head .vc-btn { flex: 0 0 auto; }
+.vc-help { color: #6E6E6E; margin: 0 0 14px; line-height: 1.8; }
+.vc-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 12px 0; }
+.vc-field-narrow { max-width: 360px; margin-top: 12px; }
+.vc-card {
+    border: 1px solid #E4E4E4;
+    border-radius: 18px;
+    padding: 14px;
+    margin-top: 12px;
+    background: #F4F4F4;
+}
+.vc-card .vc-field input,
+.vc-card .vc-field select { background: #fff; }
+.vc-url { font-variant-numeric: tabular-nums; }
+.vc-pill {
+    display: inline-flex;
+    align-items: center;
+    min-height: 48px;
+    margin: 0;
+    padding: 0 14px;
+    border-radius: 14px;
+    background: #F4F4F4;
+    color: #6E6E6E;
+}
+.vc-pill.is-on { background: #0D0D0D; color: #F5C518; }
+.vc-alert { border-radius: 14px; padding: 12px 14px; margin: 0 0 12px; }
+.vc-alert-ok { background: #EAF6EE; color: #0D0D0D; }
+.vc-alert-error { background: #FDECEC; color: #6E1212; }
+.vc-table-wrap { overflow-x: auto; }
+.vc-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.vc-table th,
+.vc-table td { text-align: right; padding: 10px 8px; border-bottom: 1px solid #F4F4F4; vertical-align: top; }
+.vc-table th { color: #6E6E6E; font-weight: 500; }
+fieldset { border: 0; margin: 0; padding: 0; }
+legend { font-weight: 700; margin-bottom: 8px; }
+.vc-order .vc-dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin: 12px 0; }
+.vc-order .vc-dl div { background: #F4F4F4; border-radius: 14px; padding: 10px 12px; }
+.vc-order dt { color: #6E6E6E; font-size: 13px; }
+.vc-order dd { margin: 4px 0 0; font-weight: 700; }
+.vc-receipt { display: block; max-width: 280px; margin-top: 8px; border-radius: 14px; }
+
+@media (max-width: 782px) {
+    .vc-hero, .vc-section-head { flex-direction: column; align-items: stretch; }
+    .vc-hero .vc-actions { flex-wrap: wrap; width: 100%; }
+    .vc-hero .vc-actions .vc-btn { flex: 1 1 100%; }
+    .vc-grid, .vc-order .vc-dl { grid-template-columns: 1fr; }
+    .viracard-admin { margin-left: 0; }
+}

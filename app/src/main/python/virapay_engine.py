@@ -1,7 +1,10 @@
+import hashlib
+import hmac
 import os
 import re
 import json
 import time
+import uuid
 import asyncio
 import urllib.error
 import urllib.parse
@@ -863,9 +866,10 @@ def vitrin_ping_payload(store_name):
     return {"event": "ping", "source": "virapay", "store": store_name or ""}
 
 
-def vitrin_payment_payload(store_name, rial, sms_id, sender, card_last4=""):
+def vitrin_payment_payload(store_name, rial, sms_id, sender, card_last4="", occurred_at=0, tracking="", sms_card_last4="", payer_last4=""):
+    """Deposit notice. The SMS body and the full card number never leave the phone."""
     rial = int(rial)
-    return {
+    payload = {
         "event": "payment",
         "source": "virapay",
         "store": store_name or "",
@@ -875,10 +879,26 @@ def vitrin_payment_payload(store_name, rial, sms_id, sender, card_last4=""):
         "sender": sender or "",
         "card_last4": card_last4 or "",
     }
+    if int(occurred_at or 0) > 0:
+        payload["occurred_at"] = int(occurred_at)
+    if tracking:
+        payload["tracking"] = str(tracking)
+    if sms_card_last4:
+        payload["sms_card_last4"] = str(sms_card_last4)
+    if payer_last4:
+        payload["payer_last4"] = str(payer_last4)
+    return payload
 
 
-def post_signed_json(url, token, payload, timeout=15, urlopen=None):
-    """POST JSON with a bearer token. Returns (status, error). Never raises."""
+def virapay_sign(token, timestamp, event_id, body):
+    """HMAC-SHA256 of `timestamp.event_id.raw_body`. The header value is `sha256=<hex>`."""
+    secret = (token or "").strip().encode("utf-8")
+    message = ("%s.%s." % (timestamp, event_id)).encode("utf-8") + body
+    return "sha256=" + hmac.new(secret, message, hashlib.sha256).hexdigest()
+
+
+def post_signed_json(url, token, payload, timeout=15, urlopen=None, now=None, event_id=None):
+    """POST JSON with a bearer token and an HMAC signature. Returns (status, error). Never raises."""
     target = safe_vitrin_url(url)
     if not target:
         return None, "bad_url"
@@ -887,6 +907,8 @@ def post_signed_json(url, token, payload, timeout=15, urlopen=None):
         return None, "no_token"
     opener = urlopen or urllib.request.urlopen
     data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    timestamp = str(int(now if now is not None else time.time()))
+    eid = event_id or uuid.uuid4().hex
     req = urllib.request.Request(
         target,
         data=data,
@@ -895,6 +917,9 @@ def post_signed_json(url, token, payload, timeout=15, urlopen=None):
             "Accept": "application/json",
             "Authorization": "Bearer " + secret,
             "User-Agent": "ViraPay",
+            "X-ViraPay-Timestamp": timestamp,
+            "X-ViraPay-Id": eid,
+            "X-ViraPay-Signature": virapay_sign(secret, timestamp, eid, data),
         },
         method="POST",
     )
@@ -940,8 +965,60 @@ def extract_deposit_rial(body, rule=None):
     return value if value > 0 else None
 
 
+def extract_sms_tracking(text):
+    """Reference printed on a bank SMS. Empty when the SMS has none."""
+    norm = _normalize(text or "")
+    patterns = (
+        r"(?:شماره\s*)?(?:کد\s*)?(?:پیگیری|رهگیری)\s*[:：\-]?\s*([A-Za-z0-9][A-Za-z0-9\-]{4,})",
+        r"(?:شماره\s*)?مرجع\s*[:：\-]?\s*([A-Za-z0-9][A-Za-z0-9\-]{4,})",
+        r"شماره\s*سند\s*[:：\-]?\s*([A-Za-z0-9][A-Za-z0-9\-]{4,})",
+    )
+    for pat in patterns:
+        match = re.search(pat, norm)
+        if match:
+            return match.group(1)
+    return ""
+
+
+def extract_card_last4s(text):
+    """Last four digits of card numbers printed in an SMS. Amounts are ignored."""
+    norm = _normalize(text or "")
+    found = []
+
+    def add(value):
+        if value and value not in found:
+            found.append(value)
+
+    for match in re.finditer(r"(?<![\d*])((?:\d{4}[\s\-]*){3}\d{4})(?!\d)", norm):
+        digits = re.sub(r"\D", "", match.group(1))
+        if len(digits) == 16:
+            add(digits[-4:])
+    for match in re.finditer(r"(?<!\d)(\d{4})(?:[\s\-]*\*){2,}[\s\-]*(\d{4})(?!\d)", norm):
+        add(match.group(2))
+    for match in re.finditer(r"(?<!\d)(\d{4})\*+(\d{4})(?!\d)", norm):
+        add(match.group(2))
+    return found
+
+
+def classify_sms_cards(last4s, dest_last4):
+    """(card shown in the SMS, other card if a second one is printed)."""
+    items = []
+    for item in last4s or []:
+        if item and item not in items:
+            items.append(item)
+    dest = dest_last4 or ""
+    if dest and dest in items:
+        rest = [item for item in items if item != dest]
+        return dest, (rest[0] if rest else "")
+    if len(items) >= 2:
+        return items[0], items[1]
+    if len(items) == 1:
+        return items[0], ""
+    return "", ""
+
+
 def fresh_deposits(activity, sender, rule, now_ms=None):
-    """Unconsumed deposit SMS from this sender. Each item is (sms_id, rial)."""
+    """Unconsumed deposit SMS from this sender. Each item is a dict, never the raw body."""
     hint = (sender or "").strip().lower()
     if not hint:
         return []
@@ -961,9 +1038,16 @@ def fresh_deposits(activity, sender, rule, now_ms=None):
         who = (sms.get("sender") or "")
         if hint not in who.lower():
             continue
-        rial = extract_deposit_rial(sms.get("body") or "", rule)
+        body = sms.get("body") or ""
+        rial = extract_deposit_rial(body, rule)
         if rial:
-            found.append((sms_id, rial))
+            found.append({
+                "sms_id": sms_id,
+                "rial": int(rial),
+                "occurred_at": int(int(date_ms) / 1000) if date_ms else 0,
+                "tracking": extract_sms_tracking(body),
+                "card_last4s": extract_card_last4s(body),
+            })
     return found
 
 
@@ -1592,15 +1676,23 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
                     deposits = fresh_deposits(activity, card.get("sender"), card.get("rule"))
                     if not deposits:
                         continue
-                    for sms_id, rial in deposits:
+                    for dep in deposits:
                         if _stop_requested:
                             return
+                        sms_id = dep.get("sms_id")
+                        rial = dep.get("rial")
+                        dest_last4 = _card_last4(card.get("number"))
+                        sms_last4, payer_last4 = classify_sms_cards(dep.get("card_last4s"), dest_last4)
                         payload = vitrin_payment_payload(
                             shop.get("name") or "",
                             rial,
                             sms_id,
                             card.get("sender") or "",
-                            _card_last4(card.get("number")),
+                            dest_last4,
+                            dep.get("occurred_at") or 0,
+                            dep.get("tracking") or "",
+                            sms_last4,
+                            payer_last4,
                         )
                         status, error = await asyncio.to_thread(
                             post_signed_json,

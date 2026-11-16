@@ -1,0 +1,75 @@
+.vc-btn,
+.vc-field input,
+.vc-field select,
+.vc-field textarea,
+.vc-segment label {
+    font-family: Vazirmatn, Tahoma, sans-serif;
+}
+
+.vc-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-height: 48px;
+    padding: 0 18px;
+    border-radius: 14px;
+    border: 1px solid transparent;
+    background: #F5C518;
+    color: #0D0D0D;
+    font-size: 15px;
+    font-weight: 700;
+    line-height: 1;
+    text-decoration: none;
+    cursor: pointer;
+    box-sizing: border-box;
+}
+
+.vc-btn:hover { background: #D4A70F; color: #0D0D0D; }
+.vc-btn:focus-visible { outline: 3px solid #F5C518; outline-offset: 2px; }
+.vc-btn-dark { background: #0D0D0D; color: #fff; }
+.vc-btn-dark:hover { background: #2C2C2C; color: #fff; }
+.vc-btn-ghost { background: #fff; color: #0D0D0D; border-color: #E4E4E4; }
+.vc-btn-ghost:hover { background: #F4F4F4; color: #0D0D0D; }
+.vc-btn-danger { background: #fff; color: #8E1D1D; border-color: #F0C9C9; }
+.vc-btn-danger:hover { background: #FDECEC; color: #8E1D1D; }
+.vc-btn-block { width: 100%; }
+.vc-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.vc-actions .vc-btn { flex: 1 1 160px; }
+
+.vc-field { display: flex; flex-direction: column; gap: 6px; font-weight: 500; }
+.vc-field input,
+.vc-field select,
+.vc-field textarea {
+    width: 100%;
+    min-height: 48px;
+    box-sizing: border-box;
+    border: 1px solid #E4E4E4;
+    background: #F4F4F4;
+    color: #0D0D0D;
+    border-radius: 12px;
+    padding: 12px 14px;
+    font-size: 15px;
+}
+.vc-field textarea { min-height: 96px; resize: vertical; }
+.vc-field input:focus,
+.vc-field select:focus,
+.vc-field textarea:focus { outline: 3px solid rgba(245, 197, 24, .45); border-color: #D4A70F; background: #fff; }
+
+.vc-segment { display: flex; flex-wrap: wrap; gap: 8px; }
+.vc-segment label {
+    flex: 1 1 120px;
+    min-height: 48px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 0 12px;
+    border-radius: 14px;
+    border: 1px solid #E4E4E4;
+    background: #fff;
+    cursor: pointer;
+}
+.vc-segment input { accent-color: #D4A70F; }
+.vc-switch { display: flex; align-items: center; gap: 8px; min-height: 48px; font-weight: 500; }
+.vc-switch input { width: 18px; height: 18px; accent-color: #D4A70F; }
