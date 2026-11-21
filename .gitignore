@@ -5,3 +5,9 @@ build/
 app/build/
 .idea/
 *.iml
+
+# License/update server secrets (never commit)
+private.pem
+licenses.db
+*.env
+!*.env.example

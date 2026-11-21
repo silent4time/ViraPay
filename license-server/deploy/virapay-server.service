@@ -1,0 +1,38 @@
+# /etc/systemd/system/virapay-server.service
+# ViraPay license + private update server. Listens on 127.0.0.1:8093 only; Apache proxies HTTPS to it.
+# ONE gunicorn worker on purpose: rate limits and the release cache live in process memory,
+# so more workers would multiply the limits. Threads handle concurrent downloads.
+[Unit]
+Description=ViraPay license and update server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=virapay
+Group=virapay
+WorkingDirectory=/opt/virapay-server
+# Secrets live only here (owner root, mode 600): ADMIN_TOKEN, UPDATE_LINK_SECRET, VIRAPAY_UPDATE_GITHUB_TOKEN ...
+EnvironmentFile=/etc/virapay-server.env
+ExecStart=/opt/virapay-server/venv/bin/gunicorn --workers 1 --threads 4 --timeout 120 \
+    --bind 127.0.0.1:8093 --access-logfile - --access-logformat '%%(h)s "%%(m)s %%(U)s" %%(s)s %%(b)s' \
+    'server:create_app()'
+Restart=on-failure
+RestartSec=5
+MemoryMax=256M
+
+# Hardening
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/virapay-server/data
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+LockPersonality=true
+
+[Install]
+WantedBy=multi-user.target

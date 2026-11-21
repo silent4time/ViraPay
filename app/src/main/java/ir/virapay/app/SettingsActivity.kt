@@ -49,13 +49,17 @@ class SettingsActivity : BaseActivity() {
             },
             Item("🔑", R.string.change_pin, { getString(R.string.settings_pin_sub) }) { showChangePinDialog() }
         )
-        if (LicenseManager.enabled()) {
-            items.add(
-                Item("🛡️", R.string.section_license, {
-                    getString(if (LicenseManager.isLicensed(this)) R.string.license_active else R.string.license_free)
-                }) { startActivity(Intent(this, LicenseActivity::class.java)) }
-            )
-        }
+        items.add(
+            Item("🛡️", R.string.section_license, {
+                getString(
+                    when {
+                        LicenseManager.isLicensed(this) -> R.string.license_active
+                        LicenseManager.enabled() -> R.string.license_free
+                        else -> R.string.license_none
+                    }
+                )
+            }) { startActivity(Intent(this, LicenseActivity::class.java)) }
+        )
         items.add(
             Item("ℹ️", R.string.about_title, { getString(R.string.settings_about_sub) }) {
                 startActivity(Intent(this, AboutActivity::class.java))

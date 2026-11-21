@@ -24,38 +24,52 @@ class SemVerTest {
         assertFalse(SemVer.isNewer("latest", "1.9.7"))
     }
     @Test fun releaseParse() {
-        val json = """{"tag_name":"v1.9.8","draft":false,"prerelease":false,"body":"x","html_url":"h",
-          "assets":[{"name":"other.zip","browser_download_url":"z","size":1},
-                    {"name":"ViraPay-1.9.8.apk","browser_download_url":"u","size":123,
-                     "digest":"sha256:ABCDEF"}]}"""
-        val r = Updater.parseRelease(json)!!
-        assertEquals("1.9.8", r.version)
-        assertEquals("u", r.apkUrl)
+        val base = "https://lic.example.ir"
+        val sha = "a".repeat(64)
+        val json = """{"ok":true,"version":"1.9.9","body":"x","name":"ViraPay-1.9.9.apk","size":123,
+          "sha256":"${sha.uppercase()}","expires":1700000000,"url":"/update/download?t=abc.def"}"""
+        val r = Updater.parseRelease(json, base)!!
+        assertEquals("1.9.9", r.version)
+        assertEquals("$base/update/download?t=abc.def", r.apkUrl)
         assertEquals(123L, r.apkSize)
-        assertEquals("abcdef", r.sha256)
-        assertEquals(null, Updater.parseRelease(json.replace("\"draft\":false", "\"draft\":true")))
-        assertEquals(null, Updater.parseRelease(json.replace("\"prerelease\":false", "\"prerelease\":true")))
+        assertEquals(sha, r.sha256)
+        assertEquals(1700000000L, r.expires)
+        assertEquals(null, Updater.parseRelease(json.replace("\"ok\":true", "\"ok\":false"), base))
+        assertEquals(null, Updater.parseRelease(json.replace("ViraPay-1.9.9.apk", "evil.apk"), base))
+        // a link to any other host is refused
+        assertEquals(null, Updater.parseRelease(json.replace("/update/download", "https://evil.com/x"), base))
+        assertEquals(null, Updater.parseRelease(json.replace("\"1.9.9\"", "\"latest\""), base))
     }
-    @Test fun privateAssetUsesApiUrl() {
-        val json = """{"tag_name":"v2.0.1","draft":false,"prerelease":false,"body":"","html_url":"h",
-          "assets":[{"name":"ViraPay-2.0.1.apk",
-            "url":"https://api.github.com/repos/silent4time/ViraPay/releases/assets/9",
-            "browser_download_url":"https://github.com/silent4time/ViraPay/releases/download/v2.0.1/ViraPay-2.0.1.apk",
-            "size":10,"digest":"sha256:aa"}]}"""
-        val r = Updater.parseRelease(json)!!
-        assertEquals("https://api.github.com/repos/silent4time/ViraPay/releases/assets/9", r.apkUrl)
+
+    @Test fun statusMapping() {
+        assertEquals(Updater.Status.LICENSE_REQUIRED, Updater.statusFor(403, "license_required"))
+        assertEquals(Updater.Status.RATE_LIMITED, Updater.statusFor(429, "rate_limited"))
+        assertEquals(Updater.Status.NO_RELEASE, Updater.statusFor(404, "no_release"))
+        assertEquals(Updater.Status.NOT_ACCESSIBLE, Updater.statusFor(503, "not_configured"))
+        assertEquals(Updater.Status.NETWORK_ERROR, Updater.statusFor(502, "upstream"))
     }
-    @Test fun tokenStaysOffTheFileHost() {
-        assertEquals(null, Updater.authorizationValue(""))
-        assertEquals(null, Updater.authorizationValue("bad token"))
-        assertEquals("Bearer abc", Updater.authorizationValue(" abc "))
-        assertTrue(Updater.hostAllowsAuth("api.github.com"))
-        assertTrue(Updater.hostAllowsAuth("github.com"))
-        assertFalse(Updater.hostAllowsAuth("objects.githubusercontent.com"))
-        assertFalse(Updater.hostAllowsAuth("release-assets.githubusercontent.com"))
-        assertEquals(
-            "https://objects.githubusercontent.com/a",
-            Updater.nextUrl("https://api.github.com/repos/silent4time/ViraPay/releases/assets/9", "https://objects.githubusercontent.com/a")
-        )
+
+    @Test fun serverUrlAndKey() {
+        assertFalse(AppConfig.isUsableServerUrl("https://license.example.com"))
+        assertFalse(AppConfig.isUsableServerUrl("http://any.invalid"))
+        assertFalse(AppConfig.isUsableServerUrl(""))
+        assertTrue(AppConfig.isUsableServerUrl("https://updates.invalid"))
+        assertFalse(AppConfig.isUsablePublicKey("REPLACE_WITH_BASE64_X509_PUBLIC_KEY"))
+        assertFalse(AppConfig.isUsablePublicKey("short"))
+        assertTrue(AppConfig.isUsablePublicKey("A".repeat(88) + "=="))
+    }
+
+    @Test fun defaultServerIsPlaceholderUntilDomainChosen() {
+        assertEquals("https://UPDATE-HOST.invalid", BuildConfig.LICENSE_SERVER_URL)
+        assertFalse(AppConfig.isUsableServerUrl(BuildConfig.LICENSE_SERVER_URL))
+        assertFalse(AppConfig.licenseServerConfigured())
+        assertTrue(AppConfig.isUsableServerUrl("https://updates.example-owner.net"))
+    }
+
+    @Test fun lookalikeHostRefused() {
+        val base = "https://updates.invalid"
+        val json = """{"ok":true,"version":"2.0.3","name":"ViraPay-2.0.3.apk","size":1,
+          "url":"https://updates.invalid.evil.com/update/download?t=a"}"""
+        assertEquals(null, Updater.parseRelease(json, base))
     }
 }
