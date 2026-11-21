@@ -13,7 +13,9 @@ import java.security.Signature
 import java.security.spec.X509EncodedKeySpec
 
 /**
- * Device-bound licensing (built, but OFF while AppConfig.LICENSE_ENABLED = false).
+ * Device-bound licensing.
+ * AppConfig.LICENSE_ENABLED only gates feature limits (bots/cards). The activation
+ * screen is reachable because in-app updates require a valid stored license token.
  *
  * Flow:
  *  1. The app computes a device hash and a random nonce and sends {key, device, nonce} to the server.
@@ -47,6 +49,10 @@ object LicenseManager {
         return sha256Hex("$androidId|${ctx.packageName}")
     }
 
+    /** Signed license token saved after activation (sent to the update server as proof). */
+    fun storedToken(ctx: Context): String? =
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("token", null)
+
     fun isLicensed(ctx: Context): Boolean {
         val token = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("token", null)
             ?: return false
@@ -55,6 +61,9 @@ object LicenseManager {
 
     /** Blocking network call: run it on a background thread. */
     fun activate(ctx: Context, licenseKey: String): Result {
+        if (!AppConfig.licenseServerConfigured() || !AppConfig.licensePublicKeyConfigured()) {
+            return Result.Error("not_configured")
+        }
         val nonce = ByteArray(16).also { SecureRandom().nextBytes(it) }
             .joinToString("") { "%02x".format(it) }
         val body = JSONObject()

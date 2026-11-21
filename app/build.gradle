@@ -4,6 +4,10 @@ plugins {
     id 'com.chaquo.python'
 }
 
+def escapeJavaString = { v -> v.toString().replace('\\', '\\\\').replace('"', '\\"').replace('\n', '').replace('\r', '') }
+ext.virapayLicenseServerUrlField = '"' + escapeJavaString(project.findProperty('VIRAPAY_LICENSE_SERVER_URL') ?: 'https://virapay.silentping.site') + '"'
+ext.virapayLicensePublicKeyField = '"' + escapeJavaString(project.findProperty('VIRAPAY_LICENSE_PUBLIC_KEY') ?: 'REPLACE_WITH_BASE64_X509_PUBLIC_KEY') + '"'
+
 android {
     namespace 'ir.virapay.app'
     compileSdk 34
@@ -12,8 +16,11 @@ android {
         applicationId "ir.virapay.app"
         minSdk 24
         targetSdk 34
-        versionCode 21
-        versionName "2.0.1"
+        versionCode 22
+        versionName "2.0.2"
+
+        buildConfigField "String", "LICENSE_SERVER_URL", project.ext.virapayLicenseServerUrlField
+        buildConfigField "String", "LICENSE_PUBLIC_KEY", project.ext.virapayLicensePublicKeyField
 
         ndk {
             abiFilters "arm64-v8a", "armeabi-v7a"
