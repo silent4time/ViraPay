@@ -59,11 +59,12 @@ class SemVerTest {
         assertTrue(AppConfig.isUsablePublicKey("A".repeat(88) + "=="))
     }
 
-    @Test fun defaultServerIsPlaceholderUntilDomainChosen() {
-        assertEquals("https://UPDATE-HOST.invalid", BuildConfig.LICENSE_SERVER_URL)
-        assertFalse(AppConfig.isUsableServerUrl(BuildConfig.LICENSE_SERVER_URL))
-        assertFalse(AppConfig.licenseServerConfigured())
-        assertTrue(AppConfig.isUsableServerUrl("https://updates.example-owner.net"))
+    @Test fun productionServerAndKeyConfigured() {
+        assertEquals("https://virapay.silentping.site", BuildConfig.LICENSE_SERVER_URL)
+        assertTrue(AppConfig.licenseServerConfigured())
+        assertTrue(AppConfig.licensePublicKeyConfigured())
+        assertEquals("https://virapay.silentping.site/update/latest", Updater.apiUrl)
+        assertFalse(AppConfig.isUsableServerUrl("https://UPDATE-HOST.invalid"))
     }
 
     @Test fun lookalikeHostRefused() {

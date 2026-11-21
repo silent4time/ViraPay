@@ -5,7 +5,7 @@ plugins {
 }
 
 def escapeJavaString = { v -> v.toString().replace('\\', '\\\\').replace('"', '\\"').replace('\n', '').replace('\r', '') }
-ext.virapayLicenseServerUrlField = '"' + escapeJavaString(project.findProperty('VIRAPAY_LICENSE_SERVER_URL') ?: 'https://UPDATE-HOST.invalid') + '"'
+ext.virapayLicenseServerUrlField = '"' + escapeJavaString(project.findProperty('VIRAPAY_LICENSE_SERVER_URL') ?: 'https://virapay.silentping.site') + '"'
 ext.virapayLicensePublicKeyField = '"' + escapeJavaString(project.findProperty('VIRAPAY_LICENSE_PUBLIC_KEY') ?: 'REPLACE_WITH_BASE64_X509_PUBLIC_KEY') + '"'
 
 android {
