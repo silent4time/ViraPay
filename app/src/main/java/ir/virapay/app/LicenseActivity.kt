@@ -1,18 +1,27 @@
 package ir.virapay.app
 
 import android.os.Bundle
+import android.view.View
 import android.widget.TextView
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.textfield.TextInputEditText
+import com.google.android.material.textfield.TextInputLayout
 import kotlin.concurrent.thread
 
 /**
  * Activation screen. Reachable from Settings (and from About when an update needs a license).
  * AppConfig.LICENSE_ENABLED only controls feature limits, not this screen.
+ *
+ * Once a license is active on this phone the screen is read-only: green "active" line, the key
+ * shown masked (first 4 + last 4), no activate button. A key is bound to one phone on the server,
+ * so there is intentionally no "remove" action.
  */
 class LicenseActivity : BaseActivity() {
 
     private lateinit var tvStatus: TextView
+    private lateinit var tvActive: TextView
+    private lateinit var tilKey: TextInputLayout
+    private lateinit var etKey: TextInputEditText
     private lateinit var btnActivate: MaterialButton
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -21,10 +30,12 @@ class LicenseActivity : BaseActivity() {
         setupTopBar(R.string.section_license)
 
         tvStatus = findViewById(R.id.tvLicStatus)
+        tvActive = findViewById(R.id.tvLicActive)
+        tilKey = findViewById(R.id.tilKey)
+        etKey = findViewById(R.id.etKey)
         btnActivate = findViewById(R.id.btnActivate)
         findViewById<TextView>(R.id.tvDevice).text =
-            getString(R.string.license_device, LicenseManager.deviceHash(this).take(16))
-        val etKey = findViewById<TextInputEditText>(R.id.etKey)
+            getString(R.string.license_device, LicenseFormat.ltr(LicenseManager.deviceHash(this).take(16)))
 
         refresh()
         btnActivate.setOnClickListener {
@@ -52,16 +63,37 @@ class LicenseActivity : BaseActivity() {
     }
 
     private fun refresh() {
-        tvStatus.setText(
+        val active = LicenseManager.isLicensed(this)
+        val state = getString(
             when {
-                LicenseManager.isLicensed(this) -> R.string.license_active
+                active -> R.string.license_active
                 LicenseManager.enabled() -> R.string.license_free
                 else -> R.string.license_none
             }
         )
-        if (!AppConfig.licenseServerConfigured() || !AppConfig.licensePublicKeyConfigured()) {
-            btnActivate.isEnabled = false
+        tvStatus.text = getString(R.string.license_status, state)
+        if (active) {
+            tvActive.visibility = View.VISIBLE
+            tvStatus.setTextColor(getColor(R.color.vp_success))
+            val masked = LicenseManager.storedKey(this)?.let { LicenseFormat.maskKey(it) }
+                ?.takeIf { it.isNotEmpty() } ?: LicenseFormat.UNKNOWN_MASK
+            etKey.setText(masked)
+            etKey.isFocusable = false
+            etKey.isFocusableInTouchMode = false
+            etKey.isCursorVisible = false
+            etKey.isLongClickable = false
+            etKey.keyListener = null
+            tilKey.helperText = getString(R.string.license_bound_helper)
+            btnActivate.visibility = View.GONE
+        } else {
+            tvActive.visibility = View.GONE
+            tvStatus.setTextColor(getColor(R.color.vp_text))
+            btnActivate.visibility = View.VISIBLE
+            if (!AppConfig.licenseServerConfigured() || !AppConfig.licensePublicKeyConfigured()) {
+                btnActivate.isEnabled = false
+            }
         }
+        Fonts.apply(findViewById(R.id.content))
     }
 
     private fun errorText(code: String): Int = when (code) {

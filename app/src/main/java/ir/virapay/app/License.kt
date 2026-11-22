@@ -53,6 +53,13 @@ object LicenseManager {
     fun storedToken(ctx: Context): String? =
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("token", null)
 
+    /**
+     * The activated key, kept only in this app's private storage (allowBackup=false) so the
+     * screen can show it masked. Null for phones activated by 2.0.2, which did not keep it.
+     */
+    fun storedKey(ctx: Context): String? =
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("key", null)
+
     fun isLicensed(ctx: Context): Boolean {
         val token = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("token", null)
             ?: return false
@@ -92,7 +99,8 @@ object LicenseManager {
                     Result.Error("bad_signature")
                 } else {
                     ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                        .edit().putString("token", token).apply()
+                        .edit().putString("token", token)
+                        .putString("key", licenseKey.trim().uppercase()).apply()
                     Result.Ok
                 }
             }

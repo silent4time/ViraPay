@@ -217,11 +217,13 @@
     <!-- License (built, not active yet) -->
     <string name="section_license">🛡️ لایسنس</string>
     <string name="license_help">به‌روزرسانی درون‌برنامه‌ای فقط با لایسنس فعال روی همین دستگاه انجام می‌شود. کد لایسنس را وارد کنید تا برای همین گوشی ثبت شود. محدودیت تعداد ربات و کارت فعلاً اعمال نمی‌شود و بعداً قابل‌فعال‌سازی است.</string>
-    <string name="license_status">وضعیت</string>
+    <string name="license_status">وضعیت: %1$s</string>
+    <string name="license_active_banner">✅ لایسنس فعال شد</string>
+    <string name="license_bound_helper">این کد روی همین گوشی ثبت شده است.</string>
     <string name="license_active">فعال (نامحدود)</string>
     <string name="license_free">رایگان (۱ ربات، ۱ کارت)</string>
     <string name="license_none">ثبت نشده (برای به‌روزرسانی لازم است)</string>
-    <string name="license_device">شناسه دستگاه: %1$s</string>
+    <string name="license_device">شناسهٔ دستگاه: %1$s</string>
     <string name="license_key_hint">کد لایسنس</string>
     <string name="license_activate">فعال‌سازی</string>
     <string name="license_enter_key">کد لایسنس را وارد کنید</string>
