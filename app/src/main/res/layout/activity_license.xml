@@ -56,29 +56,29 @@
                 android:textColor="@color/vp_text_secondary"
                 android:textSize="12sp" />
 
-            <LinearLayout
+            <TextView
+                android:id="@+id/tvLicActive"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:text="@string/license_active_banner"
+                android:textAlignment="viewStart"
+                android:textColor="@color/vp_success"
+                android:textDirection="rtl"
+                android:textSize="15sp"
+                android:textStyle="bold"
+                android:visibility="gone" />
+
+            <TextView
+                android:id="@+id/tvLicStatus"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="10dp"
-                android:gravity="center_vertical"
-                android:orientation="horizontal">
-
-                <TextView
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:text="@string/license_status"
-                    android:textColor="@color/vp_text_secondary"
-                    android:textSize="13sp" />
-
-                <TextView
-                    android:id="@+id/tvLicStatus"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:textColor="@color/vp_text"
-                    android:textSize="13sp"
-                    android:textStyle="bold" />
-            </LinearLayout>
+                android:textAlignment="viewStart"
+                android:textColor="@color/vp_text"
+                android:textDirection="rtl"
+                android:textSize="13sp"
+                android:textStyle="bold" />
 
             <TextView
                 android:id="@+id/tvDevice"
@@ -86,8 +86,9 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="12dp"
                 android:layout_marginBottom="14dp"
+                android:textAlignment="viewStart"
                 android:textColor="@color/vp_text_secondary"
-                android:textDirection="ltr"
+                android:textDirection="rtl"
                 android:textIsSelectable="true"
                 android:textSize="11sp" />
 
