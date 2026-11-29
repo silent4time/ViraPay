@@ -1,1 +1,3 @@
-PLACEHOLDER_WILL_BE_REPLACED
+import hashlib
+import hmac
+... (full content will be sent)
