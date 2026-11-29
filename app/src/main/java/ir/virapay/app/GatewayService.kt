@@ -186,8 +186,9 @@ class GatewayService : Service() {
         }
     }
 
-    fun recordTransaction(bot: String, card: String, rial: Long, ok: Boolean) {
-        Stats.record(applicationContext, bot, card, rial, ok)
+    fun recordTransaction(bot: String, card: String, rial: Long, ok: Boolean,
+                          source: String = "", bank: String = "", userId: String = "") {
+        Stats.record(applicationContext, bot, card, rial, ok, source, bank, userId)
     }
 
     private fun buildNotification(): Notification {
