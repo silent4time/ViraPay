@@ -102,7 +102,16 @@ data class Card(
     }
 }
 
-data class Tx(val time: Long, val bot: String, val card: String, val rial: Long, val ok: Boolean)
+data class Tx(
+    val time: Long,
+    val bot: String,
+    val card: String,
+    val rial: Long,
+    val ok: Boolean,
+    val source: String = "",      // telegram / bale / vitrin
+    val bank: String = "",        // bank sender name
+    val userId: String = ""       // telegram/bale id or site user if known
+)
 
 object Digits {
     /** Persian / Arabic-Indic digits -> ASCII digits. */
