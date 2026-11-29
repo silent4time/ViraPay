@@ -159,7 +159,9 @@
                     android:text="@string/section_connection"
                     android:textColor="@color/vp_text"
                     android:textSize="16sp"
-                    android:textStyle="bold" />
+                    android:textStyle="bold"
+                    android:gravity="end"
+                    android:textAlignment="viewEnd" />
 
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -363,13 +365,19 @@
                         android:text="@string/section_stats"
                         android:textColor="@color/vp_text"
                         android:textSize="16sp"
-                        android:textStyle="bold" />
+                        android:textStyle="bold"
+                        android:gravity="end"
+                        android:textAlignment="viewEnd" />
                     <com.google.android.material.button.MaterialButton
                         android:id="@+id/btnViewTx"
-                        style="@style/Widget.Material3.Button.TextButton"
+                        style="@style/Widget.Material3.Button.OutlinedButton"
                         android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="مشاهده جزئیات" />
+                        android:layout_height="40dp"
+                        android:layout_marginStart="8dp"
+                        android:text="مشاهده جزئیات"
+                        android:textSize="12sp"
+                        app:cornerRadius="12dp"
+                        app:strokeColor="@color/vp_primary" />
                 </LinearLayout>
 
                 <LinearLayout

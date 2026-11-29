@@ -130,7 +130,7 @@ class MainActivity : BaseActivity() {
         btnStart.setOnClickListener { startGateway() }
         btnStop.setOnClickListener { stopGateway() }
         btnSettings.setOnClickListener { startActivity(Intent(this, SettingsActivity::class.java)) }
-        btnViewTx.setOnClickListener { showTransactionsDialog() }
+        btnViewTx.setOnClickListener { startActivity(Intent(this, TxDetailsActivity::class.java)) }
         btnClearLogs.setOnClickListener {
             LogBus.clear()
             tvLogs.text = ""
@@ -481,44 +481,4 @@ class MainActivity : BaseActivity() {
         svLogs.post { svLogs.fullScroll(View.FOCUS_DOWN) }
     }
 
-    private fun showTransactionsDialog() {
-        val all = Stats.all(this).reversed()
-        if (all.isEmpty()) {
-            toast("هنوز تراکنشی ثبت نشده است")
-            return
-        }
-        val labels = arrayOf("۱۰", "۲۰", "۳۰", "۵۰", "۱۰۰")
-        val sizes = intArrayOf(10, 20, 30, 50, 100)
-        val dialog = MaterialAlertDialogBuilder(this)
-            .setTitle("تعداد سطرهای نمایش")
-            .setItems(labels) { _, which ->
-                showTxTable(all, sizes[which])
-            }
-            .setNegativeButton("بستن", null)
-            .create()
-        showWithFont(dialog)
-    }
-
-    private fun showTxTable(list: List<Tx>, limit: Int) {
-        val shown = list.take(limit)
-        val sb = StringBuilder()
-        sb.append("فروشگاه | مرجع | بانک | تاریخ | ساعت | وضعیت | کاربر\n")
-        sb.append("────────────────────────────────────────\n")
-        val fmt = java.text.SimpleDateFormat("yyyy/MM/dd HH:mm", java.util.Locale.getDefault())
-        for (tx in shown) {
-            val date = fmt.format(java.util.Date(tx.time))
-            val parts = date.split(" ")
-            val status = if (tx.ok) "موفق" else "ناموفق"
-            val src = tx.source.ifBlank { "—" }
-            val bank = tx.bank.ifBlank { "—" }
-            val uid = tx.userId.ifBlank { "—" }
-            sb.append("${tx.bot} | $src | $bank | ${parts.getOrNull(0) ?: ""} | ${parts.getOrNull(1) ?: ""} | $status | $uid\n")
-        }
-        val tableDialog = MaterialAlertDialogBuilder(this)
-            .setTitle("آخرین $limit تراکنش")
-            .setMessage(sb.toString())
-            .setPositiveButton("بستن", null)
-            .create()
-        showWithFont(tableDialog)
-    }
 }
