@@ -11,15 +11,23 @@ object Stats {
     private const val MAX = 1000
 
     @Synchronized
-    fun record(ctx: Context, bot: String, card: String, rial: Long, ok: Boolean) {
+    fun record(ctx: Context, bot: String, card: String, rial: Long, ok: Boolean,
+               source: String = "", bank: String = "", userId: String = "") {
         val list = all(ctx).toMutableList()
-        list.add(Tx(System.currentTimeMillis(), bot, card, rial, ok))
+        list.add(Tx(System.currentTimeMillis(), bot, card, rial, ok, source, bank, userId))
         val trimmed = if (list.size > MAX) list.takeLast(MAX) else list
         val arr = JSONArray()
         trimmed.forEach {
             arr.put(
-                JSONObject().put("t", it.time).put("b", it.bot).put("c", it.card)
-                    .put("r", it.rial).put("ok", it.ok)
+                JSONObject()
+                    .put("t", it.time)
+                    .put("b", it.bot)
+                    .put("c", it.card)
+                    .put("r", it.rial)
+                    .put("ok", it.ok)
+                    .put("src", it.source)
+                    .put("bank", it.bank)
+                    .put("uid", it.userId)
             )
         }
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, arr.toString()).apply()
@@ -33,7 +41,16 @@ object Stats {
             val arr = JSONArray(raw)
             (0 until arr.length()).map {
                 val o = arr.getJSONObject(it)
-                Tx(o.getLong("t"), o.getString("b"), o.getString("c"), o.getLong("r"), o.getBoolean("ok"))
+                Tx(
+                    o.getLong("t"),
+                    o.getString("b"),
+                    o.getString("c"),
+                    o.getLong("r"),
+                    o.getBoolean("ok"),
+                    o.optString("src", ""),
+                    o.optString("bank", ""),
+                    o.optString("uid", "")
+                )
             }
         } catch (e: Exception) {
             emptyList()
