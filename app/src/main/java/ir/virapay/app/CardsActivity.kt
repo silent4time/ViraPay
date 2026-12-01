@@ -52,12 +52,13 @@ class CardsActivity : BaseActivity() {
         for (card in cards) {
             val botName = bots.firstOrNull { it.id == card.botRef }?.displayLabel() ?: "?"
             val v = LayoutInflater.from(this).inflate(R.layout.item_card, llList, false)
-            v.findViewById<TextView>(R.id.tvName).text = card.masked()
-            v.findViewById<TextView>(R.id.tvLine1).text = getString(R.string.card_line_holder, card.holder)
-            v.findViewById<TextView>(R.id.tvLine2).text = getString(R.string.card_line_sender, card.sender)
-            v.findViewById<TextView>(R.id.tvLine3).text = getString(R.string.card_line_bot, botName)
-            v.findViewById<View>(R.id.btnEdit).setOnClickListener { showCardDialog(card) }
-            v.findViewById<View>(R.id.btnDelete).setOnClickListener { confirmDelete(card) }
+            val bank = BankCardHelper.detect(card.sender, card.number)
+            v.findViewById<android.widget.ImageView>(R.id.ivCardBg).setImageResource(bank.drawable)
+            v.findViewById<TextView>(R.id.tvCardNumber).text = card.masked()
+            v.findViewById<TextView>(R.id.tvHolder).text = card.holder
+            v.findViewById<TextView>(R.id.tvBank).text = bank.name
+            v.setOnClickListener { showCardDialog(card) }
+            v.setOnLongClickListener { confirmDelete(card); true }
             llList.addView(v)
         }
         Fonts.apply(llList)
