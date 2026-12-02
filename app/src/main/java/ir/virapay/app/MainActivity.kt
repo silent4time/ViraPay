@@ -430,7 +430,7 @@ class MainActivity : BaseActivity() {
         llStats.removeAllViews()
         tvStatsEmpty.visibility = if (bots.isEmpty()) View.VISIBLE else View.GONE
         for (bot in bots) {
-            val botTx = tx.filter { it.bot.equals(bot.username, ignoreCase = true) }
+            val botTx = tx.filter { Stats.belongsTo(it.bot, bot.username, bot.baleUsername) }
             val botOk = botTx.count { it.ok }
             llStats.addView(
                 statRow(

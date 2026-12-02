@@ -11,6 +11,7 @@ import urllib.parse
 import urllib.request
 from telethon import TelegramClient, events
 from telethon.errors import SessionPasswordNeededError
+import receipt_ocr
 
 # Official Telegram public client credentials (Desktop) used as defaults
 # so users do not need to register an app on my.telegram.org.
@@ -215,19 +216,237 @@ def is_payment_notice(text, keywords=None):
     return parse_paid_rial(body) is not None and extract_tracking_code(body) is not None
 
 
+_DONE_MARKERS = ("تاییدشده", "تأییدشده", "تاییدشد", "تأییدشد", "پرداختشد", "انجامشد")
+
+
+def _button_text(label):
+    raw = _normalize(label or "")
+    for mark in ("✅", "❌", "⭕", "✔️", "✔", "☑", "🟢"):
+        raw = raw.replace(mark, " ")
+    return " ".join(raw.split())
+
+
+def label_already_confirmed(label):
+    """True when the button says the receipt was already approved."""
+    compact = "".join(_button_text(label).split())
+    return any(marker in compact for marker in _DONE_MARKERS)
+
+
 def button_is_approve(label, approve_label=None):
     """True only for the configured approve button, never رد / بلاک / a random first button."""
-    raw = _normalize(label or "")
-    for mark in ("✅", "❌", "⭕", "✔️", "☑"):
-        raw = raw.replace(mark, " ")
-    raw = " ".join(raw.split())
+    raw = _button_text(label)
     if any(bad in raw for bad in ("رد پرداخت", "بلاک")):
         return False
-    want = _normalize(approve_label or DEFAULT_APPROVE_LABEL)
-    for mark in ("✅", "❌", "⭕"):
-        want = want.replace(mark, " ")
-    want = " ".join(want.split()) or DEFAULT_APPROVE_LABEL
+    if label_already_confirmed(raw):
+        return False
+    want = _button_text(approve_label or DEFAULT_APPROVE_LABEL) or DEFAULT_APPROVE_LABEL
     return want in raw
+
+
+def approve_button_pending(labels, approve_label=None):
+    """False when the approve button is gone or the notice was already confirmed.
+
+    None means the buttons could not be read, so the notice is not skipped.
+    """
+    if labels is None:
+        return True
+    if any(label_already_confirmed(label) for label in labels):
+        return False
+    if not labels:
+        return False
+    return any(button_is_approve(label, approve_label) for label in labels)
+
+
+def message_button_labels(msg):
+    buttons = getattr(msg, "buttons", None)
+    if buttons is None:
+        return None
+    labels = []
+    for row in buttons:
+        for btn in row or []:
+            labels.append(getattr(btn, "text", "") or "")
+    return labels
+
+
+def message_has_image(msg):
+    if msg is None:
+        return False
+    if getattr(msg, "photo", None):
+        return True
+    mime = ""
+    doc = getattr(msg, "document", None)
+    if doc is not None:
+        mime = getattr(doc, "mime_type", "") or ""
+    if not mime:
+        mime = getattr(getattr(msg, "file", None), "mime_type", "") or ""
+    return str(mime).startswith("image/")
+
+
+def message_timestamp(msg, now=None):
+    if isinstance(msg, (int, float)):
+        return float(msg)
+    if msg is None:
+        return now if now is not None else time.time()
+    stamp = getattr(msg, "date", None)
+    if stamp is None:
+        return now if now is not None else time.time()
+    if isinstance(stamp, (int, float)):
+        return float(stamp)
+    try:
+        return float(stamp.timestamp())
+    except Exception:
+        return now if now is not None else time.time()
+
+
+def message_is_stale(ts, now=None, max_age=None):
+    """A notice older than the SMS window cannot be matched, so it is not retried."""
+    if ts is None:
+        return False
+    now = time.time() if now is None else now
+    max_age = (SMS_MAX_AGE_MS / 1000.0) if max_age is None else max_age
+    return (now - float(ts)) > max_age
+
+
+def scan_skip_reason(text, keywords, button_labels, approve_label, message_ts, now=None):
+    """Why a history message is ignored. None when it should still be handled."""
+    if not is_payment_notice(text, keywords):
+        return "not_payment"
+    if message_is_stale(message_ts, now=now):
+        return "stale"
+    if not approve_button_pending(button_labels, approve_label):
+        return "confirmed"
+    return None
+
+
+def shop_stats_key(shop):
+    """Value stored on a transaction. The shop row matches bot.username, not the display label."""
+    for field in ("tg", "bale"):
+        name = (shop.get(field) or "").strip().lstrip("@")
+        if name:
+            return name
+    return (shop.get("name") or "").strip()
+
+
+def shop_for_telegram(tg_index, shops, username, sender_id):
+    """The configured shop. Display name and @username are the same bot, never two shops."""
+    uname = (username or "").strip().lstrip("@").lower()
+    if uname and uname in (tg_index or {}):
+        return tg_index[uname]
+    sid = str(sender_id or "").strip()
+    if not sid:
+        return None
+    for shop in shops or []:
+        if str(shop.get("tg_id") or "") == sid:
+            return shop
+    return None
+
+
+def notice_key(text, rial=None, message_id=None, shop_id=None, message_ts=None):
+    """Stable id for one payment. Tracking code wins; otherwise the Telegram message id."""
+    code = extract_tracking_code(text or "")
+    if code:
+        return "track:" + code
+    if message_id:
+        return "msg:%s:%s" % (shop_id or "", message_id)
+    return dedupe_key(text, rial, now=message_ts)
+
+
+def pick_receipt_photo(rows, notice_ts, window=PHOTO_WINDOW_SEC):
+    """Nearest receipt photo in the window, preferring one that arrived before the notice."""
+    before = []
+    after = []
+    for row in rows or []:
+        if not row.get("photo"):
+            continue
+        ts = row.get("ts")
+        if ts is None or notice_ts is None:
+            continue
+        dist = float(notice_ts) - float(ts)
+        if abs(dist) > window:
+            continue
+        (before if dist >= -2 else after).append((abs(dist), row))
+    pool = before or after
+    if not pool:
+        return None
+    pool.sort(key=lambda item: item[0])
+    return pool[0][1]
+
+
+def context_text_for(rows, notice_ts, notice_id=None, window=PHOTO_WINDOW_SEC):
+    """Nearby bot text, used only to cross-check the amount read from the photo."""
+    parts = []
+    for row in rows or []:
+        if notice_id is not None and row.get("id") == notice_id:
+            continue
+        ts = row.get("ts")
+        if ts is None or notice_ts is None or abs(float(notice_ts) - float(ts)) > window:
+            continue
+        text = (row.get("text") or "").strip()
+        if text:
+            parts.append(text)
+    return "\n".join(parts)
+
+
+def exc_text(exc):
+    text = str(exc).strip()
+    if text:
+        return text
+    return type(exc).__name__ or "خطای نامشخص"
+
+
+def release_session(client):
+    close = getattr(getattr(client, "session", None), "close", None)
+    if not close:
+        return
+    try:
+        close()
+    except Exception:
+        pass
+
+
+async def wait_bounded(awaitable, timeout):
+    """Wait, but do not sit forever if the inner task ignores cancellation."""
+    task = asyncio.ensure_future(awaitable)
+    try:
+        done, _pending = await asyncio.wait({task}, timeout=timeout)
+    except asyncio.CancelledError:
+        task.cancel()
+        raise
+    if task not in done:
+        task.cancel()
+        raise TimeoutError("TimeoutError")
+    return task.result()
+
+
+async def abandon_telegram(client, waiter=None, scan_task=None, timeout=8):
+    """Close a dead Telegram client. False means disconnect did not finish."""
+    if client is None:
+        return True
+    tasks = [task for task in (scan_task, waiter) if task is not None and not task.done()]
+    for task in tasks:
+        task.cancel()
+    disconnect = getattr(client, "disconnect", None)
+    disconnect_ok = True
+    if disconnect is not None:
+        try:
+            await wait_bounded(disconnect(), timeout)
+        except Exception:
+            disconnect_ok = False
+    for task in tasks:
+        if not task.done():
+            task.cancel()
+            try:
+                await wait_bounded(task, min(2, timeout))
+            except Exception:
+                pass
+    try:
+        connected = bool(client.is_connected())
+    except Exception:
+        connected = True
+    if connected or not disconnect_ok:
+        release_session(client)
+        return False
+    return True
 
 
 def bind_receipt_photo(photo_at, payment_at, window=PHOTO_WINDOW_SEC):
@@ -281,6 +500,8 @@ def approve_button_label(rows):
     for row in rows or []:
         for btn in row:
             label = btn.get("text") if isinstance(btn, dict) else str(btn or "")
+            if label_already_confirmed(label):
+                continue
             if any(w in label for w in _APPROVE_BUTTON_WORDS):
                 return label
     return None
@@ -1311,14 +1532,19 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
 
     recent_photo = {}
     pending_payment = {}
+    inflight = set()
+    history = {}
+    photo_cache = []
+    unresolved_notice = {}
+    tg_holder = {"client": None}
 
-    def _touch(shop, text, side, prompt, rial):
-        code = extract_tracking_code(text)
-        key = ("track:" + code) if code else dedupe_key(text, rial)
+    def _touch(shop, text, side, prompt, rial, message_id=None, message_ts=None):
+        key = notice_key(
+            text, rial, message_id=message_id, shop_id=shop.get("id"), message_ts=message_ts)
         if not key:
             return None
         if ledger.status(key) == "done":
-            activity.appendLog("ℹ️ %s: کد پیگیری قبلاً تأیید شده و دوباره زده نمی‌شود" % shop["label"])
+            activity.appendLog("ℹ️ %s: این درخواست قبلاً تأیید شده و دوباره زده نمی‌شود" % shop["label"])
             return None
         order = orders.get(key)
         if order is None or order.get("done"):
@@ -1365,6 +1591,15 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
         return await bale_account.click_approve(message, shop_btn)
 
     async def _verify(shop, key, side):
+        if not key or key in inflight:
+            return
+        inflight.add(key)
+        try:
+            await _verify_locked(shop, key, side)
+        finally:
+            inflight.discard(key)
+
+    async def _verify_locked(shop, key, side):
         order = orders.get(key)
         if order is None or order.get("done") or ledger.status(key) == "done":
             return
@@ -1416,42 +1651,182 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
             ledger.finish(key)
             order["done"] = True
             activity.appendLog("🟢 دکمه «%s» در %s زده شد؛ پیامک مصرف شد" % (detail, side))
-            activity.recordTransaction(shop["label"], card["number"], int(rial), True)
+            activity.recordTransaction(shop_stats_key(shop), card["number"], int(rial), True)
             return
         activity.appendLog("⏳ %s: تا یک دقیقه پیامک منطبق نیامد؛ آخرین دلیل: %s" % (shop["label"], last_reason or "نامشخص"))
+
+    def _push_history(shop, side, msg, text, is_photo):
+        key = (shop["id"], side)
+        rows = history.setdefault(key, [])
+        mid = getattr(msg, "id", None)
+        ts = message_timestamp(msg)
+        if mid is not None:
+            for row in rows:
+                if row.get("id") == mid:
+                    if text and not row.get("text"):
+                        row["text"] = text
+                    if is_photo:
+                        row["photo"] = True
+                    row["msg"] = msg
+                    row["ts"] = ts
+                    return
+        rows.append({"id": mid, "ts": ts, "text": text or "", "msg": msg, "photo": bool(is_photo)})
+        rows.sort(key=lambda row: row["ts"])
+        cutoff = time.time() - (SMS_MAX_AGE_MS / 1000.0) - PHOTO_WINDOW_SEC
+        history[key] = [row for row in rows if row["ts"] >= cutoff][-40:]
+
+    async def _load_photo_bytes(msg):
+        key = (getattr(msg, "chat_id", None), getattr(msg, "id", None))
+        for cached_key, blob in photo_cache:
+            if cached_key == key and blob:
+                return blob, None
+        download = getattr(msg, "download_media", None)
+        if download is None:
+            return None, "عکس رسید دانلود نشد"
+        try:
+            data = await wait_bounded(download(file=bytes), 20)
+        except Exception as exc:
+            return None, "عکس رسید دانلود نشد: %s" % exc_text(exc)
+        if not isinstance(data, (bytes, bytearray)) or len(data) < 4000:
+            return None, "عکس رسید خیلی کوچک یا خراب است و مبلغ خوانده نشد"
+        data = bytes(data)
+        photo_cache.append((key, data))
+        del photo_cache[:-6]
+        return data, None
+
+    async def _ocr_image(data):
+        fn = getattr(activity, "ocrReceipt", None)
+        if fn is None:
+            return None, "موتور خواندن رسید روی گوشی آماده نیست"
+        try:
+            text = await wait_bounded(asyncio.to_thread(fn, data), 40)
+        except Exception as exc:
+            return None, "خواندن عکس رسید خطا داد: %s" % exc_text(exc)
+        if text is None:
+            return None, "موتور خواندن رسید روی گوشی آماده نیست"
+        text = str(text)
+        if text.startswith("ENGINE:"):
+            reason = text[7:].strip() or "موتور خواندن رسید روی گوشی آماده نیست"
+            return None, reason
+        return text, None
+
+    async def _amount_from_photo(shop, side, prompt, text, forced_photo=None):
+        ts = message_timestamp(prompt)
+        mid = getattr(prompt, "id", None)
+        rows = history.get((shop["id"], side), [])
+        photo = forced_photo
+        if photo is None and message_has_image(prompt):
+            photo = prompt
+        if photo is None:
+            picked = pick_receipt_photo(rows, ts, PHOTO_WINDOW_SEC)
+            photo = picked.get("msg") if picked else None
+        if photo is None:
+            return False, None, ""
+        context = context_text_for(rows, ts, mid, PHOTO_WINDOW_SEC)
+        if text:
+            context = (context + "\n" + text).strip()
+        data, err = await _load_photo_bytes(photo)
+        if err:
+            return True, None, err
+        ocr_text, ocr_err = await _ocr_image(data)
+        if ocr_err:
+            return True, None, ocr_err
+        rial, note = receipt_ocr.resolve_receipt_amount(ocr_text, context)
+        if not rial:
+            return True, None, note
+        return True, rial, note
+
+    async def _open_and_verify(shop, side, text, prompt, rial, photo):
+        order = _touch(
+            shop, text, side, prompt, rial,
+            message_id=getattr(prompt, "id", None),
+            message_ts=message_timestamp(prompt),
+        )
+        if order is None:
+            return
+        order["photo"] = bool(order.get("photo") or photo)
+        pending_payment[(shop["id"], side)] = {"key": order["key"], "at": time.time()}
+        await _verify(shop, order["key"], side)
+
+    async def _expire_unresolved(shop, side, token):
+        await asyncio.sleep(PHOTO_WINDOW_SEC)
+        if _stop_requested:
+            return
+        slot = (shop["id"], side)
+        pend = unresolved_notice.get(slot)
+        if not pend or pend.get("token") != token:
+            return
+        unresolved_notice.pop(slot, None)
+        activity.appendLog("❌ %s: عکس رسید نیامد و مبلغ از روی عکس خوانده نشد" % shop["label"])
+
+    async def _try_late_photo(shop, side, photo_msg):
+        slot = (shop["id"], side)
+        pend = unresolved_notice.get(slot)
+        if not pend or time.time() - pend["at"] > PHOTO_WINDOW_SEC:
+            return
+        looked, rial, note = await _amount_from_photo(shop, side, pend["prompt"], pend["text"], photo_msg)
+        if not rial:
+            if looked and note:
+                activity.appendLog("❌ %s" % note)
+            unresolved_notice.pop(slot, None)
+            return
+        unresolved_notice.pop(slot, None)
+        activity.appendLog("🧾 %s" % note)
+        await _open_and_verify(shop, side, pend["text"], pend["prompt"], rial, True)
 
     async def _handle_shop_message(shop, side, text, prompt, is_media):
         shop_triggers = shop.get("triggers") or triggers
         payment = is_payment_notice(text, shop_triggers)
         if is_media and not payment:
             _note_photo(shop, side)
+            await _try_late_photo(shop, side, prompt)
             return
         if not payment:
             if "پیگیری" in (text or "") or "مبلغ" in (text or ""):
                 activity.appendLog("ℹ️ %s: پیام %s عبارت تشخیص پرداخت را نداشت" % (shop["label"], side))
             return
-        rial = parse_paid_rial(text)
-        code = extract_tracking_code(text)
+        ts = message_timestamp(prompt)
+        if message_is_stale(ts):
+            return
+        shop_btn = shop.get("approve_label") or approve_label
+        if not approve_button_pending(message_button_labels(prompt), shop_btn):
+            activity.appendLog("ℹ️ %s: درخواست قبلاً تأیید شده یا دکمهٔ تأیید ندارد و دوباره زده نمی‌شود" % shop["label"])
+            return
+        early = notice_key(
+            text, message_id=getattr(prompt, "id", None), shop_id=shop.get("id"), message_ts=ts)
+        if early and (ledger.status(early) == "done" or early in inflight):
+            return
         activity.appendLog("📩 %s: پیام پرداخت از %s دیده شد" % (shop["label"], side))
-        if rial is None:
-            activity.appendLog("❌ مبلغ پرداختی پیدا نشد. موجودی کاربر و قیمت داخل نام محصول خوانده نمی‌شود")
+        rial = parse_paid_rial(text)
+        if rial is not None:
+            code = extract_tracking_code(text)
+            if not code:
+                activity.appendLog("⚠️ کد پیگیری پرداخت پیدا نشد؛ کلید جایگزین مبلغ+زمان است")
+            activity.appendLog("🧾 مبلغ پرداختی: %s تومان (%s ریال) | کد پیگیری: %s" % (
+                f"{rial // 10:,}", f"{rial:,}", code or "—"))
+            photo = bool(is_media or _take_photo(shop, side))
+            if photo:
+                activity.appendLog("📸 عکس رسید همین چت به این پرداخت وصل شد (تأیید فقط با پیامک)")
+            else:
+                activity.appendLog("📸 عکس رسید هنوز نیامده؛ تأیید با پیامک انجام می‌شود و اگر کمی بعد بیاید وصل می‌شود")
+            await _open_and_verify(shop, side, text, prompt, rial, photo)
             return
-        if not code:
-            activity.appendLog("⚠️ کد پیگیری پرداخت پیدا نشد؛ کلید جایگزین مبلغ+زمان است")
-        activity.appendLog("🧾 مبلغ پرداختی: %s تومان (%s ریال) | کد پیگیری: %s" % (
-            f"{rial // 10:,}", f"{rial:,}", code or "—"))
-        if is_media or _take_photo(shop, side):
-            activity.appendLog("📸 عکس رسید همین چت به این پرداخت وصل شد (تأیید فقط با پیامک)")
-            photo = True
-        else:
-            activity.appendLog("📸 عکس رسید هنوز نیامده؛ تأیید با پیامک انجام می‌شود و اگر کمی بعد بیاید وصل می‌شود")
-            photo = False
-        order = _touch(shop, text, side, prompt, rial)
-        if order is None:
+        looked, rial, note = await _amount_from_photo(shop, side, prompt, text)
+        if rial:
+            activity.appendLog("🧾 %s" % note)
+            if not extract_tracking_code(text):
+                activity.appendLog("⚠️ کد پیگیری در این پیام نیست؛ مبلغ از عکس رسید با پیامک سنجیده می‌شود")
+            await _open_and_verify(shop, side, text, prompt, rial, True)
             return
-        order["photo"] = order.get("photo") or photo
-        pending_payment[(shop["id"], side)] = {"key": order["key"], "at": time.time()}
-        await _verify(shop, order["key"], side)
+        if looked:
+            activity.appendLog("❌ %s" % (note or "مبلغ واریز در رسید پیدا نشد"))
+            return
+        token = uuid.uuid4().hex
+        unresolved_notice[(shop["id"], side)] = {
+            "ts": ts, "text": text, "prompt": prompt, "at": time.time(), "token": token,
+        }
+        activity.appendLog("📸 عکس رسید هنوز کنار این درخواست نیست؛ تا دو دقیقه برای خواندن مبلغ از عکس صبر می‌شود")
+        asyncio.create_task(_expire_unresolved(shop, side, token))
 
     async def _on_telegram(event):
         if getattr(event, "out", False):
@@ -1459,30 +1834,42 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
         try:
             chat = await event.get_chat()
             sender = await event.get_sender()
-            uname = (getattr(chat, "username", None) or getattr(sender, "username", None) or "").lower()
+            uname = getattr(chat, "username", None) or getattr(sender, "username", None) or ""
+            sender_id = getattr(event, "sender_id", None) or getattr(sender, "id", None)
         except Exception as exc:
-            activity.appendLog("⚠️ telegram: %s" % exc)
+            activity.appendLog("⚠️ telegram: %s" % exc_text(exc))
             return
         text = event.raw_text or ""
-        shop = tg_index.get(uname)
+        shop = shop_for_telegram(tg_index, shops, uname, sender_id)
         if shop is None:
             if is_payment_notice(text, triggers):
                 activity.appendLog("⚠️ پیام پرداخت تلگرام از @%s بود ولی این یوزرنیم در فروشگاه‌ها نیست" % (uname or "?"))
             return
-        if shop["tg_id"] and event.sender_id and str(event.sender_id) != shop["tg_id"]:
-            activity.appendLog("⚠️ پیام تلگرام از آیدی %s بود نه ربات فروشگاه %s" % (event.sender_id, shop["tg_id"]))
+        if shop["tg_id"] and sender_id and str(sender_id) != str(shop["tg_id"]):
+            activity.appendLog("⚠️ پیام تلگرام از آیدی %s بود نه ربات فروشگاه %s" % (sender_id, shop["tg_id"]))
             return
-        await _handle_shop_message(shop, "telegram", text, event, bool(event.photo or event.document))
+        photo = message_has_image(event)
+        _push_history(shop, "telegram", event, text, photo)
+        await _handle_shop_message(shop, "telegram", text, event, photo)
+
+    def _make_gateway_client():
+        # auto_reconnect is off: a dead socket must return to this loop, which
+        # marks the channel disconnected and opens a new session itself.
+        created = TelegramClient(
+            session_path, aid, ahash, loop=loop,
+            auto_reconnect=False,
+            sequential_updates=False,
+        )
+        created.add_event_handler(_on_telegram, events.NewMessage())
+        return created
 
     need_tg = tg_enabled and any(s["kind"] == "kiosk" and s["tg"] for s in shops)
     need_bale = bale_enabled and any(s["kind"] == "kiosk" and s["bale"] for s in shops)
     has_vitrin = any(s["kind"] == "vitrin" for s in shops)
     if need_tg:
-        client = TelegramClient(session_path, aid, ahash, loop=loop)
+        client = _make_gateway_client()
+        tg_holder["client"] = client
         _gw_client = client
-
-    if client is not None:
-        client.add_event_handler(_on_telegram, events.NewMessage())
 
     async def _sleep_chunk(seconds):
         left = float(seconds)
@@ -1491,60 +1878,103 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
             await asyncio.sleep(step)
             left -= step
 
+    async def _shop_entity(current, shop):
+        try:
+            return await wait_bounded(current.get_entity(shop["tg"]), 20)
+        except Exception:
+            raw_id = str(shop.get("tg_id") or "").strip()
+            if raw_id.lstrip("-").isdigit():
+                return await wait_bounded(current.get_entity(int(raw_id)), 20)
+            raise
 
     async def _scan_recent_pending(side, client_or_none, shops_list):
-        """After connecting, look at recent messages in each shop bot chat for unpaid payment notices."""
-        if side == "telegram" and client is not None:
-            activity.appendLog("🔍 بررسی پیام‌های اخیر تلگرام برای درخواست‌های در انتظار...")
-            for shop in shops_list:
-                if shop.get("kind") != "kiosk" or not shop.get("tg"):
-                    continue
-                try:
-                    entity = await client.get_entity(shop["tg"])
-                    async for msg in client.iter_messages(entity, limit=30):
-                        if _stop_requested:
-                            return
-                        text = msg.raw_text or ""
-                        if not is_payment_notice(text, shop.get("triggers") or triggers):
-                            continue
-                        # Reuse existing handler (it checks ledger and SMS)
-                        await _handle_shop_message(shop, "telegram", text, msg, bool(msg.photo or msg.document))
-                except Exception as exc:
-                    activity.appendLog("⚠️ اسکن اخیر تلگرام %s: %s" % (shop.get("label"), exc))
-            activity.appendLog("✅ اسکن پیام‌های اخیر تلگرام تمام شد")
-        # Bale scan can be added similarly once the user client API is confirmed
+        """Recent unpaid notices only. Runs beside live messages, not in front of them."""
+        current = tg_holder.get("client")
+        if side != "telegram" or current is None:
+            return
+        activity.appendLog("🔍 بررسی پیام‌های اخیر تلگرام برای درخواست‌های در انتظار...")
+        for shop in shops_list:
+            if _stop_requested:
+                return
+            if shop.get("kind") != "kiosk" or not shop.get("tg"):
+                continue
+            stale = 0
+            try:
+                entity = await _shop_entity(current, shop)
+                batch = []
+                async for msg in current.iter_messages(entity, limit=30):
+                    if _stop_requested:
+                        return
+                    batch.append(msg)
+                batch.reverse()
+                for msg in batch:
+                    if _stop_requested:
+                        return
+                    text = msg.raw_text or ""
+                    photo = message_has_image(msg)
+                    _push_history(shop, "telegram", msg, text, photo)
+                    reason = scan_skip_reason(
+                        text,
+                        shop.get("triggers") or triggers,
+                        message_button_labels(msg),
+                        shop.get("approve_label") or approve_label,
+                        message_timestamp(msg),
+                    )
+                    if reason == "stale":
+                        stale += 1
+                        continue
+                    if reason == "confirmed":
+                        activity.appendLog(
+                            "ℹ️ %s: درخواست قبلاً تأیید شده یا دکمهٔ تأیید ندارد و دوباره بررسی نمی‌شود"
+                            % shop["label"])
+                        continue
+                    if reason:
+                        continue
+                    await _handle_shop_message(shop, "telegram", text, msg, photo)
+            except Exception as exc:
+                activity.appendLog("⚠️ اسکن اخیر تلگرام %s: %s" % (shop.get("label"), exc_text(exc)))
+            if stale:
+                activity.appendLog("ℹ️ %s: %d درخواست قدیمی‌تر از ۳۰ دقیقه رد شد" % (shop["label"], stale))
+        activity.appendLog("✅ اسکن پیام‌های اخیر تلگرام تمام شد")
 
     async def _telegram_main():
-        if client is None:
+        global _gw_client
+        if tg_holder.get("client") is None:
             _set_channel(activity, "telegram", "disabled")
             return
         announced = False
         while not _stop_requested:
+            current = tg_holder.get("client")
+            if current is None:
+                return
             _tg_state["v"] = "connecting"
             _set_channel(activity, "telegram", "connecting")
+            waiter = None
+            scan_task = None
             try:
-                if not client.is_connected():
-                    await client.connect()
-                if not await client.is_user_authorized():
+                if not current.is_connected():
+                    await wait_bounded(current.connect(), 40)
+                if not await wait_bounded(current.is_user_authorized(), 20):
                     _tg_state["v"] = "error"
                     _set_channel(activity, "telegram", "error")
                     activity.appendLog("❌ نشست تلگرام معتبر نیست. سه دقیقهٔ دیگر دوباره بررسی می‌شود.")
                     await _sleep_chunk(health_interval_seconds())
                     continue
-                me = await client.get_me()
+                me = await wait_bounded(current.get_me(), 20)
                 my_name = (getattr(me, "username", None) or "").lower()
                 if not announced:
                     for shop in shops:
                         if shop["kind"] != "kiosk":
                             continue
                         if shop["admin"] and my_name and shop["admin"].lower() != my_name:
-                            activity.appendLog("⚠️ %s: ادمین تلگرام @%s با اکانت واردشده (@%s) یکی نیست" % (shop["label"], shop["admin"], my_name))
+                            activity.appendLog("⚠️ %s: ادمین تلگرام @%s با اکانت واردشده (@%s) یکی نیست" % (
+                                shop["label"], shop["admin"], my_name))
                     announced = True
                 _tg_state["v"] = "connected"
                 _set_channel(activity, "telegram", "connected")
                 activity.appendLog("🟢 تلگرام متصل شد / Telegram connected")
-                await _scan_recent_pending("telegram", client, shops)
-                waiter = asyncio.create_task(client.run_until_disconnected())
+                scan_task = asyncio.create_task(_scan_recent_pending("telegram", current, shops))
+                waiter = asyncio.create_task(current.run_until_disconnected())
                 waited = 0
                 while not _stop_requested and not waiter.done():
                     await asyncio.sleep(1)
@@ -1555,37 +1985,32 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
                         continue
                     waited = 0
                     try:
-                        await asyncio.wait_for(client.get_me(), timeout=20)
+                        await wait_bounded(current.get_me(), 20)
                     except Exception as exc:
-                        activity.appendLog("⚠️ تلگرام پاسخ نداد؛ اتصال از نو ساخته می‌شود: %s" % exc)
-                        try:
-                            await client.disconnect()
-                        except Exception:
-                            pass
+                        activity.appendLog("⚠️ تلگرام پاسخ نداد؛ اتصال از نو ساخته می‌شود: %s" % exc_text(exc))
+                        _tg_state["v"] = "error"
+                        _set_channel(activity, "telegram", "error")
                         break
-                if not waiter.done():
-                    try:
-                        await client.disconnect()
-                    except Exception:
-                        pass
-                    waiter.cancel()
-                try:
-                    await waiter
-                except Exception:
-                    pass
-                if _stop_requested:
-                    return
             except Exception as exc:
                 _tg_state["v"] = "error"
                 _set_channel(activity, "telegram", "error")
-                activity.appendLog("⚠️ تلگرام در دسترس نیست و بله مسدود نشد: %s" % exc)
-                try:
-                    if client.is_connected():
-                        await client.disconnect()
-                except Exception:
-                    pass
+                activity.appendLog("⚠️ تلگرام در دسترس نیست و بله مسدود نشد: %s" % exc_text(exc))
+            if _stop_requested:
+                await abandon_telegram(current, waiter, scan_task)
+                return
+            wedged = not await abandon_telegram(current, waiter, scan_task)
             if _stop_requested:
                 return
+            if wedged:
+                activity.appendLog("⚠️ نشست تلگرام گیر کرده بود و از نو ساخته شد")
+                try:
+                    current.remove_event_handler(_on_telegram)
+                except Exception:
+                    pass
+                release_session(current)
+                fresh = _make_gateway_client()
+                tg_holder["client"] = fresh
+                _gw_client = fresh
             _tg_state["v"] = "error"
             _set_channel(activity, "telegram", "error")
             activity.appendLog("🔁 تلگرام قطع شد. سه دقیقهٔ دیگر دوباره وصل می‌شود.")
@@ -1736,7 +2161,7 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
                             noted.pop(shop["id"], None)
                             activity.appendLog("🟢 %s: واریز %s ریال به سایت ارسال شد" % (shop["label"], f"{int(rial):,}"))
                             activity.recordTransaction(
-                                shop["label"], card.get("number") or _card_last4(card.get("number")), int(rial), True
+                                shop_stats_key(shop), card.get("number") or _card_last4(card.get("number")), int(rial), True
                             )
                             continue
                         if noted.get(shop["id"]) != health:

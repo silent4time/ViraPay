@@ -191,6 +191,9 @@ class GatewayService : Service() {
         Stats.record(applicationContext, bot, card, rial, ok, source, bank, userId)
     }
 
+    /** Called from Python with the receipt photo bytes. Returns OCR text, or ENGINE:reason. */
+    fun ocrReceipt(data: ByteArray?): String = ReceiptOcr.recognize(applicationContext, data)
+
     private fun buildNotification(): Notification {
         if (Build.VERSION.SDK_INT >= 26) {
             val nm = getSystemService(NotificationManager::class.java)

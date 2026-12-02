@@ -92,6 +92,13 @@ data class Card(
 
     fun masked(): String = if (number.length >= 4) "•••• •••• •••• " + number.takeLast(4) else number
 
+    /** Full stored number in groups of four, for the card screen. Not a mask. */
+    fun grouped(): String {
+        val digits = number.filter { it.isDigit() }
+        if (digits.isEmpty()) return number
+        return digits.chunked(4).joinToString(" ")
+    }
+
     companion object {
         fun fromJson(o: JSONObject) = Card(
             o.getString("id"), o.getString("number"), o.optString("holder"),
