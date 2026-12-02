@@ -1,5 +1,6 @@
 package ir.virapay.app
 
+import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
@@ -53,8 +54,12 @@ class CardsActivity : BaseActivity() {
             val botName = bots.firstOrNull { it.id == card.botRef }?.displayLabel() ?: "?"
             val v = LayoutInflater.from(this).inflate(R.layout.item_card, llList, false)
             val bank = BankCardHelper.detect(card.sender, card.number)
-            v.findViewById<android.widget.ImageView>(R.id.ivCardBg).setImageResource(bank.drawable)
-            v.findViewById<TextView>(R.id.tvCardNumber).text = card.masked()
+            val face = v.findViewById<View>(R.id.cardFace)
+            face.background = GradientDrawable().apply {
+                setColor(bank.color)
+                cornerRadius = 18f * resources.displayMetrics.density
+            }
+            v.findViewById<TextView>(R.id.tvCardNumber).text = card.grouped()
             v.findViewById<TextView>(R.id.tvHolder).text = card.holder
             v.findViewById<TextView>(R.id.tvBank).text = bank.name
             v.setOnClickListener { showCardDialog(card) }

@@ -498,5 +498,147 @@ class _Resp:
         return False
 
 
+SILENTPING_ASK = "درخواست تمدید حساب کاربری\nکاربر «Baharnikinila@» به مبلغ «270,000 تومان»"
+SILENTPING_CONFIRM = "آیا سند واریزی فوق مورد تایید است:"
+ETESALAT_NOTICE = """خرید سرویس جدید
+کد پیگیری پرداخت: 1e84ce244e
+مبلغ پرداختی: 300,000 تومان"""
+
+
+class ReceiptAmount(unittest.TestCase):
+    def test_silentping_phrase_has_no_paid_line(self):
+        phrase = ["آیا سند واریزی فوق مورد تایید است:"]
+        self.assertTrue(e.is_payment_notice(SILENTPING_CONFIRM, phrase))
+        self.assertIsNone(e.parse_paid_rial(SILENTPING_CONFIRM))
+        self.assertIsNone(e.extract_tracking_code(SILENTPING_CONFIRM))
+        self.assertFalse(e.is_payment_notice(SILENTPING_ASK, phrase))
+        self.assertEqual(e.receipt_ocr.extract_stated_rial(SILENTPING_ASK), 2_700_000)
+
+    def test_etesalat_text_amount_unchanged(self):
+        self.assertTrue(e.is_payment_notice(ETESALAT_NOTICE))
+        self.assertEqual(e.parse_paid_rial(ETESALAT_NOTICE), 3_000_000)
+        self.assertEqual(e.extract_tracking_code(ETESALAT_NOTICE), "1e84ce244e")
+        self.assertEqual(e.notice_key(ETESALAT_NOTICE, 3_000_000, message_id=9, shop_id="s"), "track:1e84ce244e")
+
+    def test_ocr_plus_rial_matches_stated_toman(self):
+        ocr = "انتقال موفق\n+2,700,000\nمانده: 9,000,000 ریال"
+        rial, note = e.receipt_ocr.resolve_receipt_amount(ocr, SILENTPING_ASK)
+        self.assertEqual(rial, 2_700_000)
+        self.assertIn("270,000", note)
+        self.assertNotIn("9,000,000", note)
+
+    def test_ocr_toman_line_and_persian_digits(self):
+        ocr = "مبلغ\n۲۷۰,۰۰۰\nتومان"
+        rial, _note = e.receipt_ocr.resolve_receipt_amount(ocr, None)
+        self.assertEqual(rial, 2_700_000)
+
+    def test_ocr_disagreement_does_not_confirm(self):
+        ocr = "مبلغ: 3,000,000 ریال"
+        rial, note = e.receipt_ocr.resolve_receipt_amount(ocr, SILENTPING_ASK)
+        self.assertIsNone(rial)
+        self.assertIn("یکی نیست", note)
+
+    def test_ocr_empty_or_unitless_does_not_invent(self):
+        rial, note = e.receipt_ocr.resolve_receipt_amount("", None)
+        self.assertIsNone(rial)
+        self.assertIn("خوانده نشد", note)
+        rial, note = e.receipt_ocr.resolve_receipt_amount("270000", None)
+        self.assertIsNone(rial)
+        self.assertIn("واحد", note)
+        rial, note = e.receipt_ocr.resolve_receipt_amount("||||", None)
+        self.assertIsNone(rial)
+        self.assertIn("پیدا نشد", note)
+
+    def test_two_amounts_do_not_confirm(self):
+        ocr = "مبلغ: 2,700,000 ریال\nمبلغ: 3,000,000 ریال"
+        rial, note = e.receipt_ocr.resolve_receipt_amount(ocr, None)
+        self.assertIsNone(rial)
+        self.assertIn("متفاوت", note)
+
+    def test_photo_context_window(self):
+        rows = [
+            {"id": 1, "ts": 1000, "text": SILENTPING_ASK, "photo": False},
+            {"id": 2, "ts": 1010, "text": "", "photo": True, "msg": "photo"},
+            {"id": 3, "ts": 1020, "text": SILENTPING_CONFIRM, "photo": False},
+        ]
+        picked = e.pick_receipt_photo(rows, 1020)
+        self.assertEqual(picked["id"], 2)
+        context = e.context_text_for(rows, 1020, notice_id=3)
+        self.assertIn("270,000", context)
+        self.assertIsNone(e.pick_receipt_photo([{"id": 2, "ts": 10, "photo": True}], 200))
+
+
+class ScanAndButtons(unittest.TestCase):
+    def test_stale_and_already_confirmed_are_skipped(self):
+        now = 1_700_000_000
+        old = now - 31 * 60
+        recent = now - 60
+        phrase = ["آیا سند واریزی فوق مورد تایید است:"]
+        self.assertEqual(
+            e.scan_skip_reason(SILENTPING_CONFIRM, phrase, ["بله"], "بله", old, now=now),
+            "stale",
+        )
+        self.assertEqual(
+            e.scan_skip_reason(ETESALAT_NOTICE, None, ["✅ تایید شده"], "تایید پرداخت", recent, now=now),
+            "confirmed",
+        )
+        self.assertIsNone(
+            e.scan_skip_reason(SILENTPING_CONFIRM, phrase, ["بله"], "بله", recent, now=now)
+        )
+        self.assertEqual(
+            e.scan_skip_reason("سلام", phrase, ["بله"], "بله", recent, now=now),
+            "not_payment",
+        )
+
+    def test_done_button_is_not_approve(self):
+        self.assertTrue(e.button_is_approve("بله", "بله"))
+        self.assertTrue(e.button_is_approve("✅ بله", "بله"))
+        self.assertFalse(e.button_is_approve("تایید شده", "تایید"))
+        self.assertFalse(e.button_is_approve("✅ تایید شده", "تایید پرداخت"))
+        self.assertFalse(e.approve_button_pending(["تایید شده"], "تایید"))
+        self.assertTrue(e.approve_button_pending(["بله"], "بله"))
+        self.assertTrue(e.approve_button_pending(None, "بله"))
+
+    def test_same_shop_for_username_and_id(self):
+        shop = {"id": "s", "tg": "silentping_bot", "tg_id": "7776469094"}
+        index = {"silentping_bot": shop}
+        shops = [shop]
+        self.assertIs(e.shop_for_telegram(index, shops, "silentping_bot", "7776469094"), shop)
+        self.assertIs(e.shop_for_telegram(index, shops, "", "7776469094"), shop)
+        self.assertIsNone(e.shop_for_telegram(index, shops, "silentping_vpn", ""))
+
+    def test_stats_key_is_username(self):
+        shop = {"tg": "etesalat4bot", "bale": "etesalat4bot", "label": "«اتصالات» (@etesalat4bot)", "name": "اتصالات"}
+        self.assertEqual(e.shop_stats_key(shop), "etesalat4bot")
+
+
+class TelegramReconnect(unittest.TestCase):
+    def test_empty_timeout_is_named(self):
+        self.assertEqual(e.exc_text(TimeoutError()), "TimeoutError")
+
+    def test_abandon_does_not_wait_on_a_hung_disconnect(self):
+        class Slow:
+            def is_connected(self):
+                return True
+
+            async def disconnect(self):
+                await asyncio.sleep(30)
+
+        async def never():
+            await asyncio.sleep(30)
+
+        async def run():
+            waiter = asyncio.create_task(never())
+            started = time.time()
+            ok = await e.abandon_telegram(Slow(), waiter, timeout=0.3)
+            return ok, time.time() - started, waiter.cancelled()
+
+        import asyncio
+        ok, elapsed, cancelled = asyncio.run(run())
+        self.assertFalse(ok)
+        self.assertLess(elapsed, 2.0)
+        self.assertTrue(cancelled)
+
+
 if __name__ == "__main__":
     unittest.main()
