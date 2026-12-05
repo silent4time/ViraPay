@@ -2,7 +2,7 @@
 
 Run:  python3 -m unittest discover -s tests -v
 """
-import json, os, sys, tempfile, time, types, unittest
+import json, os, sys, tempfile, threading, time, types, unittest
 
 for name in ("telethon", "telethon.errors"):
     sys.modules.setdefault(name, types.ModuleType(name))
@@ -212,9 +212,14 @@ class ApiPolicy(unittest.TestCase):
 
     def test_ts_problem(self):
         now = 1796450000
+        self.assertEqual(dr.CATCH_UP_SECONDS, 1800)
+        self.assertEqual(dr.MAX_AGE_SECONDS, 1800)
+        self.assertEqual(e.SMS_MAX_AGE_MS, 1800 * 1000)
         self.assertIsNone(dr.ts_problem(now - 10, now))
-        self.assertEqual(dr.ts_problem(now + 301, now), "future")
+        self.assertIsNone(dr.ts_problem(now - 1800, now))
+        self.assertEqual(dr.ts_problem(now - 1801, now), "stale")
         self.assertEqual(dr.ts_problem(now - 86401, now), "stale")
+        self.assertEqual(dr.ts_problem(now + 301, now), "future")
         self.assertEqual(dr.ts_problem(0, now), "no_time")
 
 
@@ -279,6 +284,73 @@ class OutboxTests(unittest.TestCase):
         ob.prune(15 * 86400.0)
         self.assertEqual(ob.rows, {})
         self.assertEqual(ob.sent_keys, {})
+
+
+class AtomicWrite(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.path = os.path.join(self.dir, "deposit_outbox.json")
+
+    def test_outbox_save_then_load(self):
+        ob = dr.Outbox(self.dir)
+        d = dest()
+        ob.add("shop1", d, {"sms_id": "7", "rial": 2500000, "ts": 1796450123, "bank": "MLI"}, 10.0)
+        ob.save()
+        again = dr.Outbox(self.dir)
+        self.assertIn("d:B9QX:2500000:1796450123", again.rows)
+
+    def test_failed_write_keeps_previous_complete_file(self):
+        dr.atomic_write_json(self.path, {"ok": 1})
+        orig = json.dump
+
+        def boom(obj, f, **kw):
+            f.write("{{{not-json")
+            f.flush()
+            raise OSError("disk full")
+
+        try:
+            json.dump = boom
+            with self.assertRaises(OSError):
+                dr.atomic_write_json(self.path, {"ok": 2})
+        finally:
+            json.dump = orig
+        with open(self.path, encoding="utf-8") as f:
+            self.assertEqual(json.load(f), {"ok": 1})
+        leftovers = [n for n in os.listdir(self.dir) if ".tmp" in n]
+        self.assertEqual(leftovers, [])
+
+    def test_load_ignores_leftover_tmp(self):
+        ob = dr.Outbox(self.dir)
+        ob.add("shop1", dest(), {"sms_id": "7", "rial": 1000, "ts": 1796450000}, 10.0)
+        ob.save()
+        with open(self.path + ".tmp", "w", encoding="utf-8") as f:
+            f.write("NOT JSON {{{")
+        again = dr.Outbox(self.dir)
+        self.assertIn("d:B9QX:1000:1796450000", again.rows)
+
+    def test_concurrent_writers_leave_valid_json(self):
+        dr.atomic_write_json(self.path, {"n": -1})
+        errors = []
+
+        def writer(n):
+            try:
+                for i in range(40):
+                    dr.atomic_write_json(self.path, {"n": n, "i": i})
+            except Exception as ex:
+                errors.append(ex)
+
+        threads = [threading.Thread(target=writer, args=(n,)) for n in range(4)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        self.assertFalse(errors)
+        with open(self.path, encoding="utf-8") as f:
+            data = json.load(f)
+        self.assertIn(data["n"], (0, 1, 2, 3))
+        self.assertIn("i", data)
+
+
 
 
 if __name__ == "__main__":

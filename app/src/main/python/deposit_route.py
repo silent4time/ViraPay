@@ -12,11 +12,14 @@ The SMS body itself is never put into any payload.
 import json
 import os
 import re
+import tempfile
+import threading
 import time
 
 import vp1
 
-MAX_AGE_SECONDS = 86400          # VP1/https max age (§1.7 / §3.7 deposit_max_age default)
+CATCH_UP_SECONDS = 1800          # A1: catch-up matches the SMS reader (last 25, < 30 min). 86400 dropped.
+MAX_AGE_SECONDS = CATCH_UP_SECONDS  # sender-side freshness; queued rows older than this are stale
 FUTURE_SKEW_SECONDS = 300        # §1.7
 VP1_AFTER_HTTPS_SECONDS = 60     # deliver=both: VP1 only if https is not 2xx within 60 s (§6.3)
 VP1_MIN_GAP_SECONDS = 3          # ≤ 1 VP1 SMS / 3 s
@@ -329,6 +332,75 @@ def row_finished(row, dest=None, capabilities=None):
     return row.get("https") == "done" or row.get("vp1") == "sent"
 
 
+
+# ------------------------------------------------------------------ atomic JSON (A1)
+
+_write_locks = {}
+_write_locks_guard = threading.Lock()
+
+
+def _lock_for(path):
+    key = os.path.abspath(path)
+    with _write_locks_guard:
+        lock = _write_locks.get(key)
+        if lock is None:
+            lock = threading.Lock()
+            _write_locks[key] = lock
+        return lock
+
+
+def _fsync_dir(directory):
+    try:
+        fd = os.open(directory, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+    except OSError:
+        return
+    try:
+        os.fsync(fd)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
+
+
+def atomic_write_json(path, obj):
+    """Write JSON so a crash leaves either the previous complete file or the new one.
+
+    Temp file in the same directory, fsync, then os.replace. A per-path lock makes
+    this the single writer for that file (Addendum A1).
+    """
+    path = os.path.abspath(path)
+    directory = os.path.dirname(path) or "."
+    os.makedirs(directory, exist_ok=True)
+    tmp = None
+    fd = None
+    with _lock_for(path):
+        try:
+            fd, tmp = tempfile.mkstemp(prefix="." + os.path.basename(path) + ".", suffix=".tmp", dir=directory)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                fd = None
+                json.dump(obj, f, ensure_ascii=False)
+                f.flush()
+                try:
+                    os.fsync(f.fileno())
+                except OSError:
+                    pass
+            os.replace(tmp, path)
+            tmp = None
+            _fsync_dir(directory)
+        except Exception:
+            if fd is not None:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+            if tmp is not None:
+                try:
+                    os.unlink(tmp)
+                except OSError:
+                    pass
+            raise
+
+
 # ------------------------------------------------------------------ outbox
 
 class Outbox:
@@ -359,10 +431,9 @@ class Outbox:
         if not self.path:
             return
         try:
-            tmp = self.path + ".tmp"
-            with open(tmp, "w", encoding="utf-8") as f:
-                json.dump({"rows": self.rows, "sent_keys": self.sent_keys, "vp1_times": self.vp1_times}, f)
-            os.replace(tmp, self.path)
+            atomic_write_json(self.path, {
+                "rows": self.rows, "sent_keys": self.sent_keys, "vp1_times": self.vp1_times,
+            })
         except Exception:
             pass
 

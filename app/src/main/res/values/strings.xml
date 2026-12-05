@@ -277,6 +277,7 @@
     <string name="dest_line_primary_helper">خط اختصاصی فروشنده در فراز اس‌ام‌اس؛ پیامک VP1 به این شماره فرستاده می‌شود</string>
     <string name="dest_line_backup">شمارهٔ خط پشتیبان (اختیاری)</string>
     <string name="dest_line_backup_helper">اگر ارسال به خط اصلی خطا داد، به این خط فرستاده می‌شود</string>
+    <string name="dest_line_short_warn">هشدار: شمارهٔ خط کمتر از ۹ رقم است. در اندروید، شماره‌های ۴ تا ۸ رقمی ممکن است به‌عنوان پیامک ویژه شناخته شوند و پیش از ارسال از شما اجازه بخواهند. ذخیره مجاز است.</string>
     <string name="dest_deliver_hint">روش رساندن واریز</string>
     <string name="dest_deliver_helper">«هر دو» یعنی اول HTTPS؛ اگر تا یک دقیقه نرسید، پیامک هم فرستاده می‌شود</string>
     <string name="dest_deliver_https">فقط HTTPS</string>

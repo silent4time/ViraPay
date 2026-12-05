@@ -6,6 +6,8 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.text.Editable
+import android.text.TextWatcher
 import android.view.LayoutInflater
 import android.view.View
 import android.view.WindowManager
@@ -405,6 +407,7 @@ class BotsActivity : BaseActivity() {
         private val etToken = view.findViewById<TextInputEditText>(R.id.etDestToken)
         private val etLine = view.findViewById<TextInputEditText>(R.id.etLinePrimary)
         private val etBackup = view.findViewById<TextInputEditText>(R.id.etLineBackup)
+        private val tvLineShortWarn = view.findViewById<TextView>(R.id.tvLineShortWarn)
         private val actDeliver = view.findViewById<MaterialAutoCompleteTextView>(R.id.actDeliver)
         private val switchVp1 = view.findViewById<SwitchMaterial>(R.id.switchVp1)
         private val tvNote = view.findViewById<TextView>(R.id.tvVp1Note)
@@ -434,6 +437,14 @@ class BotsActivity : BaseActivity() {
             switchVp1.setOnCheckedChangeListener { _, on -> if (on) ensureSmsPermission() }
             view.findViewById<View>(R.id.btnDestTestHttps).setOnClickListener { testHttps() }
             view.findViewById<View>(R.id.btnDestTestSms).setOnClickListener { testSms() }
+            val lineWatch = object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+                override fun afterTextChanged(s: Editable?) { refreshLineWarning() }
+            }
+            etLine.addTextChangedListener(lineWatch)
+            etBackup.addTextChangedListener(lineWatch)
+            refreshLineWarning()
         }
 
         private fun load(d: Destination?) {
@@ -446,6 +457,14 @@ class BotsActivity : BaseActivity() {
             switchVp1.setOnCheckedChangeListener(null)
             switchVp1.isChecked = d?.vp1Enabled == true
             switchVp1.setOnCheckedChangeListener { _, on -> if (on) ensureSmsPermission() }
+            refreshLineWarning()
+        }
+
+        /** Advisory only (A1): 4–8 digit Iranian lines may show a premium-SMS dialog; saving is still allowed. */
+        private fun refreshLineWarning() {
+            val shortLine = Destination.isShortPanelLine(etLine.text?.toString().orEmpty()) ||
+                Destination.isShortPanelLine(etBackup.text?.toString().orEmpty())
+            tvLineShortWarn.visibility = if (shortLine) View.VISIBLE else View.GONE
         }
 
         fun paint() {
@@ -576,6 +595,7 @@ class BotsActivity : BaseActivity() {
             if (line.isNotEmpty() && !lineRe.matches(line)) { tilLine.error = getString(R.string.dest_err_line); error = true }
             if (backup.isNotEmpty() && !lineRe.matches(backup)) { tilBackup.error = getString(R.string.dest_err_line); error = true }
             if (vp1 && line.isEmpty()) { tilLine.error = getString(R.string.dest_err_line); error = true }
+            refreshLineWarning()
             if (d.kind == "bot") {
                 if (!DestinationQr.isSafeHttps(api)) { tilApi.error = getString(R.string.dest_err_api); error = true }
                 if (token.length < 16 || token.any { it.isWhitespace() }) { tilToken.error = getString(R.string.dest_err_token); error = true }

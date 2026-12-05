@@ -137,6 +137,9 @@ object Digits {
         }
         return sb.toString()
     }
+
+    /** ASCII digits only, after Persian/Arabic-Indic normalization. */
+    fun only(s: String): String = normalize(s).filter { it.isDigit() }
 }
 
 /**
@@ -169,6 +172,12 @@ data class Destination(
 
     companion object {
         val DELIVER_KEYS = arrayOf("https", "both", "vp1")
+
+        /** Iranian 4–8 digit lines may trigger Android's premium-SMS dialog (A1 / U8). */
+        fun isShortPanelLine(line: String): Boolean {
+            val n = Digits.only(line).length
+            return n in 1 until 9
+        }
 
         fun fromJson(o: JSONObject) = Destination(
             o.optString("kind"), o.optString("store"), o.optString("secret"),

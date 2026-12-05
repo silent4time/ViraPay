@@ -46,7 +46,7 @@ _CONFIRM_WORDS = [
 ]
 _APPROVE_BUTTON_WORDS = ["تایید", "تأیید", "قبول", "مورد تایید", "ارسال سفارش"]
 
-SMS_MAX_AGE_MS = 30 * 60 * 1000  # only SMS received in the last 30 minutes
+SMS_MAX_AGE_MS = int(dr.CATCH_UP_SECONDS * 1000)  # A1: 1800 s, same as deposit_route
 _USED_FILE = "used_sms.json"
 LINK_CHECK_SECONDS = 180  # reconnect Telegram, Bale and site APIs on this cadence
 VITRIN_SMS_SECONDS = 15  # bank SMS must not wait for the 3-minute link check
@@ -93,8 +93,7 @@ def _load_used(work_dir):
 def _save_used(work_dir):
     try:
         ids = sorted(_used_sms_ids, key=lambda v: int(v) if v.isdigit() else 0)[-500:]
-        with open(os.path.join(work_dir, _USED_FILE), "w", encoding="utf-8") as f:
-            json.dump(ids, f)
+        dr.atomic_write_json(os.path.join(work_dir, _USED_FILE), ids)
     except Exception:
         pass
 
@@ -1441,8 +1440,7 @@ class ApprovalLedger:
         try:
             done = {k: v for k, v in self._data.items() if v.get("status") == "done"}
             pending = {k: v for k, v in self._data.items() if v.get("status") == "pending"}
-            with open(self.path, "w", encoding="utf-8") as f:
-                json.dump({**done, **pending}, f)
+            dr.atomic_write_json(self.path, {**done, **pending})
         except Exception:
             pass
 
@@ -1668,8 +1666,7 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
 
     def _save_modes():
         try:
-            with open(modes_path, "w", encoding="utf-8") as f:
-                json.dump(dest_modes, f)
+            dr.atomic_write_json(modes_path, dest_modes)
         except Exception:
             pass
 
