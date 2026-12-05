@@ -8,8 +8,13 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import com.chaquo.python.Python
@@ -21,6 +26,10 @@ class GatewayService : Service() {
     companion object {
         private const val CHANNEL_ID = "virapay_gateway"
         private const val NOTIF_ID = 1
+        private const val WAKE_MS = 30_000L
+
+        @Volatile
+        private var sendWakeLock: PowerManager.WakeLock? = null
 
         @Volatile
         var running = false
@@ -39,7 +48,49 @@ class GatewayService : Service() {
         /** idle | connecting | connected | error | auth | disabled */
         @Volatile
         var apiConnection = "idle"
+
+        /**
+         * Wakes the Python 15 s deposit / vitrin loops immediately (SMS or network).
+         * A short partial wake lock covers the inbox read and the HTTP send only.
+         */
+        fun wakeEngine(context: Context, reason: String = "sms") {
+            acquireSendWakeLock(context.applicationContext)
+            try {
+                if (Python.isStarted()) {
+                    val fn = if (reason == "network") "notify_network_restored" else "notify_inbox_changed"
+                    Python.getInstance().getModule("virapay_engine").callAttr(fn)
+                }
+            } catch (_: Exception) {
+                // Engine may not have started yet; the 15 s poll will pick the SMS up.
+            }
+        }
+
+        private fun acquireSendWakeLock(context: Context) {
+            try {
+                val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
+                val existing = sendWakeLock
+                val wl = if (existing == null) {
+                    pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "virapay:send").also {
+                        it.setReferenceCounted(false)
+                        sendWakeLock = it
+                    }
+                } else existing
+                wl.acquire(WAKE_MS)
+            } catch (_: Exception) {
+            }
+        }
+
+        fun releaseSendWakeLock() {
+            try {
+                sendWakeLock?.let { if (it.isHeld) it.release() }
+            } catch (_: Exception) {
+            }
+        }
     }
+
+    private var inboxObserver: SmsInboxObserver? = null
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private var networkValidated = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -56,6 +107,10 @@ class GatewayService : Service() {
         }
 
         if (running) return START_STICKY
+
+        BatteryGuard.logIfRestricted(this)
+        registerInboxObserver()
+        registerNetworkCallback()
 
         Updater.checkInBackground(this)
 
@@ -151,6 +206,9 @@ class GatewayService : Service() {
     }
 
     override fun onDestroy() {
+        unregisterInboxObserver()
+        unregisterNetworkCallback()
+        releaseSendWakeLock()
         try {
             if (Python.isStarted()) {
                 Python.getInstance().getModule("virapay_engine").callAttr("stop_gateway")
@@ -159,6 +217,68 @@ class GatewayService : Service() {
             LogBus.append("Stop error: ${e.message}")
         }
         super.onDestroy()
+    }
+
+    private fun registerInboxObserver() {
+        if (inboxObserver != null) return
+        inboxObserver = SmsInboxObserver(this).also { it.register() }
+    }
+
+    private fun unregisterInboxObserver() {
+        inboxObserver?.unregister()
+        inboxObserver = null
+    }
+
+    private fun registerNetworkCallback() {
+        if (networkCallback != null) return
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+        val cb = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                maybeRetryNetwork(cm, network)
+            }
+
+            override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+                maybeRetryNetwork(cm, network)
+            }
+
+            override fun onLost(network: Network) {
+                networkValidated = false
+            }
+        }
+        try {
+            val request = NetworkRequest.Builder()
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                .build()
+            cm.registerNetworkCallback(request, cb)
+            networkCallback = cb
+        } catch (e: Exception) {
+            LogBus.append("⚠️ ناظر شبکه ثبت نشد: ${e.message}")
+        }
+    }
+
+    private fun maybeRetryNetwork(cm: ConnectivityManager, network: Network) {
+        val caps = try { cm.getNetworkCapabilities(network) } catch (_: Exception) { null } ?: return
+        val ok = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        if (!ok) {
+            networkValidated = false
+            return
+        }
+        if (networkValidated) return
+        networkValidated = true
+        if (!running) return
+        LogBus.append(getString(R.string.log_network_restored))
+        wakeEngine(this, "network")
+    }
+
+    private fun unregisterNetworkCallback() {
+        val cb = networkCallback ?: return
+        networkCallback = null
+        try {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            cm?.unregisterNetworkCallback(cb)
+        } catch (_: Exception) {
+        }
     }
 
     // ---- Called from Python (virapay_engine.py) ----

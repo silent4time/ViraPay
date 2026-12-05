@@ -50,6 +50,23 @@
     <string name="log_starting">🚀 در حال روشن کردن درگاه…</string>
     <string name="log_stopping">⏹ درخواست توقف درگاه ارسال شد</string>
     <string name="log_license_limited">⚠️ نسخه رایگان: فقط اولین ربات و اولین کارت فعال می‌شود</string>
+    <string name="log_battery_restricted">⚠️ محدودیت باتری فعال است؛ ارسال واریز ممکن است چند دقیقه تأخیر داشته باشد. از تنظیمات، مدیریت باتری را بدون محدودیت کنید.</string>
+    <string name="log_network_restored">🟢 شبکه برگشت؛ ارسال پیامک‌های مانده دوباره تلاش می‌شود.</string>
+
+    <!-- Battery -->
+    <string name="conn_battery">مدیریت باتری</string>
+    <string name="battery_unrestricted">بدون محدودیت</string>
+    <string name="battery_restricted">محدود است</string>
+    <string name="battery_fix">رفع</string>
+    <string name="battery_settings_title">مدیریت باتری</string>
+    <string name="battery_settings_sub_oem">%1$s — شروع خودکار گوشی را هم بررسی کنید</string>
+    <string name="battery_dialog_title">برای ارسال به‌موقع واریز</string>
+    <string name="battery_dialog_message">ویراپی باید پیامک واریز بانک را سریع به سایت بفرستد. اگر بهینه‌سازی باتری برای این برنامه روشن باشد، گوشی ممکن است درگاه را چند دقیقه بخواباند و واریز دیر برسد.\n\nلطفاً در صفحهٔ بعد، ویراپی را از بهینه‌سازی باتری خارج کنید (بدون محدودیت). در گوشی‌های شیائومی، هواوی، اوپو، ویوو و سامسونگ، شروع خودکار و فعالیت پس‌زمینه را هم برای ویراپی آزاد کنید.</string>
+    <string name="battery_dialog_oem_only">محدودیت باتری این برنامه برداشته شده است. در این گوشی، شروع خودکار و فعالیت پس‌زمینه را هم در تنظیمات سازنده برای ویراپی آزاد کنید تا درگاه بعد از قفل شدن صفحه قطع نشود.</string>
+    <string name="battery_already_ok">مدیریت باتری ویراپی بدون محدودیت است.</string>
+    <string name="battery_allow">رفع محدودیت</string>
+    <string name="battery_oem_settings">تنظیمات گوشی</string>
+    <string name="later">بعداً</string>
 
     <!-- PIN -->
     <string name="pin_title_unlock">رمز عبور را وارد کنید</string>

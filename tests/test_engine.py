@@ -723,5 +723,64 @@ class TelegramReconnect(unittest.TestCase):
         self.assertTrue(cancelled)
 
 
+class ImmediateWakeAndOtpFilter(unittest.TestCase):
+    def tearDown(self):
+        e._used_sms_ids.clear()
+        e._gw_loop = None
+        e._wake_event = None
+        e._stop_requested = False
+
+    def test_fresh_deposits_never_forwards_otp_or_password(self):
+        e._used_sms_ids.clear()
+        now = int(time.time() * 1000) - 1000
+        act = FakeActivity([
+            {"id": "otp1", "sender": "BankMellat", "body": "رمز پویا: 552211 برای خرید 9,000,000", "date": now},
+            {"id": "otp2", "sender": "BankMellat", "body": "Your OTP is 552188", "date": now},
+            {"id": "ok", "sender": "BankMellat", "body": "واریز +2,000,000 به کارت 6104****1111", "date": now},
+        ])
+        rule = e.build_rule("واریز +1,000")
+        rows = e.fresh_deposits(act, "mellat", rule)
+        self.assertEqual([(r["sms_id"], r["rial"]) for r in rows], [("ok", 2_000_000)])
+        self.assertFalse(e.check_bank_sms(act, 9000000, "mellat", rule)[0])
+
+    def test_notify_inbox_changed_wakes_wait_for_work(self):
+        import asyncio
+
+        async def run():
+            e._stop_requested = False
+            loop = asyncio.get_running_loop()
+            e._gw_loop = loop
+            e._wake_event = asyncio.Event()
+            loop.call_later(0.05, e.notify_inbox_changed)
+            started = time.time()
+            woke = await e.wait_for_work(5)
+            return woke, time.time() - started
+
+        woke, elapsed = asyncio.run(run())
+        self.assertTrue(woke)
+        self.assertLess(elapsed, 1.5)
+
+    def test_wait_for_work_times_out_without_notify(self):
+        import asyncio
+
+        async def run():
+            e._stop_requested = False
+            e._gw_loop = asyncio.get_running_loop()
+            e._wake_event = asyncio.Event()
+            started = time.time()
+            woke = await e.wait_for_work(0.2)
+            return woke, time.time() - started
+
+        woke, elapsed = asyncio.run(run())
+        self.assertFalse(woke)
+        self.assertGreaterEqual(elapsed, 0.15)
+
+    def test_notify_returns_false_when_loop_not_running(self):
+        e._gw_loop = None
+        e._wake_event = None
+        self.assertFalse(e.notify_inbox_changed())
+        self.assertFalse(e.notify_network_restored())
+
+
 if __name__ == "__main__":
     unittest.main()

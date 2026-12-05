@@ -26,6 +26,8 @@ _gw_loop = None
 _gw_client = None
 _bale_user = None
 _stop_requested = False
+_wake_event = None
+_wake_seq = 0
 
 # Official Bale bot API (Telegram-compatible). tapi.bale.ai is the current host
 # from https://docs.bale.ai ; the others are fallbacks if that host is unreachable.
@@ -200,7 +202,7 @@ def match_bank_sms(activity, expected_rial, sender_hint, rule=None):
             continue
 
         # sender AND amount must both match
-        if sender_hint and sender_hint.lower() in sender.lower() and amount_matches(body, expected_rial, rule):
+        if sender_hint and sender_hint.lower() in sender.lower() and not dr.is_sensitive_sms(body) and amount_matches(body, expected_rial, rule):
             return True, body, sms_id
 
     return False, None, None
@@ -837,6 +839,7 @@ def send_login_code(work_dir, api_id=None, api_hash=None, phone=None):
 
     loop = asyncio.new_event_loop()
     asyncio.set_event_loop(loop)
+    _wake_event = asyncio.Event()
     session_path = os.path.join(work_dir, "virapay_session")
     client = TelegramClient(session_path, aid, ahash, loop=loop)
 
@@ -972,10 +975,59 @@ def verify_login_code(work_dir, api_id=None, api_hash=None, phone=None, code_inp
 
 # -------------------------------------------------------------------- gateway
 
+def notify_inbox_changed():
+    """Called from Android when an SMS arrives or the inbox changes. Wakes the 15 s loops."""
+    return _signal_wake()
+
+
+def notify_network_restored():
+    """Called from Android when connectivity is validated again. Wakes pending retries."""
+    return _signal_wake()
+
+
+def _signal_wake():
+    loop, ev = _gw_loop, _wake_event
+    if loop is None or ev is None:
+        return False
+    def _set():
+        global _wake_seq
+        _wake_seq += 1
+        ev.set()
+    try:
+        loop.call_soon_threadsafe(_set)
+        return True
+    except Exception:
+        return False
+
+
+async def wait_for_work(seconds):
+    """Sleep up to `seconds`, but return immediately on notify_* or stop."""
+    ev = _wake_event
+    if ev is None:
+        left = float(seconds)
+        while left > 0 and not _stop_requested:
+            step = min(1.0, left)
+            await asyncio.sleep(step)
+            left -= step
+        return False
+    start = _wake_seq
+    ev.clear()
+    if _stop_requested or _wake_seq != start:
+        return True
+    try:
+        await asyncio.wait_for(ev.wait(), timeout=float(seconds))
+        ev.clear()
+        return True
+    except asyncio.TimeoutError:
+        ev.clear()
+        return _wake_seq != start
+
+
 def stop_gateway():
     """Called by the Android service on stop: ends both the Telegram and Bale user sessions."""
     global _stop_requested
     _stop_requested = True
+    _signal_wake()
     loop, client, bale_user = _gw_loop, _gw_client, _bale_user
 
     async def _stop():
@@ -1384,7 +1436,7 @@ def fresh_deposits(activity, sender, rule, now_ms=None):
         if hint not in who.lower():
             continue
         body = sms.get("body") or ""
-        rial = extract_deposit_rial(body, rule)
+        rial = dr.deposit_rial(body, rule, extract_deposit_rial)
         if rial:
             found.append({
                 "sms_id": sms_id,
@@ -1583,7 +1635,7 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
     Bale: balenova user session of the admin (phone OTP), not the bot API.
     One shop links both bots and shares cards. A tracking code is approved once.
     """
-    global _gw_loop, _gw_client, _bale_user, _stop_requested
+    global _gw_loop, _gw_client, _bale_user, _stop_requested, _wake_event
     _stop_requested = False
     cfg = json.loads(config_json)
     channels = cfg.get("channels") or {}
@@ -2342,7 +2394,7 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
 
     async def _vitrin_sms():
         """Push a matched deposit as soon as the SMS arrives. Do not wait 3 minutes."""
-        noted = {}
+        tries = {}
         while not _stop_requested:
             for shop in shops:
                 if shop.get("kind") != "vitrin" or _stop_requested or _uses_pipeline(shop):
@@ -2378,20 +2430,20 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
                         health = classify_http_health(status, error)
                         if health == "connected":
                             consume_sms(work_dir, sms_id)
-                            noted.pop(shop["id"], None)
+                            tries.pop(shop["id"], None)
                             activity.appendLog("🟢 %s: واریز %s ریال به سایت ارسال شد" % (shop["label"], f"{int(rial):,}"))
                             activity.recordTransaction(
                                 shop_stats_key(shop), card.get("number") or _card_last4(card.get("number")), int(rial), True
                             )
                             continue
-                        if noted.get(shop["id"]) != health:
-                            noted[shop["id"]] = health
-                            if health == "auth":
-                                activity.appendLog("❌ %s: توکن رد شد؛ پیامک مصرف نشد. این خطای فیلترشکن نیست." % shop["label"])
-                            else:
-                                activity.appendLog("⚠️ %s: سایت جواب نداد؛ پیامک نگه داشته شد تا دوباره ارسال شود." % shop["label"])
+                        n = tries.get(shop["id"], 0) + 1
+                        tries[shop["id"]] = n
+                        if health == "auth":
+                            activity.appendLog("❌ %s: توکن رد شد (تلاش %d)؛ پیامک مصرف نشد. این خطای فیلترشکن نیست." % (shop["label"], n))
+                        else:
+                            activity.appendLog("⚠️ %s: سایت جواب نداد (تلاش %d)؛ پیامک نگه داشته شد تا دوباره ارسال شود." % (shop["label"], n))
                         break
-            await _sleep_chunk(VITRIN_SMS_SECONDS)
+            await wait_for_work(VITRIN_SMS_SECONDS)
 
     async def _api_watch():
         """Ping each vitrin now, then every 3 minutes. Log only when the state changes."""
@@ -2557,11 +2609,10 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
                         row["https"] = "done"
                     elif health == "auth":
                         row["next_https"] = now + 180
-                        if noted.get(shop["id"]) != "auth":
-                            noted[shop["id"]] = "auth"
-                            activity.appendLog("❌ %s: توکن رد شد؛ پیامک مصرف نشد. این خطای فیلترشکن نیست." % shop["label"])
+                        activity.appendLog("❌ %s: توکن رد شد (تلاش %d)؛ پیامک مصرف نشد. این خطای فیلترشکن نیست." % (shop["label"], row["https_tries"]))
                     else:
                         row["next_https"] = now + dr.backoff(row["https_tries"])
+                        activity.appendLog("⚠️ %s: سایت جواب نداد (تلاش %d)؛ پیامک نگه داشته شد تا دوباره ارسال شود." % (shop["label"], row["https_tries"]))
                 elif action == "https":
                     hint = row.get("id_order") or _pick_hint(shop, row["rial"], now)
                     if hint:
@@ -2584,9 +2635,7 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
                         activity.appendLog("ℹ️ %s: سرور گفت تأیید خودکار خاموش است؛ به حالت زدن دکمه برگشت" % shop["label"])
                     elif outcome == "auth":
                         row["next_https"] = now + wait
-                        if noted.get(shop["id"]) != "auth":
-                            noted[shop["id"]] = "auth"
-                            activity.appendLog("❌ %s: توکن رد شد؛ پیامک مصرف نشد." % shop["label"])
+                        activity.appendLog("❌ %s: توکن رد شد (تلاش %d)؛ پیامک مصرف نشد." % (shop["label"], row["https_tries"]))
                     elif outcome == "poison":
                         row["state"] = "poison"
                         consume_sms(work_dir, row.get("sms_id"))
@@ -2594,6 +2643,7 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
                             shop["label"], (resp or {}).get("error") or status))
                     else:
                         row["next_https"] = now + wait
+                        activity.appendLog("⚠️ %s: ارسال تأیید واریز ناموفق بود (تلاش %d)؛ دوباره تلاش می‌شود." % (shop["label"], row["https_tries"]))
                 elif action == "vp1":
                     allowed, why = outbox.vp1_allowed(row["key"], now, vp1_per_day)
                     if not allowed:
@@ -2645,7 +2695,7 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
                 outbox.save()
             except Exception as exc:
                 activity.appendLog("⚠️ صف واریز: %s" % exc)
-            await _sleep_chunk(VITRIN_SMS_SECONDS)
+            await wait_for_work(VITRIN_SMS_SECONDS)
 
     _tg_state = {"v": "idle"}
     _bale_state = {"v": "idle"}
@@ -2691,5 +2741,6 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
         _gw_loop = None
         _gw_client = None
         _bale_user = None
+        _wake_event = None
         _stop_requested = False
 
