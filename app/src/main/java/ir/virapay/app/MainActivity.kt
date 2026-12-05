@@ -303,7 +303,8 @@ class MainActivity : BaseActivity() {
             startActivity(Intent(this, BotsActivity::class.java))
             return
         }
-        if (!readyVitrin && cards.isEmpty()) {
+        // Beta8: a shop is active only with at least one linked card (or a ready site shop).
+        if (!readyVitrin && bots.none { Links.cardsOf(it, cards).isNotEmpty() }) {
             toast(if (onlyVitrin) R.string.need_vitrin else R.string.need_card)
             startActivity(Intent(this, if (onlyVitrin) BotsActivity::class.java else CardsActivity::class.java))
             return
@@ -312,7 +313,8 @@ class MainActivity : BaseActivity() {
             toast(R.string.already_running)
             return
         }
-        if (bots.size > LicenseManager.maxBots(this) || cards.size > LicenseManager.maxCards(this)) {
+        // A card shared by several shops counts once.
+        if (bots.size > LicenseManager.maxBots(this) || cards.distinctBy { it.id }.size > LicenseManager.maxCards(this)) {
             LogBus.append(getString(R.string.log_license_limited))
         }
 
@@ -475,8 +477,9 @@ class MainActivity : BaseActivity() {
                     bold = true, indentDp = 0, topDp = 12
                 )
             )
-            for (card in cards.filter { it.botRef == bot.id }) {
-                val n = tx.count { TxStatus.isSuccess(it, now) && Stats.cardMatches(it.card, card) }
+            for (card in Links.cardsOf(bot, cards)) {
+                // per shop: a shared card shows only this shop's confirmations here
+                val n = botTx.count { TxStatus.isSuccess(it, now) && Stats.cardMatches(it.card, card) }
                 llStats.addView(
                     statRow(
                         "💳 " + card.number.takeLast(4) + (if (card.holder.isNotBlank()) " · " + card.holder else ""),

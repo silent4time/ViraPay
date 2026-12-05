@@ -39,6 +39,16 @@ object CardDigits {
         }
     }
 
+    /**
+     * Beta8: cards are shared by shops and the engine routes an SMS across ALL cards of its sender,
+     * so the account must be distinguishable from every other card of the same sender.
+     */
+    fun conflicts(others: List<Card>, sender: String, account: String): Boolean {
+        val mine = accountDigits(account)
+        if (mine.isEmpty()) return false
+        return others.any { c -> c.sender.trim().equals(sender.trim(), ignoreCase = true) && conflictsWith(mine, c) }
+    }
+
     private fun conflictsWith(mine: String, other: Card): Boolean {
         val theirs = accountDigits(other.accountNumber)
         if (theirs.isNotEmpty() && theirs == mine) return true

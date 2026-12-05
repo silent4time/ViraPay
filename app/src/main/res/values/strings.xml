@@ -43,8 +43,8 @@
     <string name="need_bale">اول با اکانت ادمین بله وارد شوید</string>
     <string name="need_channel">تلگرام یا بله را فعال و تنظیم کنید</string>
     <string name="need_bot">ابتدا یک ربات تعریف کنید</string>
-    <string name="need_card">ابتدا برای ربات یک کارت تعریف کنید</string>
-    <string name="need_vitrin">برای ویترین، آدرس https، توکن، سرشماره و نمونه پیامک لازم است</string>
+    <string name="need_card">ابتدا یک کارت تعریف کنید و در تنظیمات فروشگاه آن را انتخاب کنید</string>
+    <string name="need_vitrin">برای فروشگاه سایتی، آدرس https، توکن و دست‌کم یک کارت انتخاب‌شده لازم است</string>
     <string name="already_running">درگاه از قبل روشن است</string>
     <string name="sms_permission_needed">برای تایید پرداخت، دسترسی خواندن پیامک لازم است</string>
     <string name="log_starting">🚀 در حال روشن کردن درگاه…</string>
@@ -188,7 +188,7 @@
     <string name="prefer_cycle">اولویت تأیید: %1$s</string>
     <string name="shop_need_one">حداقل یوزرنیم ربات تلگرام یا بله را وارد کنید</string>
     <string name="delete_bot_title">حذف فروشگاه</string>
-    <string name="delete_bot_message">فروشگاه %1$s و %2$d کارت متصل به آن حذف شود؟</string>
+    <string name="delete_bot_message">فروشگاه %1$s حذف شود؟ %2$d کارت متصل به آن در فهرست کارت‌ها می‌ماند و فقط اتصالش به این فروشگاه برداشته می‌شود.</string>
     <string name="err_bot_id">آیدی عددی ربات را وارد کنید</string>
     <string name="err_bot_username">نام کاربری معتبر نیست (۵ تا ۳۲ حرف انگلیسی و باید به bot ختم شود)</string>
     <string name="err_bot_duplicate">این ربات قبلاً اضافه شده است</string>
@@ -208,7 +208,7 @@
     <string name="card_sender_helper">همان نامی که در برنامه پیامک می‌بینید؛ مثلاً 3000xxxx یا Resalat</string>
     <string name="card_sample_hint">نمونه پیامک واریز بانک</string>
     <string name="card_sample_helper">یک پیامک واقعی واریز را عیناً کپی کنید</string>
-    <string name="card_bot_label">فروشگاه مربوط به این کارت</string>
+    <string name="card_shops_note">این کارت را در تنظیمات هر فروشگاه انتخاب کنید؛ یک کارت می‌تواند به چند فروشگاه وصل باشد.</string>
     <string name="card_line_holder">دارنده: %1$s</string>
     <string name="card_line_sender">سرشماره پیامک: %1$s</string>
     <string name="card_line_bot">ربات: @%1$s</string>
@@ -351,4 +351,21 @@
     <string name="dest_sent_today">پیامک‌های VP1 ارسالی امروز: %1$s</string>
     <string name="dest_mode_deposit">تأیید خودکار سرور روشن است</string>
     <string name="dest_mode_legacy">تأیید خودکار سرور خاموش است؛ دکمهٔ تأیید مثل قبل زده می‌شود</string>
+    <!-- beta8: انتخاب کارت در فروشگاه -->
+    <string name="shop_cards_title">💳 کارت‌های این فروشگاه</string>
+    <string name="shop_cards_hint">کارت‌هایی را که واریزِ این فروشگاه به آن‌ها می‌آید علامت بزنید (حداکثر ۱۰ کارت). یک کارت را می‌شود برای چند فروشگاه هم انتخاب کرد.</string>
+    <string name="shop_cards_empty">هنوز کارتی تعریف نشده است. اول از بخش «کارت‌ها» کارت را با سرشماره و نمونهٔ پیامکش ثبت کنید، بعد اینجا انتخابش کنید.</string>
+    <string name="shop_cards_counter">%1$d از ۱۰ کارت انتخاب شده</string>
+    <string name="shop_cards_limit">هر فروشگاه حداکثر ۱۰ کارت می‌تواند داشته باشد</string>
+    <string name="shop_cards_shared">مشترک با: %1$s</string>
+    <string name="shop_cards_none_title">فروشگاه بدون کارت</string>
+    <string name="shop_cards_none_message">برای این فروشگاه کارتی انتخاب نشده است. تا وقتی دست‌کم یک کارت انتخاب نکنید، این فروشگاه غیرفعال می‌ماند و هیچ واریزی برایش خودکار تأیید نمی‌شود. با همین حال ذخیره شود؟</string>
+    <string name="shop_cards_none_save">ذخیره بدون کارت</string>
+    <string name="shop_inactive">بدون کارت — غیرفعال</string>
+    <string name="shop_legacy_note">از نسخهٔ قبل، سرشمارهٔ «%1$s» و نمونهٔ پیامک روی خود این فروشگاه ثبت شده و همچنان کار می‌کند. پیشنهاد: کارت را در بخش «کارت‌ها» ثبت و اینجا انتخاب کنید، بعد سرشمارهٔ قدیمی را حذف کنید.</string>
+    <string name="shop_legacy_remove">حذف سرشمارهٔ قدیمی</string>
+    <string name="shop_legacy_removed">سرشمارهٔ قدیمی با ذخیرهٔ فروشگاه حذف می‌شود</string>
+    <string name="card_used_in">فروشگاه‌ها: %1$s</string>
+    <string name="card_no_shop">به هیچ فروشگاهی وصل نیست</string>
+    <string name="delete_card_shops">این کارت از این فروشگاه‌ها هم برداشته می‌شود: %1$s</string>
 </resources>

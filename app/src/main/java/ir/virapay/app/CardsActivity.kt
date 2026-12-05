@@ -4,10 +4,7 @@ import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
-import android.view.ViewGroup
-import android.widget.ArrayAdapter
 import android.widget.LinearLayout
-import android.widget.Spinner
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
 import com.google.android.material.button.MaterialButton
@@ -17,8 +14,9 @@ import com.google.android.material.textfield.TextInputLayout
 
 /**
  * Add / edit / delete bank cards.
- * Rule: every card is assigned to exactly ONE bot, and the same card number cannot be added twice,
- * so a card can never serve two bots. A bot may own many cards.
+ * Beta8: cards are an independent list (number, holder, sender, sample SMS). Shops pick their cards
+ * in the shop form (up to 10), and one card may be linked to several shops. The same card number
+ * cannot be added twice.
  */
 class CardsActivity : BaseActivity() {
 
@@ -33,7 +31,6 @@ class CardsActivity : BaseActivity() {
         tvEmpty = findViewById(R.id.tvEmpty)
         findViewById<MaterialButton>(R.id.btnAdd).setOnClickListener {
             when {
-                Store.bots(this).isEmpty() -> toast(R.string.need_bot_first)
                 Store.cards(this).size >= LicenseManager.maxCards(this) -> toast(R.string.limit_cards)
                 else -> showCardDialog(null)
             }
@@ -47,6 +44,7 @@ class CardsActivity : BaseActivity() {
 
     private fun render() {
         val cards = Store.cards(this)
+        val bots = Store.bots(this)
         tvEmpty.visibility = if (cards.isEmpty()) View.VISIBLE else View.GONE
         llList.removeAllViews()
         for (card in cards) {
@@ -60,6 +58,11 @@ class CardsActivity : BaseActivity() {
             v.findViewById<TextView>(R.id.tvCardNumber).text = card.grouped()
             v.findViewById<TextView>(R.id.tvHolder).text = card.holder
             v.findViewById<TextView>(R.id.tvBank).text = bank.name
+            val shops = Links.shopsOf(card.id, bots)
+            v.findViewById<TextView>(R.id.tvCardShops).text = if (shops.isEmpty())
+                getString(R.string.card_no_shop)
+            else
+                getString(R.string.card_used_in, shops.joinToString("، ") { it.displayLabel() })
             v.findViewById<View>(R.id.cardFace).setOnClickListener { showCardDialog(card) }
             v.findViewById<View>(R.id.btnEditCard).setOnClickListener { showCardDialog(card) }
             v.findViewById<View>(R.id.btnDeleteCard).setOnClickListener { confirmDelete(card) }
@@ -71,7 +74,12 @@ class CardsActivity : BaseActivity() {
     private fun confirmDelete(card: Card) {
         val dialog = MaterialAlertDialogBuilder(this)
             .setTitle(R.string.delete_card_title)
-            .setMessage(getString(R.string.delete_card_message, card.number.takeLast(4)))
+            .setMessage(
+                getString(R.string.delete_card_message, card.number.takeLast(4)) +
+                    Store.shopsOf(this, card.id).let { s ->
+                        if (s.isEmpty()) "" else "\n\n" + getString(R.string.delete_card_shops, s.joinToString("، ") { it.displayLabel() })
+                    }
+            )
             .setPositiveButton(R.string.delete) { _, _ ->
                 Store.deleteCard(this, card.id)
                 render()
@@ -82,7 +90,6 @@ class CardsActivity : BaseActivity() {
     }
 
     private fun showCardDialog(existing: Card?) {
-        val bots = Store.bots(this)
         val view = LayoutInflater.from(this).inflate(R.layout.dialog_card, null)
         val tilNumber = view.findViewById<TextInputLayout>(R.id.tilCardNumber)
         val tilAccount = view.findViewById<TextInputLayout>(R.id.tilAccountLast4)
@@ -95,10 +102,6 @@ class CardsActivity : BaseActivity() {
         val etHolder = view.findViewById<TextInputEditText>(R.id.etHolder)
         val etSender = view.findViewById<TextInputEditText>(R.id.etSender)
         val etSample = view.findViewById<TextInputEditText>(R.id.etSample)
-        val spBot = view.findViewById<Spinner>(R.id.spBot)
-
-        val names = bots.map { it.displayLabel() }
-        spBot.adapter = fontAdapter(names)
         if (existing != null) {
             etNumber.setText(existing.number)
             etAccount.setText(existing.accountNumber)
@@ -106,8 +109,6 @@ class CardsActivity : BaseActivity() {
             etSender.setText(existing.sender)
             etSample.setText(existing.sampleSms)
             etBank.setText(existing.bankOverride)
-            val idx = bots.indexOfFirst { it.id == existing.botRef }
-            if (idx >= 0) spBot.setSelection(idx)
         }
 
         val dialog = MaterialAlertDialogBuilder(this)
@@ -132,14 +133,13 @@ class CardsActivity : BaseActivity() {
                 if (number.length != 16) {
                     tilNumber.error = getString(R.string.err_card_number); ok = false
                 } else if (Store.cards(this).any { it.id != existing?.id && it.number == number }) {
-                    // the same card can never be attached to a second bot
+                    // the same card number is stored once; shops share it by linking
                     tilNumber.error = getString(R.string.err_card_duplicate); ok = false
                 }
-                val botForAccount = bots.getOrNull(spBot.selectedItemPosition)
                 if (accountRaw.isNotEmpty() && (!CardDigits.isAccountFormat(accountRaw) || account.length < 4)) {
                     tilAccount.error = getString(R.string.err_card_account); ok = false
-                } else if (account.isNotEmpty() && botForAccount != null &&
-                    CardDigits.conflicts(Store.cards(this).filter { it.id != existing?.id }, botForAccount.id, sender, accountRaw)
+                } else if (account.isNotEmpty() &&
+                    CardDigits.conflicts(Store.cards(this).filter { it.id != existing?.id }, sender, accountRaw)
                 ) {
                     tilAccount.error = getString(R.string.err_card_account_dup); ok = false
                 }
@@ -152,35 +152,14 @@ class CardsActivity : BaseActivity() {
                 if (!Regex("\\d[\\d,٬]{3,}").containsMatchIn(Digits.normalize(sample))) {
                     tilSample.error = getString(R.string.err_card_sample); ok = false
                 }
-                val bot = bots.getOrNull(spBot.selectedItemPosition)
-                if (bot == null) {
-                    toast(R.string.need_bot_first); ok = false
-                }
-                if (!ok || bot == null) return@setOnClickListener
+                if (!ok) return@setOnClickListener
 
-                Store.upsertCard(this, Card(existing?.id ?: Card.newId(), number, holder, sample, sender, bot.id, accountRaw, bankOverride))
+                // botRef is kept only for older versions; links live on the shops.
+                Store.upsertCard(this, Card(existing?.id ?: Card.newId(), number, holder, sample, sender, existing?.botRef ?: "", accountRaw, bankOverride))
                 dialog.dismiss()
                 render()
             }
         }
         showWithFont(dialog)
-    }
-
-    private fun fontAdapter(items: List<String>): ArrayAdapter<String> {
-        val adapter = object : ArrayAdapter<String>(this, android.R.layout.simple_spinner_item, items) {
-            override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
-                val v = super.getView(position, convertView, parent)
-                Fonts.apply(v)
-                return v
-            }
-
-            override fun getDropDownView(position: Int, convertView: View?, parent: ViewGroup): View {
-                val v = super.getDropDownView(position, convertView, parent)
-                Fonts.apply(v)
-                return v
-            }
-        }
-        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
-        return adapter
     }
 }

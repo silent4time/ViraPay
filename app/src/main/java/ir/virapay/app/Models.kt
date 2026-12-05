@@ -6,6 +6,8 @@ import java.util.UUID
 /**
  * One shop: the Telegram store bot and the Bale store bot share the same cards.
  * Older saves only have the Telegram fields; Bale fields stay empty until edited.
+ * Beta8: [cardIds] = up to 10 linked cards (a card may serve several shops).
+ * [smsSender]/[smsSample] are the legacy site fields; still read and honoured, no longer edited.
  */
 data class Bot(
     val id: String,
@@ -24,13 +26,17 @@ data class Bot(
     val smsSender: String = "",
     val smsSample: String = "",
     /** Automatic confirmation destination imported from the QR (SPEC §2.2, §6.2). null = old behaviour. */
-    val dest: Destination? = null
+    val dest: Destination? = null,
+    val cardIds: List<String> = emptyList()
 ) {
     fun isVitrin(): Boolean = kind == "vitrin"
 
-    /** A site shop can start with no card row: sender and sample live on the shop. */
+    /** Old site shop whose SMS sender and sample were saved on the shop itself (before beta8). */
+    fun hasLegacySms(): Boolean = smsSender.isNotBlank() && smsSample.isNotBlank()
+
+    /** A site shop is ready with a valid https address + token and at least one linked card (or the legacy SMS fields). */
     fun isReadyVitrin(): Boolean {
-        if (!isVitrin() || apiToken.isBlank() || smsSender.isBlank() || smsSample.isBlank()) return false
+        if (!isVitrin() || apiToken.isBlank() || (cardIds.isEmpty() && !hasLegacySms())) return false
         val uri = android.net.Uri.parse(apiUrl.trim())
         return uri.scheme == "https" && !uri.host.isNullOrBlank() && uri.userInfo.isNullOrBlank()
     }
@@ -55,6 +61,7 @@ data class Bot(
         .put("api_token", apiToken)
         .put("sms_sender", smsSender)
         .put("sms_sample", smsSample)
+        .put("card_ids", org.json.JSONArray(cardIds))
         .also { o -> dest?.let { o.put("dest", it.toJson()) } }
 
     companion object {
@@ -74,21 +81,26 @@ data class Bot(
             o.optString("api_token"),
             o.optString("sms_sender"),
             o.optString("sms_sample"),
-            o.optJSONObject("dest")?.let { Destination.fromJson(it) }
+            o.optJSONObject("dest")?.let { Destination.fromJson(it) },
+            o.optJSONArray("card_ids")?.let { a -> (0 until a.length()).map { a.optString(it) }.filter { it.isNotBlank() }.distinct() }
+                ?: emptyList()
         )
 
         fun newId(): String = UUID.randomUUID().toString()
     }
 }
 
-/** A bank card. A card belongs to exactly ONE bot (botRef); a bot can own many cards. */
+/**
+ * A bank card. Beta8: cards are independent; shops link to them (Bot.cardIds).
+ * [botRef] is the legacy owner (beta7 and older), kept only for the one-time migration and downgrade.
+ */
 data class Card(
     val id: String,
     val number: String,     // 16 digits
     val holder: String,
     val sampleSms: String,  // a real deposit SMS, used to learn the SMS format
     val sender: String,     // SMS sender (short code / number / name)
-    val botRef: String,     // Bot.id this card is assigned to
+    val botRef: String = "",  // legacy: Bot.id this card belonged to before beta8
     val accountNumber: String = "",  // optional: full account as entered (dots/dashes/spaces/slashes allowed)
     val bankOverride: String = ""  // optional: manual bank title used on the card face when set
 ) {
@@ -120,7 +132,7 @@ data class Card(
             val account = if (stored.isNotEmpty()) stored else o.optString("account_last4")
             return Card(
                 o.getString("id"), o.getString("number"), o.optString("holder"),
-                o.optString("sample"), o.optString("sender"), o.getString("bot"),
+                o.optString("sample"), o.optString("sender"), o.optString("bot"),
                 account, o.optString("bank_override")
             )
         }

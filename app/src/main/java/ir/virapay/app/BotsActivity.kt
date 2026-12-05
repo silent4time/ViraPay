@@ -74,8 +74,16 @@ class BotsActivity : BaseActivity() {
         render()
     }
 
+    /** «بانک · •••• ۱۱۱۱ · دارنده» for the card picker and shop rows. */
+    private fun cardLabel(card: Card): String {
+        val bank = BankCardHelper.detect(card.sender, card.number, card.bankOverride).name
+        val last4 = card.number.takeLast(4)
+        return "$bank · \u2066•••• $last4\u2069 · ${card.holder}"
+    }
+
     private fun render() {
         val bots = Store.bots(this)
+        val allCards = Store.cards(this)
         tvEmpty.visibility = if (bots.isEmpty()) View.VISIBLE else View.GONE
         llList.removeAllViews()
         for (bot in bots) {
@@ -84,17 +92,28 @@ class BotsActivity : BaseActivity() {
             val displayName = if (bot.name.isNotBlank()) bot.name else bot.displayLabel()
             v.findViewById<TextView>(R.id.tvName).text = displayName
 
-            val cardsCount = Store.cardsOf(this, bot.id).size
+            val linked = Links.cardsOf(bot, allCards)
+            val cardsCount = linked.size
+            val countText = when {
+                cardsCount > 0 -> "$cardsCount کارت متصل"
+                bot.isVitrin() && bot.hasLegacySms() -> "سرشمارهٔ قدیمی"
+                else -> getString(R.string.shop_inactive)
+            }
             if (bot.isVitrin()) {
-                v.findViewById<TextView>(R.id.tvCardsCount).text = "ویترین"
+                v.findViewById<TextView>(R.id.tvCardsCount).text = "ویترین · $countText"
                 v.findViewById<TextView>(R.id.tvLine1).text = "سایت: " + (bot.apiUrl.ifBlank { "ثبت نشده" })
-                v.findViewById<TextView>(R.id.tvLine2).text = "سرشماره: " + (bot.smsSender.ifBlank { "ثبت نشده" })
-                val sample = bot.smsSample.ifBlank { "ثبت نشده" }
-                v.findViewById<TextView>(R.id.tvDetectionPhrase).text = "نمونه پیامک: «$sample»"
+                v.findViewById<TextView>(R.id.tvLine2).text = when {
+                    linked.isNotEmpty() -> "کارت‌ها: " + linked.joinToString("، ") { cardLabel(it) }
+                    bot.hasLegacySms() -> "سرشمارهٔ قدیمی: " + bot.smsSender
+                    else -> "کارت‌ها: انتخاب نشده"
+                }
+                v.findViewById<TextView>(R.id.tvDetectionPhrase).text =
+                    if (linked.isEmpty() && !bot.hasLegacySms()) "⚠️ " + getString(R.string.need_vitrin) else
+                        "تأیید خودکار با پیامک کارت‌های انتخاب‌شده"
                 v.findViewById<TextView>(R.id.tvConfirmBtn).text =
                     if (bot.apiToken.isNotBlank()) "توکن: ثبت شده" else "توکن: ثبت نشده"
             } else {
-                v.findViewById<TextView>(R.id.tvCardsCount).text = "$cardsCount کارت متصل"
+                v.findViewById<TextView>(R.id.tvCardsCount).text = countText
 
                 val tgInfo = if (bot.username.isNotBlank()) {
                     val adminPart = if (bot.admin.isNotBlank()) " | ادمین: @${bot.admin}" else ""
@@ -161,8 +180,6 @@ class BotsActivity : BaseActivity() {
         val tilBtn = view.findViewById<TextInputLayout>(R.id.tilConfirmButton)
         val tilApiUrl = view.findViewById<TextInputLayout>(R.id.tilApiUrl)
         val tilApiToken = view.findViewById<TextInputLayout>(R.id.tilApiToken)
-        val tilSmsSender = view.findViewById<TextInputLayout>(R.id.tilSmsSender)
-        val tilSmsSample = view.findViewById<TextInputLayout>(R.id.tilSmsSample)
 
         val etName = view.findViewById<TextInputEditText>(R.id.etStoreName)
         val etId = view.findViewById<TextInputEditText>(R.id.etBotId)
@@ -174,8 +191,60 @@ class BotsActivity : BaseActivity() {
         val etBtn = view.findViewById<TextInputEditText>(R.id.etConfirmButton)
         val etApiUrl = view.findViewById<TextInputEditText>(R.id.etApiUrl)
         val etApiToken = view.findViewById<TextInputEditText>(R.id.etApiToken)
-        val etSmsSender = view.findViewById<TextInputEditText>(R.id.etSmsSender)
-        val etSmsSample = view.findViewById<TextInputEditText>(R.id.etSmsSample)
+        // Legacy (before beta8) site sender/sample saved on the shop: kept and honoured until removed here.
+        var legacySender = existing?.smsSender.orEmpty()
+        var legacySample = existing?.smsSample.orEmpty()
+        val boxLegacy = view.findViewById<View>(R.id.boxLegacySms)
+        val tvLegacy = view.findViewById<TextView>(R.id.tvLegacySms)
+        if (existing?.isVitrin() == true && existing.hasLegacySms()) {
+            boxLegacy.visibility = View.VISIBLE
+            tvLegacy.text = getString(R.string.shop_legacy_note, legacySender)
+            view.findViewById<View>(R.id.btnLegacyRemove).setOnClickListener {
+                legacySender = ""
+                legacySample = ""
+                boxLegacy.visibility = View.GONE
+                toast(R.string.shop_legacy_removed)
+            }
+        }
+
+        // Card picker: every card, up to Links.MAX_PER_SHOP checked.
+        val allCards = Store.cards(this)
+        val otherBots = Store.bots(this).filter { it.id != existing?.id }
+        var selected: List<String> = existing?.cardIds?.filter { id -> allCards.any { it.id == id } } ?: emptyList()
+        val llPick = view.findViewById<LinearLayout>(R.id.llCardPick)
+        val tvCounter = view.findViewById<TextView>(R.id.tvCardsCounter)
+        val tvHint = view.findViewById<TextView>(R.id.tvCardsHint)
+        fun paintCounter() {
+            tvCounter.text = getString(R.string.shop_cards_counter, selected.size)
+            tvCounter.setTextColor(getColor(if (selected.isEmpty()) R.color.vp_error else R.color.vp_text_secondary))
+        }
+        if (allCards.isEmpty()) {
+            tvHint.text = getString(R.string.shop_cards_empty)
+            tvCounter.visibility = View.GONE
+        }
+        for (card in allCards) {
+            val cb = com.google.android.material.checkbox.MaterialCheckBox(this)
+            val shared = Links.shopsOf(card.id, otherBots)
+            cb.text = cardLabel(card) + if (shared.isEmpty()) "" else
+                "\n" + getString(R.string.shop_cards_shared, shared.joinToString("، ") { it.displayLabel() })
+            cb.textSize = 13f
+            cb.layoutDirection = View.LAYOUT_DIRECTION_RTL
+            cb.textDirection = View.TEXT_DIRECTION_RTL
+            cb.setTextColor(getColor(R.color.vp_text))
+            cb.isChecked = card.id in selected
+            cb.setOnCheckedChangeListener { button, checked ->
+                val next = Links.toggle(selected, card.id, checked)
+                if (next == null) {
+                    button.isChecked = false
+                    toast(R.string.shop_cards_limit)
+                } else {
+                    selected = next
+                }
+                paintCounter()
+            }
+            llPick.addView(cb)
+        }
+        paintCounter()
 
         val boxKiosk = view.findViewById<View>(R.id.boxKiosk)
         val boxVitrin = view.findViewById<View>(R.id.boxVitrin)
@@ -224,8 +293,6 @@ class BotsActivity : BaseActivity() {
             etBtn.setText(existing.confirmButton)
             etApiUrl.setText(existing.apiUrl)
             etApiToken.setText(existing.apiToken)
-            etSmsSender.setText(existing.smsSender)
-            etSmsSample.setText(existing.smsSample)
         } else {
             etPhrase.setText("آیا سند واریزی فوق مورد تایید است")
             etBtn.setText("تایید")
@@ -247,7 +314,7 @@ class BotsActivity : BaseActivity() {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 listOf(
                     tilName, tilId, tilUser, tilAdmin, tilBaleId, tilBaleUser, tilPhrase, tilBtn,
-                    tilApiUrl, tilApiToken, tilSmsSender, tilSmsSample
+                    tilApiUrl, tilApiToken
                 ).forEach { it.error = null }
 
                 val name = etName.text?.toString().orEmpty().trim()
@@ -260,8 +327,6 @@ class BotsActivity : BaseActivity() {
                 val btnText = etBtn.text?.toString().orEmpty().trim()
                 val apiUrl = etApiUrl.text?.toString().orEmpty().trim()
                 val apiToken = etApiToken.text?.toString().orEmpty().trim()
-                val smsSender = etSmsSender.text?.toString().orEmpty().trim()
-                val smsSample = etSmsSample.text?.toString().orEmpty().trim()
 
                 var ok = true
                 if (kind == "vitrin") {
@@ -276,14 +341,6 @@ class BotsActivity : BaseActivity() {
                     }
                     if (apiToken.isEmpty()) {
                         tilApiToken.error = "توکن سایت را وارد کنید"
-                        ok = false
-                    }
-                    if (smsSender.isEmpty()) {
-                        tilSmsSender.error = "سرشماره پیامک را وارد کنید"
-                        ok = false
-                    }
-                    if (smsSample.isEmpty()) {
-                        tilSmsSample.error = "نمونه پیامک واریز را وارد کنید"
                         ok = false
                     }
                 } else {
@@ -329,10 +386,13 @@ class BotsActivity : BaseActivity() {
 
                 val finalDest = destUi.collect()
                 if (destUi.error) ok = false
+                Links.validate(selected, allCards.map { it.id }.toSet())?.let { toast(it); ok = false }
 
                 if (!ok) return@setOnClickListener
 
                 val savedKind = if (kind == "vitrin") "vitrin" else "kiosk"
+                val keepLegacy = savedKind == "vitrin" && legacySender.isNotBlank() && legacySample.isNotBlank()
+                val save = {
                 Store.upsertBot(
                     this,
                     Bot(
@@ -349,13 +409,28 @@ class BotsActivity : BaseActivity() {
                         savedKind,
                         if (savedKind == "vitrin") apiUrl else "",
                         if (savedKind == "vitrin") apiToken else "",
-                        if (savedKind == "vitrin") smsSender else "",
-                        if (savedKind == "vitrin") smsSample else "",
-                        finalDest
+                        if (keepLegacy) legacySender else "",
+                        if (keepLegacy) legacySample else "",
+                        finalDest,
+                        selected.distinct()
                     )
                 )
                 dialog.dismiss()
                 render()
+                }
+                if (selected.isEmpty() && !keepLegacy) {
+                    // A shop without cards is saved but stays inactive: say so plainly before saving.
+                    showWithFont(
+                        MaterialAlertDialogBuilder(this)
+                            .setTitle(R.string.shop_cards_none_title)
+                            .setMessage(R.string.shop_cards_none_message)
+                            .setPositiveButton(R.string.shop_cards_none_save) { _, _ -> save() }
+                            .setNegativeButton(R.string.cancel, null)
+                            .create()
+                    )
+                } else {
+                    save()
+                }
             }
         }
         dialog.setOnDismissListener {

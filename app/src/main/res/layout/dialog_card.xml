@@ -154,20 +154,14 @@
                 android:textAlignment="viewStart" />
         </com.google.android.material.textfield.TextInputLayout>
 
-
         <TextView
-            android:layout_width="wrap_content"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
-            android:layout_marginBottom="4dp"
-            android:text="@string/card_bot_label"
+            android:layout_marginTop="2dp"
+            android:layout_marginBottom="8dp"
+            android:text="@string/card_shops_note"
+            android:textAlignment="viewStart"
             android:textColor="@color/vp_text_secondary"
             android:textSize="12sp" />
-
-        <Spinner
-            android:id="@+id/spBot"
-            android:layout_width="match_parent"
-            android:layout_height="52dp"
-            android:layout_marginBottom="8dp" />
     </LinearLayout>
 </androidx.core.widget.NestedScrollView>

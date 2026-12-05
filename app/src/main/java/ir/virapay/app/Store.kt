@@ -20,11 +20,36 @@ object Store {
         }
     }
 
-    fun bots(ctx: Context): List<Bot> = read(ctx, "bots") { Bot.fromJson(it) }
+    private const val MIGRATED_V8 = "links_migrated_v8"
+
+    fun bots(ctx: Context): List<Bot> {
+        migrateLinks(ctx)
+        return read(ctx, "bots") { Bot.fromJson(it) }
+    }
 
     fun cards(ctx: Context): List<Card> = read(ctx, "cards") { Card.fromJson(it) }
 
-    fun cardsOf(ctx: Context, botId: String): List<Card> = cards(ctx).filter { it.botRef == botId }
+    /** Cards linked to this shop (beta8 links). */
+    fun cardsOf(ctx: Context, botId: String): List<Card> {
+        val bot = bots(ctx).firstOrNull { it.id == botId } ?: return emptyList()
+        return Links.cardsOf(bot, cards(ctx))
+    }
+
+    /** Shops this card is linked to. */
+    fun shopsOf(ctx: Context, cardId: String): List<Bot> = Links.shopsOf(cardId, bots(ctx))
+
+    /**
+     * One-time, lossless move from "card belongs to one shop" (Card.botRef) to shop links (Bot.cardIds).
+     * Runs once; Card.botRef is kept so an older version still reads its data.
+     */
+    fun migrateLinks(ctx: Context) {
+        val p = prefs(ctx)
+        if (p.getBoolean(MIGRATED_V8, false)) return
+        val bots = read(ctx, "bots") { Bot.fromJson(it) }
+        val migrated = Links.migrate(bots, cards(ctx))
+        if (migrated != bots) saveBots(ctx, migrated)
+        p.edit().putBoolean(MIGRATED_V8, true).apply()
+    }
 
     private fun saveBots(ctx: Context, list: List<Bot>) {
         val arr = JSONArray()
@@ -45,10 +70,9 @@ object Store {
         saveBots(ctx, list)
     }
 
-    /** Deleting a bot also deletes its cards (a card cannot exist without a bot). */
+    /** Deleting a shop keeps the cards: they are independent and may serve other shops. */
     fun deleteBot(ctx: Context, botId: String) {
         saveBots(ctx, bots(ctx).filter { it.id != botId })
-        saveCards(ctx, cards(ctx).filter { it.botRef != botId })
     }
 
     fun upsertCard(ctx: Context, card: Card) {
@@ -58,7 +82,9 @@ object Store {
         saveCards(ctx, list)
     }
 
+    /** Deleting a card also removes it from every shop that linked it. */
     fun deleteCard(ctx: Context, cardId: String) {
+        saveBots(ctx, Links.unlink(bots(ctx), cardId))
         saveCards(ctx, cards(ctx).filter { it.id != cardId })
     }
 
@@ -67,18 +93,18 @@ object Store {
      * (pass Int.MAX_VALUE for "unlimited").
      */
     fun configJson(ctx: Context, maxBots: Int, maxCards: Int): String {
-        var cardsLeft = maxCards
         val allCards = cards(ctx)
+        // License: a card shared by several shops counts once.
+        val allowed = Links.allowedCardIds(allCards, maxCards)
         val botsArr = JSONArray()
         for (bot in bots(ctx).take(maxBots)) {
-            val mine = allCards.filter { it.botRef == bot.id }.take(cardsLeft.coerceAtLeast(0))
-            val vitrinReady = bot.isReadyVitrin()
+            val mine = Links.cardsOf(bot, allCards).filter { it.id in allowed }.take(Links.MAX_PER_SHOP)
+            val vitrinReady = bot.isReadyVitrin() && (mine.isNotEmpty() || bot.hasLegacySms())
             if (mine.isEmpty() && !vitrinReady) continue
-            if (mine.isNotEmpty()) cardsLeft -= mine.size
             val cardsArr = JSONArray()
             mine.forEach {
                 cardsArr.put(
-                    JSONObject().put("number", it.number).put("holder", it.holder)
+                    JSONObject().put("id", it.id).put("number", it.number).put("holder", it.holder)
                         .put("sample", it.sampleSms).put("sender", it.sender)
                         .put("account_number", it.accountNumber)
                         .put("bank_override", it.bankOverride)

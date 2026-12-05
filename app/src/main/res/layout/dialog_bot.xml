@@ -333,49 +333,70 @@
                     android:textDirection="ltr" />
             </com.google.android.material.textfield.TextInputLayout>
 
-            <com.google.android.material.textfield.TextInputLayout
-                android:id="@+id/tilSmsSender"
-                style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginBottom="10dp"
-                android:hint="سرشماره پیامک بانک"
-                app:boxCornerRadiusBottomEnd="14dp"
-                app:boxCornerRadiusBottomStart="14dp"
-                app:boxCornerRadiusTopEnd="14dp"
-                app:boxCornerRadiusTopStart="14dp">
-
-                <com.google.android.material.textfield.TextInputEditText
-                    android:id="@+id/etSmsSender"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:inputType="text"
-                    android:maxLines="1"
-                    android:textAlignment="viewStart" />
-            </com.google.android.material.textfield.TextInputLayout>
-
-            <com.google.android.material.textfield.TextInputLayout
-                android:id="@+id/tilSmsSample"
-                style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
+            <!-- قبل از beta8 سرشماره و نمونهٔ پیامک روی خود فروشگاه بود؛ فقط نمایش و امکان حذف -->
+            <LinearLayout
+                android:id="@+id/boxLegacySms"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginBottom="8dp"
-                android:hint="نمونه پیامک واریز"
-                app:helperText="یک پیامک واقعی واریز، تا شکل مبلغ یاد گرفته شود"
-                app:boxCornerRadiusBottomEnd="14dp"
-                app:boxCornerRadiusBottomStart="14dp"
-                app:boxCornerRadiusTopEnd="14dp"
-                app:boxCornerRadiusTopStart="14dp">
+                android:orientation="vertical"
+                android:visibility="gone">
 
-                <com.google.android.material.textfield.TextInputEditText
-                    android:id="@+id/etSmsSample"
+                <TextView
+                    android:id="@+id/tvLegacySms"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:inputType="textMultiLine"
-                    android:minLines="2"
-                    android:textAlignment="viewStart" />
-            </com.google.android.material.textfield.TextInputLayout>
+                    android:textAlignment="viewStart"
+                    android:textColor="@color/vp_text_secondary"
+                    android:textSize="12sp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnLegacyRemove"
+                    style="@style/Widget.Material3.Button.TextButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="40dp"
+                    android:minWidth="0dp"
+                    android:text="@string/shop_legacy_remove"
+                    android:textColor="@color/vp_error"
+                    android:textSize="13sp" />
+            </LinearLayout>
         </LinearLayout>
+
+        <!-- کارت‌های این فروشگاه (beta8): انتخاب از فهرست کارت‌ها، حداکثر ۱۰ -->
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:layout_marginBottom="4dp"
+            android:text="@string/shop_cards_title"
+            android:textColor="@color/vp_primary"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/tvCardsHint"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="4dp"
+            android:text="@string/shop_cards_hint"
+            android:textAlignment="viewStart"
+            android:textColor="@color/vp_text_secondary"
+            android:textSize="12sp" />
+
+        <LinearLayout
+            android:id="@+id/llCardPick"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical" />
+
+        <TextView
+            android:id="@+id/tvCardsCounter"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="6dp"
+            android:textAlignment="viewStart"
+            android:textColor="@color/vp_text_secondary"
+            android:textSize="12sp" />
 
         <!-- بخش ۵: تأیید خودکار با واریز (SPEC VP1، مقصد از QR) -->
         <TextView
