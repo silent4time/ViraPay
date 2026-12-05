@@ -86,10 +86,12 @@ class CardsActivity : BaseActivity() {
         val bots = Store.bots(this)
         val view = LayoutInflater.from(this).inflate(R.layout.dialog_card, null)
         val tilNumber = view.findViewById<TextInputLayout>(R.id.tilCardNumber)
+        val tilAccount = view.findViewById<TextInputLayout>(R.id.tilAccountLast4)
         val tilHolder = view.findViewById<TextInputLayout>(R.id.tilHolder)
         val tilSender = view.findViewById<TextInputLayout>(R.id.tilSender)
         val tilSample = view.findViewById<TextInputLayout>(R.id.tilSample)
         val etNumber = view.findViewById<TextInputEditText>(R.id.etCardNumber)
+        val etAccount = view.findViewById<TextInputEditText>(R.id.etAccountLast4)
         val etHolder = view.findViewById<TextInputEditText>(R.id.etHolder)
         val etSender = view.findViewById<TextInputEditText>(R.id.etSender)
         val etSample = view.findViewById<TextInputEditText>(R.id.etSample)
@@ -99,6 +101,7 @@ class CardsActivity : BaseActivity() {
         spBot.adapter = fontAdapter(names)
         if (existing != null) {
             etNumber.setText(existing.number)
+            etAccount.setText(existing.accountLast4)
             etHolder.setText(existing.holder)
             etSender.setText(existing.sender)
             etSample.setText(existing.sampleSms)
@@ -114,9 +117,10 @@ class CardsActivity : BaseActivity() {
             .create()
         dialog.setOnShowListener {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                listOf(tilNumber, tilHolder, tilSender, tilSample).forEach { it.error = null }
+                listOf(tilNumber, tilAccount, tilHolder, tilSender, tilSample).forEach { it.error = null }
 
                 val number = Digits.normalize(etNumber.text?.toString().orEmpty()).filter { it in '0'..'9' }
+                val account = Digits.normalize(etAccount.text?.toString().orEmpty()).filter { it in '0'..'9' }
                 val holder = etHolder.text?.toString().orEmpty().trim()
                 val sender = etSender.text?.toString().orEmpty().trim()
                 val sample = etSample.text?.toString().orEmpty().trim()
@@ -127,6 +131,14 @@ class CardsActivity : BaseActivity() {
                 } else if (Store.cards(this).any { it.id != existing?.id && it.number == number }) {
                     // the same card can never be attached to a second bot
                     tilNumber.error = getString(R.string.err_card_duplicate); ok = false
+                }
+                val botForAccount = bots.getOrNull(spBot.selectedItemPosition)
+                if (account.isNotEmpty() && account.length != 4) {
+                    tilAccount.error = getString(R.string.err_card_account); ok = false
+                } else if (account.isNotEmpty() && botForAccount != null &&
+                    CardDigits.conflicts(Store.cards(this).filter { it.id != existing?.id }, botForAccount.id, sender, account)
+                ) {
+                    tilAccount.error = getString(R.string.err_card_account_dup); ok = false
                 }
                 if (holder.isEmpty()) {
                     tilHolder.error = getString(R.string.err_card_holder); ok = false
@@ -143,7 +155,7 @@ class CardsActivity : BaseActivity() {
                 }
                 if (!ok || bot == null) return@setOnClickListener
 
-                Store.upsertCard(this, Card(existing?.id ?: Card.newId(), number, holder, sample, sender, bot.id))
+                Store.upsertCard(this, Card(existing?.id ?: Card.newId(), number, holder, sample, sender, bot.id, account))
                 dialog.dismiss()
                 render()
             }

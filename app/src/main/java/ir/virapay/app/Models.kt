@@ -88,11 +88,13 @@ data class Card(
     val holder: String,
     val sampleSms: String,  // a real deposit SMS, used to learn the SMS format
     val sender: String,     // SMS sender (short code / number / name)
-    val botRef: String      // Bot.id this card is assigned to
+    val botRef: String,     // Bot.id this card is assigned to
+    val accountLast4: String = ""  // optional: last 4 digits of the account number the bank SMS prints instead of the card
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("id", id).put("number", number).put("holder", holder)
         .put("sample", sampleSms).put("sender", sender).put("bot", botRef)
+        .put("account_last4", accountLast4)
 
     fun masked(): String = if (number.length >= 4) "•••• •••• •••• " + number.takeLast(4) else number
 
@@ -106,7 +108,8 @@ data class Card(
     companion object {
         fun fromJson(o: JSONObject) = Card(
             o.getString("id"), o.getString("number"), o.optString("holder"),
-            o.optString("sample"), o.optString("sender"), o.getString("bot")
+            o.optString("sample"), o.optString("sender"), o.getString("bot"),
+            o.optString("account_last4")
         )
 
         fun newId(): String = UUID.randomUUID().toString()
@@ -121,7 +124,10 @@ data class Tx(
     val ok: Boolean,
     val source: String = "",      // telegram / bale / vitrin
     val bank: String = "",        // bank sender name
-    val userId: String = ""       // telegram/bale id or site user if known
+    val userId: String = "",      // telegram/bale id or site user if known
+    val smsId: String = "",       // bank SMS id; one row per SMS, updated in place
+    val status: String = "",      // TxStatus.*; "" for rows written by older builds
+    val detail: String = ""       // short Persian reason shown under the row
 )
 
 object Digits {

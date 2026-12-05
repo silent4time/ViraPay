@@ -11,6 +11,8 @@ import androidx.core.content.ContextCompat
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.button.MaterialButton
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import java.text.NumberFormat
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -21,7 +23,7 @@ class TxDetailsActivity : BaseActivity() {
 
     private lateinit var rv: RecyclerView
     private lateinit var spinner: Spinner
-    private val adapter = TxAdapter()
+    private val adapter = TxAdapter { confirmDelete(it) }
     private val pageSizes = listOf(10, 20, 30, 50, 100)
     private var allTx: List<Tx> = emptyList()
 
@@ -52,12 +54,26 @@ class TxDetailsActivity : BaseActivity() {
         }
     }
 
+    private fun confirmDelete(tx: Tx) {
+        val dialog = MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.tx_delete_title)
+            .setMessage(R.string.tx_delete_message)
+            .setPositiveButton(R.string.delete) { _, _ ->
+                Stats.remove(this, tx)
+                allTx = Stats.all(this).reversed()
+                applyPageSize()
+            }
+            .setNegativeButton(R.string.cancel, null)
+            .create()
+        showWithFont(dialog)
+    }
+
     private fun applyPageSize() {
         val size = pageSizes[spinner.selectedItemPosition]
         adapter.submit(allTx.take(size))
     }
 
-    private class TxAdapter : RecyclerView.Adapter<TxAdapter.VH>() {
+    private class TxAdapter(private val onDelete: (Tx) -> Unit) : RecyclerView.Adapter<TxAdapter.VH>() {
         private val items = mutableListOf<Tx>()
         private val fmt = SimpleDateFormat("yyyy/MM/dd HH:mm", Locale.getDefault())
 
@@ -80,13 +96,24 @@ class TxDetailsActivity : BaseActivity() {
             holder.bank.text = "بانک: ${tx.bank.ifBlank { "—" }}"
             holder.date.text = date
             holder.user.text = "کاربر: ${tx.userId.ifBlank { "—" }}"
-            holder.status.text = if (tx.ok) "موفق" else "ناموفق"
-            holder.status.setTextColor(
-                ContextCompat.getColor(
-                    holder.itemView.context,
-                    if (tx.ok) R.color.vp_success else R.color.vp_error
-                )
-            )
+            val ctx = holder.itemView.context
+            val status = TxStatus.effective(tx, System.currentTimeMillis())
+            val (label, color) = when (status) {
+                TxStatus.CONFIRMED -> R.string.tx_status_confirmed to R.color.vp_success
+                TxStatus.LEGACY_OK -> R.string.tx_status_legacy_ok to R.color.vp_success
+                TxStatus.NO_MATCH -> R.string.tx_status_no_match to R.color.vp_gold
+                TxStatus.REVIEW -> R.string.tx_status_review to R.color.vp_gold
+                TxStatus.SENT -> R.string.tx_status_sent to R.color.vp_text_secondary
+                TxStatus.EXPIRED -> R.string.tx_status_expired to R.color.vp_error
+                else -> R.string.tx_status_failed to R.color.vp_error
+            }
+            holder.status.setText(label)
+            holder.status.setTextColor(ContextCompat.getColor(ctx, color))
+            holder.amount.text = ctx.getString(R.string.tx_amount, NumberFormat.getInstance(Locale("fa")).format(tx.rial))
+            holder.detail.text = tx.detail
+            holder.detail.visibility = if (tx.detail.isBlank()) View.GONE else View.VISIBLE
+            holder.delete.setOnClickListener { onDelete(tx) }
+            Fonts.apply(holder.itemView)
         }
 
         override fun getItemCount() = items.size
@@ -98,6 +125,9 @@ class TxDetailsActivity : BaseActivity() {
             val bank: TextView = v.findViewById(R.id.tvBank)
             val date: TextView = v.findViewById(R.id.tvDate)
             val user: TextView = v.findViewById(R.id.tvUser)
+            val amount: TextView = v.findViewById(R.id.tvAmount)
+            val detail: TextView = v.findViewById(R.id.tvDetail)
+            val delete: TextView = v.findViewById(R.id.tvDelete)
         }
     }
 }

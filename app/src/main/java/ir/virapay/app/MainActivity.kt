@@ -438,29 +438,33 @@ class MainActivity : BaseActivity() {
         val tx = Stats.all(this)
         val bots = Store.bots(this)
         val cards = Store.cards(this)
-        val signature = "${tx.size}|${tx.lastOrNull()?.time}|${bots.hashCode()}|${cards.hashCode()}"
+        val now = System.currentTimeMillis()
+        // rows are updated in place and a failed row expires with time, so the signature covers both
+        val signature = "${tx.hashCode()}|${now / 60000}|${bots.hashCode()}|${cards.hashCode()}"
         if (signature == statsSignature) return
         statsSignature = signature
 
-        val ok = tx.count { it.ok }
+        val ok = tx.count { TxStatus.isSuccess(it, now) }
+        val failed = tx.count { TxStatus.isFailure(it, now) }
         tvStatTotal.text = fa(tx.size)
         tvStatOk.text = fa(ok)
-        tvStatFail.text = fa(tx.size - ok)
+        tvStatFail.text = fa(failed)
 
         llStats.removeAllViews()
         tvStatsEmpty.visibility = if (bots.isEmpty()) View.VISIBLE else View.GONE
         for (bot in bots) {
-            val botTx = tx.filter { Stats.belongsTo(it.bot, bot.username, bot.baleUsername) }
-            val botOk = botTx.count { it.ok }
+            val botTx = tx.filter { Stats.belongsTo(it.bot, bot.username, bot.baleUsername, bot.name) }
+            val botOk = botTx.count { TxStatus.isSuccess(it, now) }
+            val botFailed = botTx.count { TxStatus.isFailure(it, now) }
             llStats.addView(
                 statRow(
                     "🤖 " + bot.displayLabel(),
-                    getString(R.string.stat_counts, botOk, botTx.size - botOk),
+                    getString(R.string.stat_counts, botOk, botFailed),
                     bold = true, indentDp = 0, topDp = 12
                 )
             )
             for (card in cards.filter { it.botRef == bot.id }) {
-                val n = tx.count { it.ok && it.card == card.number }
+                val n = tx.count { TxStatus.isSuccess(it, now) && Stats.cardMatches(it.card, card) }
                 llStats.addView(
                     statRow(
                         "💳 " + card.number.takeLast(4) + (if (card.holder.isNotBlank()) " · " + card.holder else ""),

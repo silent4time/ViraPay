@@ -312,6 +312,12 @@ class GatewayService : Service() {
         Stats.record(applicationContext, bot, card, rial, ok, source, bank, userId)
     }
 
+    /** Called from Python: one transaction row per bank SMS id, updated as the real outcome becomes known. */
+    fun recordTransactionStatus(bot: String, card: String, rial: Long, smsId: String, status: String,
+                                source: String = "", bank: String = "", userId: String = "", detail: String = "") {
+        Stats.upsert(applicationContext, smsId, bot, card, rial, status, source, bank, userId, detail)
+    }
+
     /**
      * Called from Python (deposit pipeline, SPEC §6.3). Sends one VP1 text to the SMS-panel line
      * and waits for the radio's result. Returns ok | no_permission | error:<code> | timeout.

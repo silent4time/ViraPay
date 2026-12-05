@@ -114,6 +114,16 @@ _BALANCE_RE = re.compile(r"(?:مانده|موجودی)[ \t]*[:：]?[ \t]*[+\-−
 _MASKED_ID_RE = re.compile(r"(?<![\d,])\d{2,}[xX*ـ_]{2,}[\dxX*ـ_]*\d{2,}(?!\d)")
 _CARD16_RE = re.compile(r"(?<!\d)(?:\d{4}[\s\-]*){3}\d{4}(?!\d)")
 _LONG_DIGITS_RE = re.compile(r"(?<!\d)\d{13,}(?!\d)")
+# Masked card / account digits printed by banks: `4047…2001`, `4047..2001`, `4047xx2001`,
+# `4047xxxxxxxxxx2001`, `6037****1234`. The two 4-digit chunks are never an amount.
+_MASK_CH = "*xXـ_•●·×"
+_CARD_MASK_RE = re.compile(
+    r"(?<![\d.,/:])(\d{4,6})[ \t\-]*"
+    r"(?:\.{2,}|[…⋯]+"
+    r"|[*ـ_•●·×](?:[ \t\-]*[" + _MASK_CH + r"])*"
+    r"|[xX]{2,}(?:[ \t\-]*[" + _MASK_CH + r"])*)"
+    r"[ \t\-]*(\d{4})(?!\d)"
+)
 _AMOUNT_NUM = r"(?:\d{1,3}(?:,\d{3})+|\d{1,12})"
 _SIGNED_AMOUNT_RE = re.compile(
     r"(?<![\d,./:])"
@@ -126,7 +136,7 @@ _SIGNED_AMOUNT_RE = re.compile(
 
 def _blank_non_amounts(text):
     """Replace dates, times, balances and account/card numbers with spaces (length-preserving)."""
-    for pat in (_DATE_RE, _TIME_RE, _BALANCE_RE, _MASKED_ID_RE, _CARD16_RE, _LONG_DIGITS_RE):
+    for pat in (_CARD_MASK_RE, _DATE_RE, _TIME_RE, _BALANCE_RE, _MASKED_ID_RE, _CARD16_RE, _LONG_DIGITS_RE):
         text = pat.sub(lambda m: " " * len(m.group(0)), text)
     return text
 
@@ -1188,8 +1198,12 @@ def vitrin_ping_payload(store_name):
     return {"event": "ping", "source": "virapay", "store": store_name or ""}
 
 
-def vitrin_payment_payload(store_name, rial, sms_id, sender, card_last4="", occurred_at=0, tracking="", sms_card_last4="", payer_last4=""):
-    """Deposit notice. The SMS body and the full card number never leave the phone."""
+def vitrin_payment_payload(store_name, rial, sms_id, sender, card_last4="", occurred_at=0, tracking="", sms_card_last4="", payer_last4="",
+                           sms_account_last4=""):
+    """Deposit notice. The SMS body and the full card number never leave the phone.
+
+    `card_last4` is the configured card only when the SMS belongs to exactly one card (else "").
+    `sms_account_last4` is the 4-digit group printed in the SMS that identifies the destination."""
     rial = int(rial)
     payload = {
         "event": "payment",
@@ -1207,9 +1221,67 @@ def vitrin_payment_payload(store_name, rial, sms_id, sender, card_last4="", occu
         payload["tracking"] = str(tracking)
     if sms_card_last4:
         payload["sms_card_last4"] = str(sms_card_last4)
+    if sms_account_last4:
+        payload["sms_account_last4"] = str(sms_account_last4)
     if payer_last4:
         payload["payer_last4"] = str(payer_last4)
     return payload
+
+
+# ----------------------------------------------------------- transaction status
+
+ST_CONFIRMED = "confirmed"   # the site confirmed the order (ViraCard `paid`, virabot `confirmed`)
+ST_NO_MATCH = "no_match"     # the site stored the deposit but has no matching open order
+ST_REVIEW = "review"         # the site put it in manual review (ViraCard `review`/`ambiguous`)
+ST_SENT = "sent"             # delivered, the site did not say more (unknown reply, duplicate, VP1 only)
+ST_FAILED = "failed"         # not delivered (yet); retried while the SMS is fresh
+ST_EXPIRED = "expired"       # the SMS got older than 30 minutes before delivery succeeded
+
+_RESULT_STATUS = {
+    "paid": ST_CONFIRMED, "confirmed": ST_CONFIRMED,
+    "waiting": ST_NO_MATCH, "stored": ST_NO_MATCH, "no_invoice": ST_NO_MATCH,
+    "review": ST_REVIEW, "ambiguous": ST_REVIEW,
+}
+
+
+def site_result_status(result):
+    """Stats status for a delivered deposit from the `result` word of the site's reply ('' if none)."""
+    return _RESULT_STATUS.get(str(result or "").strip().lower(), ST_SENT)
+
+
+def site_result_detail(status, body):
+    order = (body or {}).get("order_id") or (body or {}).get("id_order") or ""
+    if status == ST_CONFIRMED:
+        return "سفارش %s با این واریز تأیید شد" % order if order else "سفارش با این واریز تأیید شد"
+    if status == ST_NO_MATCH:
+        return "سایت واریز را نگه داشت؛ سفارش منطبقی پیدا نشد"
+    if status == ST_REVIEW:
+        return "برای بررسی دستی در سایت ثبت شد"
+    return "برای سایت ارسال شد"
+
+
+def vitrin_outcome(status, body, error, tries):
+    """What to do with a vitrin deposit after the signed POST.
+
+    Returns (action, stats_status, detail): action is done | retry | auth | poison.
+    A `busy` reply is a retry (the site did not store it); a 2xx reply is final even when no order matched."""
+    if error or status is None:
+        return "retry", ST_FAILED, "سایت جواب نداد"
+    if 200 <= status < 300:
+        result = str((body or {}).get("result") or "").strip().lower() if isinstance(body, dict) else ""
+        if result == "busy":
+            return "retry", ST_FAILED, "سایت مشغول بود"
+        st = site_result_status(result)
+        return "done", st, site_result_detail(st, body)
+    if status in (401, 403):
+        return "auth", ST_FAILED, "توکن رد شد"
+    if status == 400:
+        if tries >= 3:
+            return "poison", ST_FAILED, "سایت واریز را نپذیرفت (۴۰۰)"
+        return "retry", ST_FAILED, "سایت واریز را نپذیرفت (۴۰۰)"
+    if status == 429:
+        return "retry", ST_FAILED, "سایت درخواست را محدود کرد"
+    return "retry", ST_FAILED, "خطای سایت (%s)" % status
 
 
 def virapay_sign(token, timestamp, event_id, body):
@@ -1372,23 +1444,98 @@ def extract_sms_tracking(text):
 
 
 def extract_card_last4s(text):
-    """Last four digits of card numbers printed in an SMS. Amounts are ignored."""
-    norm = _normalize(text or "")
-    found = []
+    """Last four digits of card / account numbers printed in an SMS, in SMS order. Amounts are ignored.
 
-    def add(value):
-        if value and value not in found:
-            found.append(value)
+    Forms: 16 plain digits, `6037****1234`, `6037 **** 1234`, `4047…2001`, `4047..2001`,
+    `4047xx2001`, `4047xxxxxxxxxx2001`."""
+    norm = _normalize(text or "")
+    hits = []
 
     for match in re.finditer(r"(?<![\d*])((?:\d{4}[\s\-]*){3}\d{4})(?!\d)", norm):
         digits = re.sub(r"\D", "", match.group(1))
         if len(digits) == 16:
-            add(digits[-4:])
+            hits.append((match.start(), digits[-4:]))
     for match in re.finditer(r"(?<!\d)(\d{4})(?:[\s\-]*\*){2,}[\s\-]*(\d{4})(?!\d)", norm):
-        add(match.group(2))
+        hits.append((match.start(), match.group(2)))
     for match in re.finditer(r"(?<!\d)(\d{4})\*+(\d{4})(?!\d)", norm):
-        add(match.group(2))
+        hits.append((match.start(), match.group(2)))
+    for match in _CARD_MASK_RE.finditer(norm):
+        hits.append((match.start(), match.group(2)))
+    found = []
+    for _pos, value in sorted(hits, key=lambda item: item[0]):
+        if value not in found:
+            found.append(value)
     return found
+
+
+def _digits4(value):
+    """Last four digits of any card/account text, or ''."""
+    digits = re.sub(r"\D", "", _normalize(str(value or "")))
+    return digits[-4:] if len(digits) >= 4 else ""
+
+
+def card_identifiers(card):
+    """Digits that identify a configured card inside a bank SMS: card last-4 and optional account last-4."""
+    ids = []
+    for value in (card.get("number"), card.get("account_last4")):
+        item = _digits4(value)
+        if item and item not in ids:
+            ids.append(item)
+    return ids
+
+
+def attribute_sms_card(printed, cards):
+    """Which configured card (of one SMS sender) a deposit SMS belongs to. Never guesses.
+
+    `printed` = last-4 groups printed in the SMS (SMS order); `cards` = the shop's cards for that sender.
+    Returns a dict:
+      card               the attributed card or None
+      match              "digits" | "sender" | "ambiguous" | "none"
+      dest_last4         printed digits that identify the destination ("" when unknown); used for VP1
+      card_last4         last-4 of the attributed card's own number ("" when ambiguous or no number)
+      sms_card_last4     dest digits when they equal that card's own number
+      sms_account_last4  dest digits printed in the SMS (card or account digits)
+      payer_last4        another printed group that is not ours (only when the destination is known)
+    """
+    items = []
+    for item in printed or []:
+        if item and item not in items:
+            items.append(item)
+    ids_of = [card_identifiers(card) for card in cards]
+    hits = {}
+    for digits in items:
+        for index, ids in enumerate(ids_of):
+            if digits in ids:
+                hits.setdefault(index, digits)
+    out = {"card": None, "match": "none", "dest_last4": "", "card_last4": "", "sms_card_last4": "",
+           "sms_account_last4": "", "payer_last4": ""}
+    if len(hits) == 1:
+        index, digits = next(iter(hits.items()))
+        out["card"] = cards[index]
+        out["match"] = "digits"
+        out["dest_last4"] = digits
+        mine = {x for ids in ids_of for x in ids}
+        for item in items:
+            if item != digits and item not in mine:
+                out["payer_last4"] = item
+                break
+    elif len(hits) > 1:
+        out["match"] = "ambiguous"
+        return out
+    else:
+        if len(cards) == 1:
+            out["card"] = cards[0]
+            out["match"] = "sender"
+        if len(items) == 1:
+            out["dest_last4"] = items[0]
+    card = out["card"]
+    own = _digits4(card.get("number")) if card else ""
+    out["card_last4"] = own
+    out["sms_account_last4"] = out["dest_last4"]
+    out["sms_card_last4"] = out["dest_last4"] if own and out["dest_last4"] == own else ""
+    if not out["dest_last4"] and own:
+        out["dest_last4"] = own
+    return out
 
 
 def classify_sms_cards(last4s, dest_last4):
@@ -1670,6 +1817,7 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
             if number and sender:
                 cards.append({
                     "number": number,
+                    "account_last4": _digits4(c.get("account_last4")) if len(re.sub(r"\D", "", _normalize(str(c.get("account_last4") or "")))) == 4 else "",
                     "sender": sender,
                     "rule": build_rule(c.get("sample", "")),
                 })
@@ -2392,57 +2540,110 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
         digits = "".join(ch for ch in (number or "") if ch.isdigit())
         return digits[-4:] if len(digits) >= 4 else ""
 
+    _stat_failed = []
+
+    def _stat(shop, status, rial, sms_id, card="", bank="", detail=""):
+        """One transaction row per SMS id: created on the first result, updated on every later one."""
+        try:
+            activity.recordTransactionStatus(
+                shop_stats_key(shop), card or "", int(rial), str(sms_id or ""), status,
+                "ویترین" if shop.get("kind") == "vitrin" else "ربات", bank or "", "", detail or "",
+            )
+        except Exception as exc:
+            if not _stat_failed:
+                _stat_failed.append(1)
+                activity.appendLog("⚠️ ثبت آمار تراکنش ناموفق بود: %s" % exc)
+
+    def _by_sender(shop):
+        groups = {}
+        for card in shop["cards"]:
+            groups.setdefault((card.get("sender") or "").strip().lower(), []).append(card)
+        return groups
+
     async def _vitrin_sms():
         """Push a matched deposit as soon as the SMS arrives. Do not wait 3 minutes."""
         tries = {}
+        pending = {}  # (shop id, sms id) -> what to show if the SMS gets too old before delivery
         while not _stop_requested:
             for shop in shops:
                 if shop.get("kind") != "vitrin" or _stop_requested or _uses_pipeline(shop):
                     continue
-                for card in shop["cards"]:
-                    deposits = fresh_deposits(activity, card.get("sender"), card.get("rule"))
-                    if not deposits:
-                        continue
+                # Cards of one bank share the SMS sender: read each SMS once per sender, then pick the card by digits.
+                for _sender_key, cards_same in _by_sender(shop).items():
+                    seen = set()
+                    deposits = []
+                    for card in cards_same:
+                        for dep in fresh_deposits(activity, card.get("sender"), card.get("rule")):
+                            if dep.get("sms_id") not in seen:
+                                seen.add(dep.get("sms_id"))
+                                deposits.append(dep)
                     for dep in deposits:
                         if _stop_requested:
                             return
                         sms_id = dep.get("sms_id")
                         rial = dep.get("rial")
-                        dest_last4 = _card_last4(card.get("number"))
-                        sms_last4, payer_last4 = classify_sms_cards(dep.get("card_last4s"), dest_last4)
+                        sender_name = cards_same[0].get("sender") or ""
+                        pick = attribute_sms_card(dep.get("card_last4s"), cards_same)
+                        card = pick["card"] or {}
+                        stat_card = card.get("number") or pick["card_last4"] or pick["dest_last4"]
                         payload = vitrin_payment_payload(
                             shop.get("name") or "",
                             rial,
                             sms_id,
-                            card.get("sender") or "",
-                            dest_last4,
+                            sender_name,
+                            pick["card_last4"],
                             dep.get("occurred_at") or 0,
                             dep.get("tracking") or "",
-                            sms_last4,
-                            payer_last4,
+                            pick["sms_card_last4"],
+                            pick["payer_last4"],
+                            pick["sms_account_last4"],
                         )
-                        status, error = await asyncio.to_thread(
-                            post_signed_json,
+                        status, resp, error = await asyncio.to_thread(
+                            post_signed_json_body,
                             shop.get("api_url") or "",
                             shop.get("api_token") or "",
                             payload,
                         )
-                        health = classify_http_health(status, error)
-                        if health == "connected":
+                        tkey = (shop["id"], sms_id)
+                        n = tries.get(tkey, 0) + 1
+                        action, st, detail = vitrin_outcome(status, resp, error, n)
+                        if action in ("done", "poison"):
                             consume_sms(work_dir, sms_id)
-                            tries.pop(shop["id"], None)
-                            activity.appendLog("🟢 %s: واریز %s ریال به سایت ارسال شد" % (shop["label"], f"{int(rial):,}"))
-                            activity.recordTransaction(
-                                shop_stats_key(shop), card.get("number") or _card_last4(card.get("number")), int(rial), True
-                            )
+                            tries.pop(tkey, None)
+                            pending.pop(tkey, None)
+                            if action == "poison":
+                                activity.appendLog("⚠️ %s: سایت واریز %s ریال را سه بار نپذیرفت؛ کنار گذاشته شد" % (shop["label"], f"{int(rial):,}"))
+                            elif st == ST_CONFIRMED:
+                                activity.appendLog("✅ %s: واریز %s ریال به سایت رسید و سفارش تأیید شد" % (shop["label"], f"{int(rial):,}"))
+                            elif st == ST_NO_MATCH:
+                                activity.appendLog("ℹ️ %s: واریز %s ریال به سایت رسید ولی سفارش منطبقی نبود؛ سایت آن را نگه داشت" % (shop["label"], f"{int(rial):,}"))
+                            elif st == ST_REVIEW:
+                                activity.appendLog("🟡 %s: واریز %s ریال به سایت رسید و برای بررسی دستی ثبت شد" % (shop["label"], f"{int(rial):,}"))
+                            else:
+                                activity.appendLog("🟢 %s: واریز %s ریال به سایت ارسال شد" % (shop["label"], f"{int(rial):,}"))
+                            _stat(shop, st, rial, sms_id, stat_card, sender_name, detail)
                             continue
-                        n = tries.get(shop["id"], 0) + 1
-                        tries[shop["id"]] = n
-                        if health == "auth":
+                        tries[tkey] = n
+                        pending.setdefault(tkey, {
+                            "rial": int(rial), "card": stat_card, "bank": sender_name,
+                            "at": int(dep.get("occurred_at") or 0) or int(time.time()),
+                        })
+                        if action == "auth":
                             activity.appendLog("❌ %s: توکن رد شد (تلاش %d)؛ پیامک مصرف نشد. این خطای فیلترشکن نیست." % (shop["label"], n))
+                        elif detail == "سایت مشغول بود":
+                            activity.appendLog("⏳ %s: سایت مشغول بود (تلاش %d)؛ پیامک نگه داشته شد تا دوباره ارسال شود." % (shop["label"], n))
                         else:
                             activity.appendLog("⚠️ %s: سایت جواب نداد (تلاش %d)؛ پیامک نگه داشته شد تا دوباره ارسال شود." % (shop["label"], n))
+                        _stat(shop, ST_FAILED, rial, sms_id, stat_card, sender_name, "%s (تلاش %d)" % (detail, n))
                         break
+                # An SMS older than 30 minutes is no longer sent (the same rule as the SMS reader): say so once.
+                for tkey, info in list(pending.items()):
+                    if tkey[0] == shop["id"] and time.time() - info["at"] > dr.MAX_AGE_SECONDS:
+                        pending.pop(tkey, None)
+                        tries.pop(tkey, None)
+                        consume_sms(work_dir, tkey[1])
+                        activity.appendLog("⌛ %s: واریز %s ریال تا ۳۰ دقیقه به سایت نرسید و دیگر ارسال نمی‌شود" % (shop["label"], f"{info['rial']:,}"))
+                        _stat(shop, ST_EXPIRED, info["rial"], tkey[1], info["card"], info["bank"], "پیامک بیش از ۳۰ دقیقه مانده بود")
             await wait_for_work(VITRIN_SMS_SECONDS)
 
     async def _api_watch():
@@ -2536,10 +2737,7 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
 
     def _collect_deposits(shop, now):
         dest = shop["dest"]
-        by_sender = {}
-        for card in shop["cards"]:
-            by_sender.setdefault((card.get("sender") or "").strip().lower(), []).append(card)
-        for sender_key, cards_same in by_sender.items():
+        for sender_key, cards_same in _by_sender(shop).items():
             card = cards_same[0]
             numbers = [c.get("number") or "" for c in cards_same if c.get("number")]
             for dep in safe_fresh_deposits(activity, card.get("sender"), card.get("rule")):
@@ -2548,10 +2746,9 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
                     consume_sms(work_dir, dep["sms_id"])
                     activity.appendLog("⚠️ %s: پیامک واریز با زمان نامعتبر (%s) کنار گذاشته شد" % (shop["label"], problem))
                     continue
-                configured = list(numbers)
-                dest_l4 = dr.pick_dest_last4(dep.get("card_last4s"), configured)
-                dep["dest_last4"] = dest_l4
-                dep["payer_last4"] = dr.payer_last4(dep.get("card_last4s"), dest_l4, configured)
+                pick = attribute_sms_card(dep.get("card_last4s"), cards_same)
+                dep["dest_last4"] = pick["dest_last4"]
+                dep["payer_last4"] = pick["payer_last4"]
                 dep["bank"] = dr.bank_code(card.get("sender"), numbers[0] if numbers else "")
                 dep["sender"] = card.get("sender") or ""
                 key = dr.vp1.dedup_key(dest["store"], int(dep["rial"]), int(dep["ts"]))
@@ -2562,9 +2759,9 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
                     continue
                 row = outbox.add(shop["id"], dest, dep, now)
                 if row is not None:
-                    row["card_last4"] = _card_last4(card.get("number")) if len(numbers) == 1 else ""
-                    sms_l4, _payer = classify_sms_cards(dep.get("card_last4s"), row["card_last4"])
-                    row["sms_card_last4"] = sms_l4
+                    row["card_last4"] = pick["card_last4"]
+                    row["sms_card_last4"] = pick["sms_card_last4"]
+                    row["sms_account_last4"] = pick["sms_account_last4"]
                     row["label"] = shop["label"]
                     activity.appendLog("📥 %s: واریز %s ریال در صف ارسال قرار گرفت" % (shop["label"], f"{int(dep['rial']):,}"))
 
@@ -2591,7 +2788,9 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
             if dr.ts_problem(row.get("ts"), now) == "stale":
                 row["state"] = "expired"
                 consume_sms(work_dir, row.get("sms_id"))
-                activity.appendLog("⌛ %s: واریز %s ریال بیش از یک روز ارسال نشد و از صف خارج شد" % (shop["label"], f"{row['rial']:,}"))
+                activity.appendLog("⌛ %s: واریز %s ریال بیش از ۳۰ دقیقه ارسال نشد و از صف خارج شد" % (shop["label"], f"{row['rial']:,}"))
+                _stat(shop, ST_EXPIRED, row["rial"], row.get("sms_id"), row.get("card_last4") or row.get("dest_last4") or "",
+                      row.get("sender") or "", "پیامک بیش از ۳۰ دقیقه مانده بود")
                 continue
             if not _uses_pipeline(shop):
                 continue
@@ -2602,17 +2801,29 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
                         row.get("card_last4") or "", row["ts"], row.get("tracking") or "",
                         row.get("sms_card_last4") or "", row.get("payer_last4") or "",
                     )
-                    status, error = await asyncio.to_thread(post_signed_json, dest["api"], dest["token"], payload)
-                    health = classify_http_health(status, error)
+                    status, resp, error = await asyncio.to_thread(post_signed_json_body, dest["api"], dest["token"], payload)
                     row["https_tries"] = row.get("https_tries", 0) + 1
-                    if health == "connected":
+                    act, st, detail = vitrin_outcome(status, resp, error, row["https_tries"])
+                    stat_card = row.get("card_last4") or row.get("dest_last4") or ""
+                    if act == "done":
                         row["https"] = "done"
-                    elif health == "auth":
-                        row["next_https"] = now + 180
-                        activity.appendLog("❌ %s: توکن رد شد (تلاش %d)؛ پیامک مصرف نشد. این خطای فیلترشکن نیست." % (shop["label"], row["https_tries"]))
+                        row["site_status"] = st
+                        row["site_detail"] = detail
+                    elif act == "poison":
+                        row["state"] = "poison"
+                        consume_sms(work_dir, row.get("sms_id"))
+                        activity.appendLog("⚠️ %s: سایت این واریز را سه بار نپذیرفت؛ از صف خارج شد" % shop["label"])
+                        _stat(shop, ST_FAILED, row["rial"], row.get("sms_id"), stat_card, row.get("sender") or "", detail)
                     else:
-                        row["next_https"] = now + dr.backoff(row["https_tries"])
-                        activity.appendLog("⚠️ %s: سایت جواب نداد (تلاش %d)؛ پیامک نگه داشته شد تا دوباره ارسال شود." % (shop["label"], row["https_tries"]))
+                        if act == "auth":
+                            row["next_https"] = now + 180
+                            activity.appendLog("❌ %s: توکن رد شد (تلاش %d)؛ پیامک مصرف نشد. این خطای فیلترشکن نیست." % (shop["label"], row["https_tries"]))
+                        else:
+                            row["next_https"] = now + dr.backoff(row["https_tries"])
+                            activity.appendLog("⚠️ %s: %s (تلاش %d)؛ پیامک نگه داشته شد تا دوباره ارسال شود." % (
+                                shop["label"], "سایت مشغول بود" if detail == "سایت مشغول بود" else "سایت جواب نداد", row["https_tries"]))
+                        _stat(shop, ST_FAILED, row["rial"], row.get("sms_id"), stat_card, row.get("sender") or "",
+                              "%s (تلاش %d)" % (detail, row["https_tries"]))
                 elif action == "https":
                     hint = row.get("id_order") or _pick_hint(shop, row["rial"], now)
                     if hint:
@@ -2625,6 +2836,8 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
                     if outcome == "done":
                         row["https"] = "done"
                         result = (resp or {}).get("result") or ""
+                        row["site_status"] = site_result_status(result)
+                        row["site_detail"] = site_result_detail(row["site_status"], resp)
                         if result == "confirmed":
                             activity.appendLog("✅ %s: سفارش %s با واریز %s ریال خودکار تأیید شد" % (
                                 shop["label"], (resp or {}).get("id_order") or "", f"{row['rial']:,}"))
@@ -2641,9 +2854,13 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
                         consume_sms(work_dir, row.get("sms_id"))
                         activity.appendLog("⚠️ %s: سرور این واریز را سه بار نپذیرفت (%s)؛ از صف خارج شد" % (
                             shop["label"], (resp or {}).get("error") or status))
+                        _stat(shop, ST_FAILED, row["rial"], row.get("sms_id"), row.get("card_last4") or row.get("dest_last4") or "",
+                              row.get("sender") or "", "سرور واریز را نپذیرفت")
                     else:
                         row["next_https"] = now + wait
                         activity.appendLog("⚠️ %s: ارسال تأیید واریز ناموفق بود (تلاش %d)؛ دوباره تلاش می‌شود." % (shop["label"], row["https_tries"]))
+                        _stat(shop, ST_FAILED, row["rial"], row.get("sms_id"), row.get("card_last4") or row.get("dest_last4") or "",
+                              row.get("sender") or "", "ارسال ناموفق بود (تلاش %d)" % row["https_tries"])
                 elif action == "vp1":
                     allowed, why = outbox.vp1_allowed(row["key"], now, vp1_per_day)
                     if not allowed:
@@ -2677,7 +2894,9 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
             if dr.row_finished(row, dest, _caps_of(shop)):
                 row["state"] = "done"
                 consume_sms(work_dir, row.get("sms_id"))
-                activity.recordTransaction(shop["label"], row.get("dest_last4") or "", int(row["rial"]), True)
+                final = row.get("site_status") or ST_SENT
+                _stat(shop, final, row["rial"], row.get("sms_id"), row.get("card_last4") or row.get("dest_last4") or "",
+                      row.get("sender") or "", row.get("site_detail") or site_result_detail(final, None))
             outbox.save()
 
     async def _deposit_pipeline():
