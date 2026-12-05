@@ -80,7 +80,7 @@ object Store {
                 cardsArr.put(
                     JSONObject().put("number", it.number).put("holder", it.holder)
                         .put("sample", it.sampleSms).put("sender", it.sender)
-                        .put("account_last4", it.accountLast4)
+                        .put("account_number", it.accountNumber)
                         .put("bank_override", it.bankOverride)
                 )
             }

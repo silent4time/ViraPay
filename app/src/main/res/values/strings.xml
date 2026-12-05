@@ -229,12 +229,12 @@
     <string name="tx_delete">حذف</string>
     <string name="tx_delete_title">حذف تراکنش</string>
     <string name="tx_delete_message">این ردیف فقط از آمار برنامه پاک می‌شود. به سفارش یا واریز در سایت دست نمی‌زند. ادامه می‌دهید؟</string>
-    <string name="card_account_hint">۴ رقم آخر شمارهٔ حساب (اختیاری)</string>
-    <string name="card_account_helper">اگر پیامک بانک به‌جای شمارهٔ کارت، شمارهٔ حساب را چاپ می‌کند (مثل بانک مهر ایران)، چهار رقم آخر همان شماره را بنویسید</string>
+    <string name="card_account_hint">شمارهٔ حساب (اختیاری)</string>
+    <string name="card_account_helper">اگر پیامک بانک به‌جای شمارهٔ کارت، شمارهٔ حساب را چاپ می‌کند (مثل بانک مهر ایران)، شمارهٔ کامل حساب را بنویسید؛ نقطه، خط تیره، فاصله و ممیز بین رقم‌ها مجاز است</string>
     <string name="card_bank_hint">نام بانک (اختیاری)</string>
     <string name="card_bank_helper">اگر خالی بماند، نام بانک از روی شماره کارت یا سرشمارهٔ پیامک تشخیص داده می‌شود</string>
-    <string name="err_card_account">اگر پر می‌کنید باید دقیقاً ۴ رقم باشد</string>
-    <string name="err_card_account_dup">این چهار رقم برای کارت دیگری از همین بانک و فروشگاه هم ثبت شده است</string>
+    <string name="err_card_account">اگر پر می‌کنید باید شمارهٔ حساب با دست‌کم ۴ رقم باشد؛ فقط رقم و جداکننده (نقطه، خط تیره، فاصله، ممیز) مجاز است</string>
+    <string name="err_card_account_dup">این شمارهٔ حساب برای کارت دیگری از همین بانک و فروشگاه هم ثبت شده است</string>
     <string name="err_card_sample">نمونه پیامک باید مبلغ واریز را شامل شود</string>
     <string name="need_bot_first">ابتدا یک ربات تعریف کنید</string>
     <string name="limit_cards">در نسخه رایگان فقط یک کارت مجاز است</string>

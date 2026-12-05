@@ -126,11 +126,14 @@ object Stats {
 
     /** A row's card is the full number or only its last 4 digits (the SMS digits); compare with the card or its account digits. */
     fun cardMatches(txCard: String, card: Card): Boolean {
-        val t = txCard.filter { it.isDigit() }
+        val t = Digits.only(txCard)
         if (t.isEmpty()) return false
-        if (t == card.number) return true
+        val pan = Digits.only(card.number)
+        if (t == pan) return true
+        val acc = CardDigits.accountDigits(card.accountNumber)
+        if (acc.isNotEmpty() && t == acc) return true
         if (t.length != 4) return false
-        return (card.number.length >= 4 && card.number.endsWith(t)) || (card.accountLast4.isNotEmpty() && card.accountLast4 == t)
+        return (pan.length >= 4 && pan.endsWith(t)) || (acc.length >= 4 && acc.endsWith(t))
     }
 
     private fun sameName(key: String, name: String): Boolean {

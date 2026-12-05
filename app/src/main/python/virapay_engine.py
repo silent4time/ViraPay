@@ -1443,8 +1443,12 @@ def extract_sms_tracking(text):
     return ""
 
 
-def extract_card_last4s(text):
-    """Last four digits of card / account numbers printed in an SMS, in SMS order. Amounts are ignored.
+def extract_printed_groups(text):
+    """Card / account groups printed in an SMS, in SMS order. Amounts are ignored.
+
+    Each item is `{"last4": "2001", "prefix": "4047"}`. `prefix` is the leading
+    digits when the SMS prints a masked form like `4047…2001` or `6037****1234`;
+    it is the first four digits of a plain 16-digit card number. Amounts are ignored.
 
     Forms: 16 plain digits, `6037****1234`, `6037 **** 1234`, `4047…2001`, `4047..2001`,
     `4047xx2001`, `4047xxxxxxxxxx2001`."""
@@ -1454,18 +1458,25 @@ def extract_card_last4s(text):
     for match in re.finditer(r"(?<![\d*])((?:\d{4}[\s\-]*){3}\d{4})(?!\d)", norm):
         digits = re.sub(r"\D", "", match.group(1))
         if len(digits) == 16:
-            hits.append((match.start(), digits[-4:]))
+            hits.append((match.start(), digits[-4:], digits[:4]))
     for match in re.finditer(r"(?<!\d)(\d{4})(?:[\s\-]*\*){2,}[\s\-]*(\d{4})(?!\d)", norm):
-        hits.append((match.start(), match.group(2)))
+        hits.append((match.start(), match.group(2), match.group(1)))
     for match in re.finditer(r"(?<!\d)(\d{4})\*+(\d{4})(?!\d)", norm):
-        hits.append((match.start(), match.group(2)))
+        hits.append((match.start(), match.group(2), match.group(1)))
     for match in _CARD_MASK_RE.finditer(norm):
-        hits.append((match.start(), match.group(2)))
+        hits.append((match.start(), match.group(2), match.group(1)))
     found = []
-    for _pos, value in sorted(hits, key=lambda item: item[0]):
-        if value not in found:
-            found.append(value)
+    seen = set()
+    for _pos, last4, prefix in sorted(hits, key=lambda item: item[0]):
+        if last4 not in seen:
+            seen.add(last4)
+            found.append({"last4": last4, "prefix": prefix or ""})
     return found
+
+
+def extract_card_last4s(text):
+    """Last four digits of card / account numbers printed in an SMS, in SMS order."""
+    return [g["last4"] for g in extract_printed_groups(text)]
 
 
 def _digits4(value):
@@ -1474,20 +1485,75 @@ def _digits4(value):
     return digits[-4:] if len(digits) >= 4 else ""
 
 
+def _account_digits(card):
+    """Normalized digits of the configured account (full number or legacy last-4)."""
+    raw = card.get("account_number")
+    if raw is None or str(raw).strip() == "":
+        raw = card.get("account_last4") or ""
+    return re.sub(r"\D", "", _normalize(str(raw)))
+
+
 def card_identifiers(card):
     """Digits that identify a configured card inside a bank SMS: card last-4 and optional account last-4."""
     ids = []
-    for value in (card.get("number"), card.get("account_last4")):
-        item = _digits4(value)
-        if item and item not in ids:
+    item = _digits4(card.get("number"))
+    if item:
+        ids.append(item)
+    acc = _account_digits(card)
+    if len(acc) >= 4:
+        item = acc[-4:]
+        if item not in ids:
             ids.append(item)
     return ids
+
+
+def _printed_items(printed):
+    """Normalize printed groups to dicts with last4 and optional prefix.
+
+    Accepts last-4 strings (existing callers), dicts from extract_printed_groups,
+    or (prefix, last4) tuples.
+    """
+    out = []
+    seen = set()
+    for item in printed or []:
+        if isinstance(item, dict):
+            last4 = str(item.get("last4") or "")
+            prefix = str(item.get("prefix") or "")
+        elif isinstance(item, (tuple, list)) and len(item) >= 2 and not isinstance(item, (str, bytes)):
+            prefix, last4 = str(item[0] or ""), str(item[1] or "")
+        else:
+            last4, prefix = str(item or ""), ""
+        if last4 and last4 not in seen:
+            seen.add(last4)
+            out.append({"last4": last4, "prefix": prefix})
+    return out
+
+
+def _printed_matches_card(group, card):
+    """Last-4 equality, plus prefix vs start of the stored number when that number is long enough."""
+    last4 = group["last4"]
+    prefix = group.get("prefix") or ""
+    candidates = []
+    pan = re.sub(r"\D", "", _normalize(card.get("number") or ""))
+    acc = _account_digits(card)
+    if len(pan) >= 4:
+        candidates.append(pan)
+    if len(acc) >= 4:
+        candidates.append(acc)
+    for cand in candidates:
+        if cand[-4:] != last4:
+            continue
+        # A migrated last-4 ("2001") cannot be required to start with "4047".
+        if prefix and len(cand) >= len(prefix) + 4 and not cand.startswith(prefix):
+            continue
+        return True
+    return False
 
 
 def attribute_sms_card(printed, cards):
     """Which configured card (of one SMS sender) a deposit SMS belongs to. Never guesses.
 
-    `printed` = last-4 groups printed in the SMS (SMS order); `cards` = the shop's cards for that sender.
+    `printed` = last-4 strings or `{last4, prefix}` groups in SMS order; `cards` = that sender's cards.
     Returns a dict:
       card               the attributed card or None
       match              "digits" | "sender" | "ambiguous" | "none"
@@ -1497,16 +1563,14 @@ def attribute_sms_card(printed, cards):
       sms_account_last4  dest digits printed in the SMS (card or account digits)
       payer_last4        another printed group that is not ours (only when the destination is known)
     """
-    items = []
-    for item in printed or []:
-        if item and item not in items:
-            items.append(item)
+    groups = _printed_items(printed)
+    items = [g["last4"] for g in groups]
     ids_of = [card_identifiers(card) for card in cards]
     hits = {}
-    for digits in items:
-        for index, ids in enumerate(ids_of):
-            if digits in ids:
-                hits.setdefault(index, digits)
+    for group in groups:
+        for index, card in enumerate(cards):
+            if _printed_matches_card(group, card):
+                hits.setdefault(index, group["last4"])
     out = {"card": None, "match": "none", "dest_last4": "", "card_last4": "", "sms_card_last4": "",
            "sms_account_last4": "", "payer_last4": ""}
     if len(hits) == 1:
@@ -1591,6 +1655,7 @@ def fresh_deposits(activity, sender, rule, now_ms=None):
                 "occurred_at": int(int(date_ms) / 1000) if date_ms else 0,
                 "tracking": extract_sms_tracking(body),
                 "card_last4s": extract_card_last4s(body),
+                "printed": extract_printed_groups(body),
             })
     return found
 
@@ -1627,6 +1692,7 @@ def safe_fresh_deposits(activity, sender, rule, now_ms=None):
                 "ts": int(int(date_ms) / 1000) if date_ms else 0,
                 "tracking": extract_sms_tracking(body),
                 "card_last4s": extract_card_last4s(body),
+                "printed": extract_printed_groups(body),
                 "sender": who,
             })
     return found
@@ -1815,9 +1881,15 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
             number = (c.get("number") or "").strip()
             sender = (c.get("sender") or "").strip()
             if number and sender:
+                raw_account = c.get("account_number")
+                if raw_account is None or str(raw_account).strip() == "":
+                    raw_account = c.get("account_last4") or ""
+                raw_account = str(raw_account).strip()
+                acc_digits = re.sub(r"\D", "", _normalize(raw_account))
                 cards.append({
                     "number": number,
-                    "account_last4": _digits4(c.get("account_last4")) if len(re.sub(r"\D", "", _normalize(str(c.get("account_last4") or "")))) == 4 else "",
+                    "account_number": raw_account,
+                    "account_last4": acc_digits[-4:] if len(acc_digits) >= 4 else "",
                     "sender": sender,
                     "bank_override": (c.get("bank_override") or "").strip(),
                     "rule": build_rule(c.get("sample", "")),
@@ -2584,7 +2656,7 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
                         sms_id = dep.get("sms_id")
                         rial = dep.get("rial")
                         sender_name = cards_same[0].get("sender") or ""
-                        pick = attribute_sms_card(dep.get("card_last4s"), cards_same)
+                        pick = attribute_sms_card(dep.get("printed") or dep.get("card_last4s"), cards_same)
                         card = pick["card"] or {}
                         stat_card = card.get("number") or pick["card_last4"] or pick["dest_last4"]
                         payload = vitrin_payment_payload(
@@ -2747,7 +2819,7 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
                     consume_sms(work_dir, dep["sms_id"])
                     activity.appendLog("⚠️ %s: پیامک واریز با زمان نامعتبر (%s) کنار گذاشته شد" % (shop["label"], problem))
                     continue
-                pick = attribute_sms_card(dep.get("card_last4s"), cards_same)
+                pick = attribute_sms_card(dep.get("printed") or dep.get("card_last4s"), cards_same)
                 dep["dest_last4"] = pick["dest_last4"]
                 dep["payer_last4"] = pick["payer_last4"]
                 dep["bank"] = dr.bank_code(card.get("sender"), numbers[0] if numbers else "", card.get("bank_override") or "")

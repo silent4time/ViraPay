@@ -101,7 +101,7 @@ class CardsActivity : BaseActivity() {
         spBot.adapter = fontAdapter(names)
         if (existing != null) {
             etNumber.setText(existing.number)
-            etAccount.setText(existing.accountLast4)
+            etAccount.setText(existing.accountNumber)
             etHolder.setText(existing.holder)
             etSender.setText(existing.sender)
             etSample.setText(existing.sampleSms)
@@ -120,8 +120,9 @@ class CardsActivity : BaseActivity() {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 listOf(tilNumber, tilAccount, tilHolder, tilSender, tilSample).forEach { it.error = null }
 
-                val number = Digits.normalize(etNumber.text?.toString().orEmpty()).filter { it in '0'..'9' }
-                val account = Digits.normalize(etAccount.text?.toString().orEmpty()).filter { it in '0'..'9' }
+                val number = Digits.only(etNumber.text?.toString().orEmpty())
+                val accountRaw = etAccount.text?.toString().orEmpty().trim()
+                val account = CardDigits.accountDigits(accountRaw)
                 val holder = etHolder.text?.toString().orEmpty().trim()
                 val sender = etSender.text?.toString().orEmpty().trim()
                 val sample = etSample.text?.toString().orEmpty().trim()
@@ -135,10 +136,10 @@ class CardsActivity : BaseActivity() {
                     tilNumber.error = getString(R.string.err_card_duplicate); ok = false
                 }
                 val botForAccount = bots.getOrNull(spBot.selectedItemPosition)
-                if (account.isNotEmpty() && account.length != 4) {
+                if (accountRaw.isNotEmpty() && (!CardDigits.isAccountFormat(accountRaw) || account.length < 4)) {
                     tilAccount.error = getString(R.string.err_card_account); ok = false
                 } else if (account.isNotEmpty() && botForAccount != null &&
-                    CardDigits.conflicts(Store.cards(this).filter { it.id != existing?.id }, botForAccount.id, sender, account)
+                    CardDigits.conflicts(Store.cards(this).filter { it.id != existing?.id }, botForAccount.id, sender, accountRaw)
                 ) {
                     tilAccount.error = getString(R.string.err_card_account_dup); ok = false
                 }
@@ -157,7 +158,7 @@ class CardsActivity : BaseActivity() {
                 }
                 if (!ok || bot == null) return@setOnClickListener
 
-                Store.upsertCard(this, Card(existing?.id ?: Card.newId(), number, holder, sample, sender, bot.id, account, bankOverride))
+                Store.upsertCard(this, Card(existing?.id ?: Card.newId(), number, holder, sample, sender, bot.id, accountRaw, bankOverride))
                 dialog.dismiss()
                 render()
             }

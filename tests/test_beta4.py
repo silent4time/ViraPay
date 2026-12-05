@@ -280,6 +280,34 @@ class VitrinLoop(unittest.TestCase):
         self.assertEqual({r[3] for r in act.rows}, {"46"})
         self.assertTrue([m for m in act.logs if "ارسال نمی‌شود" in m])
 
+    def test_dotted_account_and_prefix_pick_the_right_card(self):
+        self.reply_with((200, {"ok": True, "result": "paid", "order_id": 1}, None))
+        act = FakeActivity([now_sms("71", self.MEHR)])
+        cards = [
+            {"number": "6037990000001111", "account_number": "5058.999.0002001", "sender": "Mehr",
+             "sample": "+1,000"},
+            {"number": "6037990000003333", "account_number": "4047.123.0002001", "sender": "Mehr",
+             "sample": "+1,000"},
+        ]
+        run_loop(act, self.cfg(cards))
+        self.assertEqual(len(self.posts), 1)
+        p = self.posts[0]
+        self.assertEqual((p["card_last4"], p["sms_account_last4"], p["rial"]), ("3333", "2001", 500000))
+        self.assertNotIn("40471230002001", str(p))
+        self.assertNotIn("account_number", p)
+        self.assertEqual(act.rows[0][1], "6037990000003333")
+
+    def test_legacy_account_last4_still_picks_the_card_in_the_loop(self):
+        self.reply_with((200, {"ok": True, "result": "paid", "order_id": 1}, None))
+        act = FakeActivity([now_sms("72", self.MEHR)])
+        cards = [
+            {"number": "6037990000001111", "sender": "Mehr", "sample": "+1,000"},
+            {"number": "6037990000003333", "account_last4": "2001", "sender": "Mehr", "sample": "+1,000"},
+        ]
+        run_loop(act, self.cfg(cards))
+        self.assertEqual((self.posts[0]["card_last4"], self.posts[0]["sms_account_last4"]), ("3333", "2001"))
+        self.assertEqual(act.rows[0][1], "6037990000003333")
+
     def test_account_digits_pick_the_right_card_in_the_payload(self):
         self.reply_with((200, {"ok": True, "result": "paid", "order_id": 1}, None))
         act = FakeActivity([now_sms("47", self.MEHR)])
@@ -315,6 +343,73 @@ class VitrinLoop(unittest.TestCase):
         run_loop(act, self.cfg(self.mehr_cards()), seconds=1.0)
         self.assertEqual(self.posts, [])
         self.assertEqual(act.rows, [])
+
+
+
+
+class FullAccount(unittest.TestCase):
+    def test_printed_groups_include_prefix(self):
+        for form in MEHR_FORMS:
+            with self.subTest(form):
+                groups = e.extract_printed_groups("حساب %s\n500,000+" % form)
+                self.assertEqual(len(groups), 1)
+                self.assertEqual(groups[0]["last4"], "2001")
+                self.assertEqual(groups[0]["prefix"], "4047")
+        self.assertEqual(e.extract_card_last4s("4047…2001"), ["2001"])
+
+    def test_dotted_account_number_matches_last_four(self):
+        c = {"number": "6063731313090012", "account_number": "4047.123.0002001", "sender": "mehr"}
+        self.assertEqual(e.card_identifiers(c), ["0012", "2001"])
+        r = e.attribute_sms_card(["2001"], [c])
+        self.assertIs(r["card"], c)
+        self.assertEqual((r["card_last4"], r["sms_account_last4"], r["dest_last4"]), ("0012", "2001", "2001"))
+
+    def test_persian_and_separator_forms_normalize(self):
+        dotted = {"number": "6063731313090012", "account_number": "۴۰۴۷.۱۲۳.۰۰۰۲۰۰۱", "sender": "mehr"}
+        dashed = {"number": "6063731313090012", "account_number": "4047-123-0002001", "sender": "mehr"}
+        self.assertEqual(e._account_digits(dotted), "40471230002001")
+        self.assertEqual(e._account_digits(dashed), "40471230002001")
+        self.assertEqual(e.attribute_sms_card(["2001"], [dotted])["card"], dotted)
+
+    def test_legacy_account_last4_still_matches(self):
+        legacy = {"number": "6063731313090012", "account_last4": "2001", "sender": "mehr"}
+        r = e.attribute_sms_card(["2001"], [legacy])
+        self.assertIs(r["card"], legacy)
+        # prefix in the SMS is not required of a last-4-only stored account
+        r = e.attribute_sms_card([{"last4": "2001", "prefix": "4047"}], [legacy])
+        self.assertIs(r["card"], legacy)
+        self.assertEqual(r["sms_account_last4"], "2001")
+
+    def test_prefix_disambiguates_same_last_four(self):
+        a = {"number": "6063731313090012", "account_number": "4047.123.0002001", "sender": "mehr"}
+        b = {"number": "6063730000003333", "account_number": "5058.999.0002001", "sender": "mehr"}
+        r = e.attribute_sms_card([{"last4": "2001", "prefix": "4047"}], [a, b])
+        self.assertIs(r["card"], a)
+        self.assertEqual((r["match"], r["sms_account_last4"], r["card_last4"]), ("digits", "2001", "0012"))
+        r = e.attribute_sms_card([{"last4": "2001", "prefix": "5058"}], [a, b])
+        self.assertIs(r["card"], b)
+        # last-4 only, no prefix: still ambiguous
+        r = e.attribute_sms_card(["2001"], [a, b])
+        self.assertEqual(r["match"], "ambiguous")
+        self.assertIsNone(r["card"])
+
+    def test_payload_does_not_include_full_account(self):
+        p = e.vitrin_payment_payload("shop", 500000, "77", "mehr", "0012", 1700000000, "T1", "", "9999", "2001")
+        self.assertEqual((p["card_last4"], p["sms_account_last4"], p["payer_last4"]), ("0012", "2001", "9999"))
+        joined = " ".join(str(v) for v in p.values())
+        self.assertNotIn("4047", joined)
+        self.assertNotIn("account_number", p)
+        self.assertNotIn("sms_account_number", p)
+
+    def test_loop_uses_full_account_and_keeps_wire_last4(self):
+        # local copy of Outcomes helpers would be heavy; attribute + identifiers cover matching.
+        # A dotted account still yields sms_account_last4 = printed last-4, never the full number.
+        a = {"number": "6037990000003333", "account_number": "4047.123.0002001", "sender": "Mehr"}
+        groups = e.extract_printed_groups("4047…2001\n500,000+\n1405/9/14-16:03")
+        r = e.attribute_sms_card(groups, [a])
+        self.assertEqual(r["sms_account_last4"], "2001")
+        self.assertEqual(r["card_last4"], "3333")
+        self.assertNotIn("40471230002001", r.values())
 
 
 class PipelineStatuses(unittest.TestCase):
