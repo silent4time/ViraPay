@@ -3,6 +3,7 @@ package ir.virapay.app
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import androidx.activity.result.contract.ActivityResultContracts
 import android.view.LayoutInflater
 import android.view.View
 import android.widget.LinearLayout
@@ -20,6 +21,11 @@ class SettingsActivity : BaseActivity() {
     )
 
     private lateinit var llItems: LinearLayout
+
+    private val batterySettingsLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+            BatteryGuard.onReturned(this) { render() }
+        }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -62,7 +68,7 @@ class SettingsActivity : BaseActivity() {
         )
         items.add(
             Item("🔋", R.string.battery_settings_title, { BatteryGuard.settingsSubtitle(this) }) {
-                BatteryGuard.showExplainAndFix(this)
+                BatteryGuard.showExplainAndFix(this, batterySettingsLauncher)
             }
         )
         items.add(

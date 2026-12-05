@@ -75,6 +75,11 @@ class MainActivity : BaseActivity() {
             if (hasSmsPermission()) launchService() else toast(R.string.sms_permission_needed)
         }
 
+    private val batterySettingsLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+            BatteryGuard.onReturned(this) { refreshBatteryStatus() }
+        }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
@@ -93,7 +98,13 @@ class MainActivity : BaseActivity() {
             scrollLogsToEnd()
         }
         statsSignature = ""
+        refreshBatteryStatus()
         ui.post(ticker)
+    }
+
+    private fun refreshBatteryStatus() {
+        if (!::tvConnBattery.isInitialized) return
+        BatteryGuard.bindStatusViews(tvConnBattery, btnBatteryFix)
     }
 
     override fun onPause() {
@@ -136,8 +147,8 @@ class MainActivity : BaseActivity() {
         btnStart.setOnClickListener { startGateway() }
         btnStop.setOnClickListener { stopGateway() }
         btnSettings.setOnClickListener { startActivity(Intent(this, SettingsActivity::class.java)) }
-        rowBattery.setOnClickListener { BatteryGuard.showExplainAndFix(this) }
-        btnBatteryFix.setOnClickListener { BatteryGuard.showExplainAndFix(this) }
+        rowBattery.setOnClickListener { BatteryGuard.showExplainAndFix(this, batterySettingsLauncher) }
+        btnBatteryFix.setOnClickListener { BatteryGuard.showExplainAndFix(this, batterySettingsLauncher) }
         btnViewTx.setOnClickListener { startActivity(Intent(this, TxDetailsActivity::class.java)) }
         btnClearLogs.setOnClickListener {
             LogBus.clear()
@@ -157,7 +168,7 @@ class MainActivity : BaseActivity() {
         val prefs = getSharedPreferences("ViraPayPrefs", Context.MODE_PRIVATE)
         if (Session.isUnlocked(this)) {
             root.visibility = View.VISIBLE
-            BatteryGuard.maybePromptOnFirstRun(this)
+            BatteryGuard.maybePromptOnFirstRun(this, batterySettingsLauncher)
             return
         }
         root.visibility = View.INVISIBLE
@@ -184,7 +195,7 @@ class MainActivity : BaseActivity() {
                     Session.markUnlocked(this)
                     root.visibility = View.VISIBLE
                     dialog.dismiss()
-                    BatteryGuard.maybePromptOnFirstRun(this)
+                    BatteryGuard.maybePromptOnFirstRun(this, batterySettingsLauncher)
                 } else {
                     input.text?.clear()
                     Session.failedAttempts++
@@ -222,7 +233,7 @@ class MainActivity : BaseActivity() {
                         Session.markUnlocked(this)
                         root.visibility = View.VISIBLE
                         dialog.dismiss()
-                        BatteryGuard.maybePromptOnFirstRun(this)
+                        BatteryGuard.maybePromptOnFirstRun(this, batterySettingsLauncher)
                     }
                 }
             }
@@ -327,10 +338,11 @@ class MainActivity : BaseActivity() {
             .putBoolean("gateway_desired_running", true)
             .apply()
         BatteryGuard.logIfRestricted(this)
-        BatteryGuard.promptWhenStartingGateway(this)
+        BatteryGuard.promptWhenStartingGateway(this, batterySettingsLauncher)
+        refreshBatteryStatus()
         LogBus.append(getString(R.string.log_starting))
         ContextCompat.startForegroundService(this, Intent(this, GatewayService::class.java))
-        ui.postDelayed({ renderStatus() }, 500)
+        ui.postDelayed({ renderStatus(); refreshBatteryStatus() }, 500)
     }
 
     private fun stopGateway() {
@@ -340,7 +352,7 @@ class MainActivity : BaseActivity() {
             .apply()
         LogBus.append(getString(R.string.log_stopping))
         stopService(Intent(this, GatewayService::class.java))
-        ui.postDelayed({ renderStatus() }, 500)
+        ui.postDelayed({ renderStatus(); refreshBatteryStatus() }, 500)
     }
 
     private fun hasSmsPermission() =

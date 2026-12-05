@@ -66,6 +66,11 @@
     <string name="battery_already_ok">مدیریت باتری ویراپی بدون محدودیت است.</string>
     <string name="battery_allow">رفع محدودیت</string>
     <string name="battery_oem_settings">تنظیمات گوشی</string>
+    <string name="battery_oem_pending">بدون محدودیت باتری — شروع خودکار را تأیید کنید</string>
+    <string name="battery_oem_confirm_title">شروع خودکار</string>
+    <string name="battery_oem_confirm_message">وضعیت شروع خودکار در تنظیمات سازنده معمولاً از داخل برنامه خوانده نمی‌شود. اگر شروع خودکار و فعالیت پس‌زمینه را برای ویراپی آزاد کردید، «آزاد کردم» را بزنید تا این هشدار دیگر دیده نشود.</string>
+    <string name="battery_oem_confirm_yes">آزاد کردم</string>
+    <string name="battery_oem_confirm_no">هنوز نه</string>
     <string name="later">بعداً</string>
 
     <!-- PIN -->
