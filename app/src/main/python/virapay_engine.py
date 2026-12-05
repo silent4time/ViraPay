@@ -100,39 +100,87 @@ def _save_used(work_dir):
 
 # ------------------------------------------------------------ SMS format rules
 
+# Date / time / balance / account tokens must never be read as a deposit amount.
+# Optional space between a sign and a number is only a space or tab: never a newline
+# (the Mehr Iran bug was `500,000+\n1405` matching as +1405 because `\s` includes `\n`).
+_DATE_RE = re.compile(
+    r"(?<!\d)\d{2,4}[/\-.]\d{1,2}[/\-.]\d{1,2}"
+    r"(?:[ \t]*-[ \t]*\d{1,2}:\d{2}(?::\d{2})?)?(?!\d)"
+)
+_TIME_RE = re.compile(r"(?<!\d)\d{1,2}:\d{2}(?::\d{2})?(?!\d)")
+_BALANCE_RE = re.compile(r"(?:مانده|موجودی)[ \t]*[:：]?[ \t]*[+\-−–]?[ \t]*\d[\d,]*")
+_MASKED_ID_RE = re.compile(r"(?<![\d,])\d{2,}[xX*ـ_]{2,}[\dxX*ـ_]*\d{2,}(?!\d)")
+_CARD16_RE = re.compile(r"(?<!\d)(?:\d{4}[\s\-]*){3}\d{4}(?!\d)")
+_LONG_DIGITS_RE = re.compile(r"(?<!\d)\d{13,}(?!\d)")
+_AMOUNT_NUM = r"(?:\d{1,3}(?:,\d{3})+|\d{1,12})"
+_SIGNED_AMOUNT_RE = re.compile(
+    r"(?<![\d,./:])"
+    r"(?P<lsign>[+\-−–])?[ \t]?"
+    r"(?P<num>" + _AMOUNT_NUM + r")"
+    r"[ \t]?(?P<tsign>[+\-−–])?"
+    r"(?![\d,./:])"
+)
+
+
+def _blank_non_amounts(text):
+    """Replace dates, times, balances and account/card numbers with spaces (length-preserving)."""
+    for pat in (_DATE_RE, _TIME_RE, _BALANCE_RE, _MASKED_ID_RE, _CARD16_RE, _LONG_DIGITS_RE):
+        text = pat.sub(lambda m: " " * len(m.group(0)), text)
+    return text
+
+
+def _sign_kind(ch):
+    if not ch:
+        return ""
+    if ch == "+":
+        return "+"
+    if ch in "-−–":
+        return "-"
+    return ""
+
+
+def _iter_amounts(text):
+    """Yield (rial, sign) for number tokens that are not dates/balances/accounts.
+
+    `sign` is '+' or '-' when a leading or trailing sign sits on the same line as
+    the number, otherwise ''.
+    """
+    cleaned = _blank_non_amounts(_normalize(text or ""))
+    for match in _SIGNED_AMOUNT_RE.finditer(cleaned):
+        raw = match.group("num").replace(",", "")
+        if not raw.isdigit():
+            continue
+        value = int(raw)
+        if value <= 0:
+            continue
+        left = _sign_kind(match.group("lsign"))
+        right = _sign_kind(match.group("tsign"))
+        if left and right and left != right:
+            continue
+        yield value, (left or right)
+
+
 def build_rule(sample):
     """
     Learn how this bank writes a DEPOSIT from a sample SMS:
-      - "plus": the amount is written like +5,000,000
+      - "plus": the amount is written with a leading or trailing + (e.g. +5,000,000 or 500,000+)
       - "word": otherwise, a deposit keyword (واریز, deposit...) found in the sample
+    The returned dict shape {plus, word} is unchanged so rules already stored on phones still apply.
     """
-    s = _normalize(sample).lower()
-    if re.search(r"\+\s?\d[\d,]*", s):
+    s = _normalize(sample)
+    if any(sign == "+" for _value, sign in _iter_amounts(s)):
         return {"plus": True, "word": None}
+    low = s.lower()
     for w in _DEPOSIT_WORDS:
-        if w in s:
+        if w in low:
             return {"plus": False, "word": w}
     return {"plus": False, "word": None}
 
 
 def amount_matches(body, rial, rule=None):
     """True only for a DEPOSIT of exactly `rial` rials ("+5,000" must not match "+5,000,000")."""
-    rule = rule or {"plus": True, "word": None}
-    body = _normalize(body)
-    low = body.lower()
-    num = r"(?:" + re.escape(f"{rial:,}") + "|" + re.escape(str(rial)) + r")"
-    tail = r"(?!\d|,\d)"
-
-    if rule.get("plus"):
-        return re.search(r"\+\s?" + num + tail, body) is not None
-
-    m = re.search(r"(?<![\d,.])([-−–]?)\s?" + num + tail, body)
-    if not m or m.group(1):  # amount missing, or written with a minus sign
-        return False
-    if any(w in low for w in _WITHDRAW_WORDS):
-        return False
-    word = rule.get("word")
-    return (word in low) if word else True
+    got = extract_deposit_rial(body, rule)
+    return got is not None and int(got) == int(rial)
 
 
 def match_bank_sms(activity, expected_rial, sender_hint, rule=None):
@@ -1229,35 +1277,31 @@ def probe_destination(dest_json, app_version="", api_url="", api_token="", shop_
 
 
 def extract_deposit_rial(body, rule=None):
-    """Rials written as a deposit in one SMS. None for withdrawals or the wrong shape."""
+    """Rials written as a deposit in one SMS. None for withdrawals or the wrong shape.
+
+    A leading or trailing sign on the same line as the number decides deposit (+)
+    vs withdrawal (-). Date, time, balance (مانده/موجودی) and account/card
+    numbers are never amounts. A signed + amount is accepted on every learned
+    path (plus, word, or empty sample).
+    """
     rule = rule or {"plus": True, "word": None}
+    amounts = list(_iter_amounts(body))
+    plus_vals = [v for v, sign in amounts if sign == "+"]
+    if plus_vals:
+        return plus_vals[0]
+    if any(sign == "-" for _v, sign in amounts):
+        return None
+    if rule.get("plus"):
+        return None
     text = _normalize(body or "")
     low = text.lower()
-    if rule.get("plus"):
-        match = re.search(r"\+\s?(\d[\d,]*)(?!\d)", text)
-        if not match:
-            return None
-        raw = match.group(1).replace(",", "")
-        if not raw.isdigit():
-            return None
-        value = int(raw)
-        return value if value > 0 else None
     if any(word in low for word in _WITHDRAW_WORDS):
         return None
     word = rule.get("word")
     if word and word not in low:
         return None
-    match = re.search(r"(?<![\d,.])(\d[\d,]*)(?!\d)", text)
-    if not match:
-        return None
-    prefix = text[max(0, match.start() - 2):match.start()]
-    if any(mark in prefix for mark in ("-", "−", "–")):
-        return None
-    raw = match.group(1).replace(",", "")
-    if not raw.isdigit():
-        return None
-    value = int(raw)
-    return value if value > 0 else None
+    unsigned = [v for v, sign in amounts if not sign]
+    return unsigned[0] if unsigned else None
 
 
 def extract_sms_tracking(text):

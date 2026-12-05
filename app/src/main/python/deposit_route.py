@@ -44,7 +44,7 @@ _SENSITIVE_FA = (
 _SENSITIVE_EN = re.compile(r"\b(otp|cvv2?|password|passcode|pin|one[- ]time|verification|verify|login code|auth code)\b", re.I)
 _MOVE_WORDS = ("واریز", "برداشت")
 _STANDALONE_CODE = re.compile(r"(?<![\d,./:\-+*])\d{5,8}(?![\d,./:*])")
-_PLUS_AMOUNT = re.compile(r"\+\s?\d[\d,]*")
+_PLUS_AMOUNT = re.compile(r"(?:\+[ \t]?\d[\d,]*|\d[\d,]*[ \t]?\+)")
 
 
 def _norm(text):

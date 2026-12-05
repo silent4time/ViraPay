@@ -51,6 +51,9 @@ class SensitiveFilter(unittest.TestCase):
             ("حساب 1234567\n+5,000,000\nمانده 12,000,000", PLUS, 5_000_000),
             ("مبلغ 2,500,000 ریال به حساب شما واریز شد کد پیگیری 778812", WORD, 2_500_000),
             ("واریز +۲٬۰۰۰٬۰۰۰ مانده ۹٬۰۰۰٬۰۰۰", PLUS, 2_000_000),
+            ("4047xxxxxxxxxx2001\n500,000+\n1405/9/14-16:03\nمانده:924,473", PLUS, 500_000),
+            ("4047123456782001\n500,000+\n1405/9/14-16:03\nمانده:924,473", WORD, 500_000),
+            ("4047xxxxxxxxxx2001\n۵۰۰٬۰۰۰+\n۱۴۰۵/۹/۱۴-۱۶:۰۳\nمانده:۹۲۴٬۴۷۳", e.build_rule(""), 500_000),
         ]
         for body, rule, rial in cases:
             with self.subTest(body):
@@ -60,6 +63,8 @@ class SensitiveFilter(unittest.TestCase):
     def test_withdrawals_not_forwarded(self):
         self.assertIsNone(dr.deposit_rial("برداشت -5,000,000 مانده 1,000", PLUS, e.extract_deposit_rial))
         self.assertIsNone(dr.deposit_rial("2,500,000 ریال برداشت شد", WORD, e.extract_deposit_rial))
+        self.assertIsNone(dr.deposit_rial(
+            "4047xxxxxxxxxx2001\n500,000-\n1405/9/14-16:03\nمانده:924,473", PLUS, e.extract_deposit_rial))
 
     def test_tiny_amount_rejected(self):
         self.assertIsNone(dr.deposit_rial("واریز +900", PLUS, e.extract_deposit_rial))

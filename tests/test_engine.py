@@ -476,6 +476,89 @@ class VitrinKeepalive(unittest.TestCase):
         self.assertEqual(e.fresh_deposits(act, "Resalat", rule), [])
 
 
+class MehrIranTrailingPlus(unittest.TestCase):
+    """Bank Mehr compact SMS: amount with a trailing + on its own line, date on the next.
+
+    The plus-rule regex used to read `+\n1405` (the Jalali year) as 1,405 rial.
+    """
+    MASKED = "4047xxxxxxxxxx2001\n500,000+\n1405/9/14-16:03\nمانده:924,473"
+    NUMERIC = "4047123456782001\n500,000+\n1405/9/14-16:03\nمانده:924,473"
+    PERSIAN = "4047xxxxxxxxxx2001\n۵۰۰٬۰۰۰+\n۱۴۰۵/۹/۱۴-۱۶:۰۳\nمانده:۹۲۴٬۴۷۳"
+    WITHDRAW = "4047xxxxxxxxxx2001\n500,000-\n1405/9/14-16:03\nمانده:924,473"
+    PLUS = e.build_rule("+1,000")
+    WORD = e.build_rule("مبلغ 2,000,000 ریال به حساب شما واریز شد")
+    EMPTY = e.build_rule("something")
+
+    def test_build_rule_learns_trailing_plus_from_this_sms(self):
+        self.assertEqual(e.build_rule(self.MASKED), {"plus": True, "word": None})
+        self.assertEqual(e.build_rule(self.PERSIAN), {"plus": True, "word": None})
+        self.assertTrue(e.build_rule("+1,000")["plus"])
+        self.assertEqual(e.build_rule("مبلغ 2,000,000 ریال به حساب شما واریز شد"),
+                         {"plus": False, "word": "واریز"})
+
+    def test_exact_sms_is_500000_on_every_learned_path(self):
+        for body in (self.MASKED, self.NUMERIC, self.PERSIAN):
+            for rule in (self.PLUS, self.WORD, self.EMPTY):
+                with self.subTest(body=body[:20], plus=rule.get("plus"), word=rule.get("word")):
+                    self.assertEqual(e.extract_deposit_rial(body, rule), 500_000)
+                    self.assertTrue(e.amount_matches(body, 500_000, rule))
+                    self.assertFalse(e.amount_matches(body, 1405, rule))
+                    self.assertFalse(e.amount_matches(body, 924473, rule))
+
+    def test_trailing_minus_is_not_a_deposit(self):
+        for rule in (self.PLUS, self.WORD, self.EMPTY):
+            self.assertIsNone(e.extract_deposit_rial(self.WITHDRAW, rule))
+            self.assertFalse(e.amount_matches(self.WITHDRAW, 500_000, rule))
+
+    def test_fresh_deposits_forwards_500000_not_1405(self):
+        e._used_sms_ids.clear()
+        act = FakeActivity([sms(self.MASKED, sender="MehrIran", sid="m1")])
+        rows = e.fresh_deposits(act, "Mehr", self.PLUS)
+        self.assertEqual([(r["sms_id"], r["rial"]) for r in rows], [("m1", 500_000)])
+        self.assertNotIn("body", rows[0])
+
+
+class BankFormatRegression(unittest.TestCase):
+    """Existing repo samples and common Iranian bank layouts, with date and balance present."""
+    PLUS = e.build_rule("+1,000")
+    WORD = {"plus": False, "word": "واریز"}
+    EMPTY = {"plus": False, "word": None}
+
+    CASES = [
+        ("mellat leading plus", "واریز +2,000,000 به کارت 6104****1111\n1405/9/14-16:03\nمانده 12,000,000", "PLUS", 2_000_000),
+        ("melli word", "مبلغ 2,500,000 ریال به حساب شما واریز شد\nمانده 9,000,000\n1405/09/14", "WORD", 2_500_000),
+        ("mablagh colon", "مبلغ: 1,500,000 ریال واریز شد مانده: 4,000,000", "WORD", 1_500_000),
+        ("saderat leading plus and date dash", "واریز +3,000,000\n1405-09-14 16:03\nموجودی 8,000,000", "PLUS", 3_000_000),
+        ("tejarat persian plus", "واریز +۲٬۰۰۰٬۰۰۰ مانده ۹٬۰۰۰٬۰۰۰", "PLUS", 2_000_000),
+        ("masked card plus", "واریز به کارت 6037****7890 مبلغ +1,500,000 شماره پیگیری: 458219", "PLUS", 1_500_000),
+        ("account then plus line", "حساب 1234567\n+5,000,000\nمانده 12,000,000", "PLUS", 5_000_000),
+        ("sepah word with time", "2,500,000 ریال واریز شد 16:03 مانده 1,000,000", "WORD", 2_500_000),
+        ("pasargad leading plus", "+750,000 ریال واریز\nمانده:924,473\n1405/9/14", "PLUS", 750_000),
+        ("saman word", "ایداع 4,000,000 ریال به حساب\nمانده 10,000,000", "EMPTY", 4_000_000),
+        ("resalat plus no comma wrap", "واریز +1500000 مانده 2000000 تاریخ 1405/9/14", "PLUS", 1_500_000),
+    ]
+
+    def test_common_formats(self):
+        rules = {"PLUS": self.PLUS, "WORD": self.WORD, "EMPTY": e.build_rule("ایداع 1,000 ریال")}
+        # saman case uses EMPTY key but should use a rule learned from ایداع, i.e. word=ایداع
+        for name, body, rule_key, rial in self.CASES:
+            rule = rules[rule_key] if rule_key != "EMPTY" else rules["EMPTY"]
+            if name.startswith("saman"):
+                rule = e.build_rule("ایداع 1,000 ریال")
+            with self.subTest(name):
+                self.assertEqual(e.extract_deposit_rial(body, rule), rial, body)
+                self.assertTrue(e.amount_matches(body, rial, rule))
+
+    def test_prefix_and_withdrawal_still_hold(self):
+        plus = self.PLUS
+        self.assertNotEqual(e.extract_deposit_rial("+5,000,000", plus), 5_000)
+        self.assertIsNone(e.extract_deposit_rial("برداشت -5,000,000 مانده 1,000", plus))
+        self.assertIsNone(e.extract_deposit_rial("2,500,000 ریال برداشت شد", self.WORD))
+        self.assertIsNone(e.extract_deposit_rial("-2,500,000 واریز", self.WORD))
+        self.assertIsNone(e.extract_deposit_rial("2,500,000 ریال", self.WORD))
+
+
+
 class _Body:
     def __init__(self, data):
         self._data = data
