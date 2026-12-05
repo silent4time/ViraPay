@@ -47,13 +47,11 @@ class CardsActivity : BaseActivity() {
 
     private fun render() {
         val cards = Store.cards(this)
-        val bots = Store.bots(this)
         tvEmpty.visibility = if (cards.isEmpty()) View.VISIBLE else View.GONE
         llList.removeAllViews()
         for (card in cards) {
-            val botName = bots.firstOrNull { it.id == card.botRef }?.displayLabel() ?: "?"
             val v = LayoutInflater.from(this).inflate(R.layout.item_card, llList, false)
-            val bank = BankCardHelper.detect(card.sender, card.number)
+            val bank = BankCardHelper.detect(card.sender, card.number, card.bankOverride)
             val face = v.findViewById<View>(R.id.cardFace)
             face.background = GradientDrawable().apply {
                 setColor(bank.color)
@@ -62,8 +60,9 @@ class CardsActivity : BaseActivity() {
             v.findViewById<TextView>(R.id.tvCardNumber).text = card.grouped()
             v.findViewById<TextView>(R.id.tvHolder).text = card.holder
             v.findViewById<TextView>(R.id.tvBank).text = bank.name
-            v.setOnClickListener { showCardDialog(card) }
-            v.setOnLongClickListener { confirmDelete(card); true }
+            v.findViewById<View>(R.id.cardFace).setOnClickListener { showCardDialog(card) }
+            v.findViewById<View>(R.id.btnEditCard).setOnClickListener { showCardDialog(card) }
+            v.findViewById<View>(R.id.btnDeleteCard).setOnClickListener { confirmDelete(card) }
             llList.addView(v)
         }
         Fonts.apply(llList)
@@ -90,6 +89,7 @@ class CardsActivity : BaseActivity() {
         val tilHolder = view.findViewById<TextInputLayout>(R.id.tilHolder)
         val tilSender = view.findViewById<TextInputLayout>(R.id.tilSender)
         val tilSample = view.findViewById<TextInputLayout>(R.id.tilSample)
+        val etBank = view.findViewById<TextInputEditText>(R.id.etBankOverride)
         val etNumber = view.findViewById<TextInputEditText>(R.id.etCardNumber)
         val etAccount = view.findViewById<TextInputEditText>(R.id.etAccountLast4)
         val etHolder = view.findViewById<TextInputEditText>(R.id.etHolder)
@@ -105,6 +105,7 @@ class CardsActivity : BaseActivity() {
             etHolder.setText(existing.holder)
             etSender.setText(existing.sender)
             etSample.setText(existing.sampleSms)
+            etBank.setText(existing.bankOverride)
             val idx = bots.indexOfFirst { it.id == existing.botRef }
             if (idx >= 0) spBot.setSelection(idx)
         }
@@ -124,6 +125,7 @@ class CardsActivity : BaseActivity() {
                 val holder = etHolder.text?.toString().orEmpty().trim()
                 val sender = etSender.text?.toString().orEmpty().trim()
                 val sample = etSample.text?.toString().orEmpty().trim()
+                val bankOverride = etBank.text?.toString().orEmpty().trim()
 
                 var ok = true
                 if (number.length != 16) {
@@ -155,7 +157,7 @@ class CardsActivity : BaseActivity() {
                 }
                 if (!ok || bot == null) return@setOnClickListener
 
-                Store.upsertCard(this, Card(existing?.id ?: Card.newId(), number, holder, sample, sender, bot.id, account))
+                Store.upsertCard(this, Card(existing?.id ?: Card.newId(), number, holder, sample, sender, bot.id, account, bankOverride))
                 dialog.dismiss()
                 render()
             }

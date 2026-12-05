@@ -1819,6 +1819,7 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
                     "number": number,
                     "account_last4": _digits4(c.get("account_last4")) if len(re.sub(r"\D", "", _normalize(str(c.get("account_last4") or "")))) == 4 else "",
                     "sender": sender,
+                    "bank_override": (c.get("bank_override") or "").strip(),
                     "rule": build_rule(c.get("sample", "")),
                 })
         kind = (b.get("kind") or "kiosk").strip().lower()
@@ -2749,7 +2750,7 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
                 pick = attribute_sms_card(dep.get("card_last4s"), cards_same)
                 dep["dest_last4"] = pick["dest_last4"]
                 dep["payer_last4"] = pick["payer_last4"]
-                dep["bank"] = dr.bank_code(card.get("sender"), numbers[0] if numbers else "")
+                dep["bank"] = dr.bank_code(card.get("sender"), numbers[0] if numbers else "", card.get("bank_override") or "")
                 dep["sender"] = card.get("sender") or ""
                 key = dr.vp1.dedup_key(dest["store"], int(dep["rial"]), int(dep["ts"]))
                 existing = outbox.rows.get(key)

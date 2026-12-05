@@ -55,8 +55,8 @@
 
     <!-- Battery -->
     <string name="conn_battery">مدیریت باتری</string>
-    <string name="battery_unrestricted">بدون محدودیت</string>
-    <string name="battery_restricted">محدود است</string>
+    <string name="battery_unrestricted">آزاد</string>
+    <string name="battery_restricted">محدود</string>
     <string name="battery_fix">رفع</string>
     <string name="battery_settings_title">مدیریت باتری</string>
     <string name="battery_settings_sub_oem">%1$s — شروع خودکار گوشی را هم بررسی کنید</string>
@@ -66,7 +66,7 @@
     <string name="battery_already_ok">مدیریت باتری ویراپی بدون محدودیت است.</string>
     <string name="battery_allow">رفع محدودیت</string>
     <string name="battery_oem_settings">تنظیمات گوشی</string>
-    <string name="battery_oem_pending">بدون محدودیت باتری — شروع خودکار را تأیید کنید</string>
+    <string name="battery_oem_pending">تأیید شروع خودکار</string>
     <string name="battery_oem_confirm_title">شروع خودکار</string>
     <string name="battery_oem_confirm_message">وضعیت شروع خودکار در تنظیمات سازنده معمولاً از داخل برنامه خوانده نمی‌شود. اگر شروع خودکار و فعالیت پس‌زمینه را برای ویراپی آزاد کردید، «آزاد کردم» را بزنید تا این هشدار دیگر دیده نشود.</string>
     <string name="battery_oem_confirm_yes">آزاد کردم</string>
@@ -231,6 +231,8 @@
     <string name="tx_delete_message">این ردیف فقط از آمار برنامه پاک می‌شود. به سفارش یا واریز در سایت دست نمی‌زند. ادامه می‌دهید؟</string>
     <string name="card_account_hint">۴ رقم آخر شمارهٔ حساب (اختیاری)</string>
     <string name="card_account_helper">اگر پیامک بانک به‌جای شمارهٔ کارت، شمارهٔ حساب را چاپ می‌کند (مثل بانک مهر ایران)، چهار رقم آخر همان شماره را بنویسید</string>
+    <string name="card_bank_hint">نام بانک (اختیاری)</string>
+    <string name="card_bank_helper">اگر خالی بماند، نام بانک از روی شماره کارت یا سرشمارهٔ پیامک تشخیص داده می‌شود</string>
     <string name="err_card_account">اگر پر می‌کنید باید دقیقاً ۴ رقم باشد</string>
     <string name="err_card_account_dup">این چهار رقم برای کارت دیگری از همین بانک و فروشگاه هم ثبت شده است</string>
     <string name="err_card_sample">نمونه پیامک باید مبلغ واریز را شامل شود</string>

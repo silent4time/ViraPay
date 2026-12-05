@@ -4,6 +4,7 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@color/vp_bg"
+    android:layoutDirection="rtl"
     android:orientation="vertical">
 
     <include layout="@layout/view_topbar" />
@@ -22,6 +23,7 @@
         android:background="@color/vp_card"
         android:elevation="4dp"
         android:gravity="center_vertical"
+        android:layoutDirection="rtl"
         android:orientation="horizontal"
         android:padding="12dp">
 
@@ -32,8 +34,8 @@
             android:text="تعداد در صفحه"
             android:textColor="@color/vp_text"
             android:textSize="14sp"
-            android:gravity="end"
-            android:textAlignment="viewEnd" />
+            android:gravity="start"
+            android:textAlignment="viewStart" />
 
         <Spinner
             android:id="@+id/spPageSize"

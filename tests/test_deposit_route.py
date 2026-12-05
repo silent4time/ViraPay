@@ -99,6 +99,23 @@ class BankAndLast4(unittest.TestCase):
         self.assertEqual(dr.bank_code("+98700717", "6037991234567890"), "MLI")
         self.assertEqual(dr.bank_code("98200", ""), "GEN")
 
+    def test_bank_codes_iran_bins(self):
+        self.assertEqual(dr.bank_code("", "6063731313090012"), "MEH")
+        self.assertEqual(dr.bank_code("مهر ایران", ""), "MEH")
+        self.assertEqual(dr.bank_code("", "5041721205119325"), "RES")
+        self.assertEqual(dr.bank_code("", "6274120000000000"), "ENB")
+        self.assertEqual(dr.bank_code("", "6273810000000000"), "SEP")
+        self.assertEqual(dr.bank_code("انصار", ""), "SEP")
+        self.assertEqual(dr.bank_code("", "6393700000000000"), "SEP")
+        self.assertEqual(dr.bank_code("مهر اقتصاد", ""), "SEP")
+        self.assertEqual(dr.bank_code("", "5058010000000000"), "SEP")
+        self.assertEqual(dr.bank_code("", "5076770000000000"), "MLI")
+        self.assertEqual(dr.bank_code("", "5057850000000000"), "IZA")
+        self.assertEqual(dr.bank_code("توسعه صادرات", ""), "TEX")
+        self.assertEqual(dr.bank_code("صادرات", ""), "SAD")
+        self.assertEqual(dr.bank_code("", "1111111111111111", "رسالت"), "RES")
+        self.assertEqual(dr.bank_code("", "6063731313090012", "حساب فروشگاه"), "MEH")
+
     def test_dest_last4_precedence(self):
         # 1. configured card printed in the SMS
         self.assertEqual(dr.pick_dest_last4(["1111", "2222"], ["6104330000001111", "6104330000003333"]), "1111")

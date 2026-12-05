@@ -89,12 +89,14 @@ data class Card(
     val sampleSms: String,  // a real deposit SMS, used to learn the SMS format
     val sender: String,     // SMS sender (short code / number / name)
     val botRef: String,     // Bot.id this card is assigned to
-    val accountLast4: String = ""  // optional: last 4 digits of the account number the bank SMS prints instead of the card
+    val accountLast4: String = "",  // optional: last 4 digits of the account number the bank SMS prints instead of the card
+    val bankOverride: String = ""  // optional: manual bank title used on the card face when set
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("id", id).put("number", number).put("holder", holder)
         .put("sample", sampleSms).put("sender", sender).put("bot", botRef)
         .put("account_last4", accountLast4)
+        .put("bank_override", bankOverride)
 
     fun masked(): String = if (number.length >= 4) "•••• •••• •••• " + number.takeLast(4) else number
 
@@ -109,7 +111,7 @@ data class Card(
         fun fromJson(o: JSONObject) = Card(
             o.getString("id"), o.getString("number"), o.optString("holder"),
             o.optString("sample"), o.optString("sender"), o.getString("bot"),
-            o.optString("account_last4")
+            o.optString("account_last4"), o.optString("bank_override")
         )
 
         fun newId(): String = UUID.randomUUID().toString()

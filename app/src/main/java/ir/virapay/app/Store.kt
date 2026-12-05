@@ -81,6 +81,7 @@ object Store {
                     JSONObject().put("number", it.number).put("holder", it.holder)
                         .put("sample", it.sampleSms).put("sender", it.sender)
                         .put("account_last4", it.accountLast4)
+                        .put("bank_override", it.bankOverride)
                 )
             }
             botsArr.put(

@@ -5,6 +5,7 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@color/vp_bg"
+    android:layoutDirection="rtl"
     android:orientation="vertical">
 
     <androidx.core.widget.NestedScrollView
@@ -150,6 +151,7 @@
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:layoutDirection="rtl"
                 android:orientation="vertical"
                 android:padding="18dp">
 
@@ -160,8 +162,8 @@
                     android:textColor="@color/vp_text"
                     android:textSize="16sp"
                     android:textStyle="bold"
-                    android:gravity="end"
-                    android:textAlignment="viewEnd" />
+                    android:gravity="start"
+                    android:textAlignment="viewStart" />
 
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -174,6 +176,9 @@
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
+                        android:layout_marginEnd="8dp"
+                        android:gravity="start"
+                        android:textAlignment="viewStart"
                         android:text="@string/conn_telegram"
                         android:textColor="@color/vp_text_secondary"
                         android:textSize="13sp" />
@@ -184,7 +189,11 @@
                         android:layout_height="wrap_content"
                         android:textColor="@color/vp_text"
                         android:textSize="13sp"
-                        android:textStyle="bold" />
+                        android:textStyle="bold"
+                        android:gravity="start"
+                        android:textAlignment="viewStart"
+                        android:maxLines="1"
+                        android:ellipsize="end" />
                 </LinearLayout>
 
                 <LinearLayout
@@ -198,6 +207,9 @@
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
+                        android:layout_marginEnd="8dp"
+                        android:gravity="start"
+                        android:textAlignment="viewStart"
                         android:text="@string/conn_bale"
                         android:textColor="@color/vp_text_secondary"
                         android:textSize="13sp" />
@@ -208,7 +220,11 @@
                         android:layout_height="wrap_content"
                         android:textColor="@color/vp_text"
                         android:textSize="13sp"
-                        android:textStyle="bold" />
+                        android:textStyle="bold"
+                        android:gravity="start"
+                        android:textAlignment="viewStart"
+                        android:maxLines="1"
+                        android:ellipsize="end" />
                 </LinearLayout>
 
                 <LinearLayout
@@ -222,6 +238,9 @@
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
+                        android:layout_marginEnd="8dp"
+                        android:gravity="start"
+                        android:textAlignment="viewStart"
                         android:text="@string/conn_api"
                         android:textColor="@color/vp_text_secondary"
                         android:textSize="13sp" />
@@ -232,7 +251,11 @@
                         android:layout_height="wrap_content"
                         android:textColor="@color/vp_text"
                         android:textSize="13sp"
-                        android:textStyle="bold" />
+                        android:textStyle="bold"
+                        android:gravity="start"
+                        android:textAlignment="viewStart"
+                        android:maxLines="1"
+                        android:ellipsize="end" />
                 </LinearLayout>
 
                 <LinearLayout
@@ -246,6 +269,9 @@
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
+                        android:layout_marginEnd="8dp"
+                        android:gravity="start"
+                        android:textAlignment="viewStart"
                         android:text="@string/conn_sms"
                         android:textColor="@color/vp_text_secondary"
                         android:textSize="13sp" />
@@ -256,7 +282,11 @@
                         android:layout_height="wrap_content"
                         android:textColor="@color/vp_text"
                         android:textSize="13sp"
-                        android:textStyle="bold" />
+                        android:textStyle="bold"
+                        android:gravity="start"
+                        android:textAlignment="viewStart"
+                        android:maxLines="1"
+                        android:ellipsize="end" />
                 </LinearLayout>
 
                 <LinearLayout
@@ -270,6 +300,9 @@
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
+                        android:layout_marginEnd="8dp"
+                        android:gravity="start"
+                        android:textAlignment="viewStart"
                         android:text="@string/conn_bots"
                         android:textColor="@color/vp_text_secondary"
                         android:textSize="13sp" />
@@ -280,7 +313,11 @@
                         android:layout_height="wrap_content"
                         android:textColor="@color/vp_text"
                         android:textSize="13sp"
-                        android:textStyle="bold" />
+                        android:textStyle="bold"
+                        android:gravity="start"
+                        android:textAlignment="viewStart"
+                        android:maxLines="1"
+                        android:ellipsize="end" />
                 </LinearLayout>
 
                 <LinearLayout
@@ -294,6 +331,9 @@
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
+                        android:layout_marginEnd="8dp"
+                        android:gravity="start"
+                        android:textAlignment="viewStart"
                         android:text="@string/conn_cards"
                         android:textColor="@color/vp_text_secondary"
                         android:textSize="13sp" />
@@ -304,7 +344,11 @@
                         android:layout_height="wrap_content"
                         android:textColor="@color/vp_text"
                         android:textSize="13sp"
-                        android:textStyle="bold" />
+                        android:textStyle="bold"
+                        android:gravity="start"
+                        android:textAlignment="viewStart"
+                        android:maxLines="1"
+                        android:ellipsize="end" />
                 </LinearLayout>
 
                 <LinearLayout
@@ -322,6 +366,9 @@
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
+                        android:layout_marginEnd="8dp"
+                        android:gravity="start"
+                        android:textAlignment="viewStart"
                         android:text="@string/conn_battery"
                         android:textColor="@color/vp_text_secondary"
                         android:textSize="13sp" />
@@ -331,10 +378,14 @@
                         style="@style/Widget.Material3.Button.TextButton"
                         android:layout_width="wrap_content"
                         android:layout_height="36dp"
-                        android:layout_marginEnd="8dp"
+                        android:layout_marginEnd="4dp"
+                        android:layout_marginStart="4dp"
                         android:minWidth="0dp"
-                        android:paddingStart="10dp"
-                        android:paddingEnd="10dp"
+                        android:minHeight="0dp"
+                        android:paddingStart="8dp"
+                        android:paddingEnd="8dp"
+                        android:insetTop="0dp"
+                        android:insetBottom="0dp"
                         android:text="@string/battery_fix"
                         android:textColor="@color/vp_primary"
                         android:textSize="13sp"
@@ -348,7 +399,11 @@
                         android:layout_height="wrap_content"
                         android:textColor="@color/vp_text"
                         android:textSize="13sp"
-                        android:textStyle="bold" />
+                        android:textStyle="bold"
+                        android:gravity="start"
+                        android:textAlignment="viewStart"
+                        android:maxLines="1"
+                        android:ellipsize="end" />
                 </LinearLayout>
 
                 <LinearLayout
@@ -364,6 +419,9 @@
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
+                        android:layout_marginEnd="8dp"
+                        android:gravity="start"
+                        android:textAlignment="viewStart"
                         android:text="@string/conn_license"
                         android:textColor="@color/vp_text_secondary"
                         android:textSize="13sp" />
@@ -374,7 +432,11 @@
                         android:layout_height="wrap_content"
                         android:textColor="@color/vp_text"
                         android:textSize="13sp"
-                        android:textStyle="bold" />
+                        android:textStyle="bold"
+                        android:gravity="start"
+                        android:textAlignment="viewStart"
+                        android:maxLines="1"
+                        android:ellipsize="end" />
                 </LinearLayout>
 
             </LinearLayout>
@@ -401,6 +463,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:gravity="center_vertical"
+                    android:layoutDirection="rtl"
                     android:orientation="horizontal">
                     <TextView
                         android:layout_width="0dp"
@@ -410,8 +473,8 @@
                         android:textColor="@color/vp_text"
                         android:textSize="16sp"
                         android:textStyle="bold"
-                        android:gravity="end"
-                        android:textAlignment="viewEnd" />
+                        android:gravity="start"
+                        android:textAlignment="viewStart" />
                     <com.google.android.material.button.MaterialButton
                         android:id="@+id/btnViewTx"
                         style="@style/Widget.Material3.Button.OutlinedButton"

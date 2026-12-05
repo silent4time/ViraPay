@@ -85,23 +85,65 @@ def deposit_rial(body, rule, extract):
 # ------------------------------------------------------------- bank and last-4
 
 # Mirrors BankCardHelper.kt (same order, so the advisory code matches the card picture).
+# Order matters for overlapping names: «توسعه صادرات» before «صادرات»,
+# «مهر اقتصاد» (SEP) before «مهر ایران».
 _BANKS = (
     ("MEL", ("mellat", "ملت"), ("610433", "991975")),
-    ("MLI", ("melli", "ملی"), ("603799",)),
-    ("PRS", ("parsian", "پارسیان"), ("622106", "627884")),
+    ("MLI", ("melli", "ملی", "noor", "نور"), ("603799", "507677")),
+    ("PRS", ("parsian", "پارسیان"), ("622106", "627884", "639194")),
     ("SAM", ("saman", "سامان"), ("621986",)),
     ("PAS", ("pasargad", "پاسارگاد"), ("502229", "639347")),
+    ("TAV", ("توسعه تعاون", "tosee taavon", "toseetaavon"), ("502908",)),
+    ("TEX", ("توسعه صادرات", "tosee saderat"), ("627648", "207177")),
     ("SAD", ("saderat", "صادرات"), ("603769",)),
     ("TEJ", ("tejarat", "تجارت"), ("627353", "585983")),
     ("KES", ("keshavarzi", "کشاورزی"), ("603770", "639217")),
     ("REF", ("refah", "رفاه"), ("589463",)),
-    ("SEP", ("sepah", "سپه"), ("589210",)),
+    ("RES", ("resalat", "رسالت"), ("504172",)),
     ("AYA", ("ayandeh", "آینده"), ("636214",)),
-    ("ANS", ("ansar", "انصار"), ("627381",)),
+    ("SEP", (
+        "sepah", "سپه", "ansar", "انصار", "qavamin", "قوامین",
+        "hekmat", "حکمت", "مهر اقتصاد", "mehreqtesad", "mehr eghtesad",
+        "kosar", "کوثر",
+    ), ("589210", "627381", "639599", "636949", "639370", "505801")),
+    ("MEH", ("مهر ایران", "mehriran", "mehr iran"), ("606373",)),
+    ("ENB", ("اقتصاد نوین", "eghtesad novin", "eghtesadnovin"), ("627412",)),
+    ("MSK", ("maskan", "مسکن"), ("628023",)),
+    ("PST", ("postbank", "post bank", "پست بانک", "پست‌بانک"), ("627760",)),
+    ("SAN", ("صنعت و معدن", "sanatmadan", "sanat va madan"), ("627961",)),
+    ("SHA", ("shahr", "شهر"), ("502806", "504706")),
+    ("DAY", ("daybank", "بانک دی"), ("502938",)),
+    ("SIN", ("sina", "سینا"), ("639346",)),
+    ("SAR", ("sarmayeh", "سرمایه"), ("639607",)),
+    ("GAR", ("gardeshgari", "گردشگری"), ("505416", "505426")),
+    ("IZA", ("ایران زمین", "iranzamin", "iran zamin"), ("505785",)),
+    ("KAR", ("karafarin", "کارآفرین", "كارآفرين"), ("627488", "502910")),
+    ("KHM", ("خاورمیانه", "khavarmianeh", "middle east"), ("585947",)),
+    ("MOL", ("melal", "ملل"), ("606256",)),
+    ("TOS", ("موسسه توسعه", "اعتباری توسعه", "tosee credit"), ("628157",)),
 )
 
 
-def bank_code(sender, number=""):
+def bank_code(sender, number="", override=""):
+    label = (override or "").strip()
+    if label:
+        low = label.lower()
+        for code, names, bins in _BANKS:
+            if label == names[0] or low in (n.lower() for n in names):
+                return code
+            # Kotlin display names are the first Persian short title; also accept exact known titles via bins table below.
+        # Known display names used by BankCardHelper (not always in the keyword tuple as the first item).
+        named = {
+            "ملت": "MEL", "ملی": "MLI", "پارسیان": "PRS", "سامان": "SAM", "پاسارگاد": "PAS",
+            "صادرات": "SAD", "تجارت": "TEJ", "کشاورزی": "KES", "رفاه": "REF", "رسالت": "RES",
+            "آینده": "AYA", "سپه": "SEP", "مهر ایران": "MEH", "اقتصاد نوین": "ENB", "مسکن": "MSK",
+            "پست بانک": "PST", "توسعه تعاون": "TAV", "توسعه صادرات": "TEX", "صنعت و معدن": "SAN",
+            "شهر": "SHA", "دی": "DAY", "سینا": "SIN", "سرمایه": "SAR", "گردشگری": "GAR",
+            "ایران زمین": "IZA", "کارآفرین": "KAR", "خاورمیانه": "KHM", "ملل": "MOL", "توسعه": "TOS",
+        }
+        if label in named:
+            return named[label]
+        # Unknown manual title: still use sender/BIN so the site gets a useful code.
     s = (sender or "").lower()
     n = re.sub(r"\D", "", _norm(number or ""))
     for code, names, bins in _BANKS:

@@ -1,5 +1,6 @@
 package ir.virapay.app
 
+import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.view.View
@@ -14,6 +15,10 @@ abstract class BaseActivity : AppCompatActivity() {
 
     /** Inner screens bounce back to the lock screen if the app is locked. */
     protected open val requiresUnlock: Boolean = true
+
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(AppLocale.wrap(newBase))
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
