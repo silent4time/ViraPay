@@ -13,6 +13,8 @@ from telethon import TelegramClient, events
 from telethon.errors import SessionPasswordNeededError
 import receipt_ocr
 
+import deposit_route as dr
+
 # Official Telegram public client credentials (Desktop) used as defaults
 # so users do not need to register an app on my.telegram.org.
 DEFAULT_API_ID = 2040
@@ -1154,6 +1156,79 @@ def post_signed_json(url, token, payload, timeout=15, urlopen=None, now=None, ev
         return None, str(exc)
 
 
+def post_signed_json_body(url, token, payload, timeout=15, urlopen=None, now=None, event_id=None):
+    """Same signed POST as post_signed_json (§3.2), but also returns the JSON body.
+
+    Returns (status, body_dict_or_None, error). Never raises. The token is never logged."""
+    target = safe_vitrin_url(url)
+    if not target:
+        return None, None, "bad_url"
+    secret = (token or "").strip()
+    if not secret:
+        return None, None, "no_token"
+    opener = urlopen or urllib.request.urlopen
+    data = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")  # compact, as in the SPEC vector
+    timestamp = str(int(now if now is not None else time.time()))
+    eid = event_id or uuid.uuid4().hex
+    req = urllib.request.Request(
+        target,
+        data=data,
+        headers={
+            "Content-Type": "application/json; charset=utf-8",
+            "Accept": "application/json",
+            "Authorization": "Bearer " + secret,
+            "User-Agent": "ViraPay",
+            "X-ViraPay-Timestamp": timestamp,
+            "X-ViraPay-Id": eid,
+            "X-ViraPay-Signature": virapay_sign(secret, timestamp, eid, data),
+        },
+        method="POST",
+    )
+
+    def _parse(raw):
+        try:
+            value = json.loads((raw or b"").decode("utf-8", "replace") or "null")
+            return value if isinstance(value, dict) else None
+        except Exception:
+            return None
+
+    try:
+        with opener(req, timeout=timeout) as resp:
+            status = getattr(resp, "status", None) or getattr(resp, "code", None) or 0
+            return int(status), _parse(resp.read(65536)), None
+    except urllib.error.HTTPError as exc:
+        try:
+            raw = exc.read(65536)
+        except Exception:
+            raw = b""
+        return int(exc.code), _parse(raw), None
+    except Exception as exc:
+        return None, None, str(exc)
+
+
+def probe_destination(dest_json, app_version="", api_url="", api_token="", shop_name=""):
+    """UI «تست HTTPS». bot: signed `ping` to deposit_api.php; wc: the existing vitrin ping to /hook.
+
+    Returns a JSON string {ok, status, mode, error, last_vp1_ping, server_time}. Never returns a secret."""
+    try:
+        raw = json.loads(dest_json)
+    except Exception:
+        return json.dumps({"ok": False, "error": "config"})
+    if (raw.get("kind") or "") == "wc":
+        status, error = post_signed_json(api_url, api_token, vitrin_ping_payload(shop_name))
+        return json.dumps({"ok": classify_http_health(status, error) == "connected", "status": status,
+                           "error": error or "", "mode": "deposit"})
+    store = (raw.get("store") or "").upper()
+    status, body, error = post_signed_json_body(
+        dr.api_action_url(raw.get("api") or "", "ping"), raw.get("token") or "", dr.ping_body(store, app_version))
+    mode, info = dr.decide_mode("legacy", status, body, error, store)
+    return json.dumps({
+        "ok": status == 200 and isinstance(body, dict) and body.get("ok") is True,
+        "status": status, "error": error or ((body or {}).get("error") if isinstance(body, dict) else "") or "",
+        "mode": mode, "last_vp1_ping": info.get("last_vp1_ping"), "server_time": info.get("server_time"),
+    })
+
+
 def extract_deposit_rial(body, rule=None):
     """Rials written as a deposit in one SMS. None for withdrawals or the wrong shape."""
     rule = rule or {"plus": True, "word": None}
@@ -1274,6 +1349,43 @@ def fresh_deposits(activity, sender, rule, now_ms=None):
                 "occurred_at": int(int(date_ms) / 1000) if date_ms else 0,
                 "tracking": extract_sms_tracking(body),
                 "card_last4s": extract_card_last4s(body),
+            })
+    return found
+
+
+def safe_fresh_deposits(activity, sender, rule, now_ms=None):
+    """fresh_deposits() for the automatic-confirmation route: deposit-only, never OTP/password/code SMS.
+
+    Each item is a dict of extracted fields; the SMS body is never returned."""
+    hint = (sender or "").strip().lower()
+    if not hint:
+        return []
+    try:
+        inbox = json.loads(activity.getSmsInboxJson())
+    except Exception:
+        return []
+    now_ms = int(time.time() * 1000) if now_ms is None else now_ms
+    found = []
+    for sms in inbox:
+        sms_id = str(sms.get("id", ""))
+        if not sms_id or sms_id in _used_sms_ids:
+            continue
+        date_ms = sms.get("date") or 0
+        if date_ms and now_ms - date_ms > SMS_MAX_AGE_MS:
+            continue
+        who = (sms.get("sender") or "")
+        if hint not in who.lower():
+            continue
+        body = sms.get("body") or ""
+        rial = dr.deposit_rial(body, rule, extract_deposit_rial)
+        if rial:
+            found.append({
+                "sms_id": sms_id,
+                "rial": int(rial),
+                "ts": int(int(date_ms) / 1000) if date_ms else 0,
+                "tracking": extract_sms_tracking(body),
+                "card_last4s": extract_card_last4s(body),
+                "sender": who,
             })
     return found
 
@@ -1440,6 +1552,8 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
     rule_cfg = cfg.get("rules") or {}
     triggers = active_triggers(rule_cfg.get("triggers"))
     approve_label = (rule_cfg.get("approve_label") or DEFAULT_APPROVE_LABEL).strip() or DEFAULT_APPROVE_LABEL
+    app_version = str(cfg.get("app_version") or "")
+    vp1_per_day = int(cfg.get("vp1_per_day") or dr.VP1_MAX_PER_DAY)
 
     aid, ahash = _resolve_credentials(api_id, api_hash)
     loop = asyncio.new_event_loop()
@@ -1472,6 +1586,18 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
         bale_name = (b.get("bale_username") or "").strip().lstrip("@").lower()
         api_url = safe_vitrin_url(b.get("api_url") or "")
         api_token = (b.get("api_token") or "").strip()
+        dest = dr.clean_destination(b.get("dest"))
+        if dest and dest["kind"] != ("wc" if kind == "vitrin" else "bot"):
+            activity.appendLog("⚠️ %s: نوع مقصد QR با نوع فروشگاه نمی‌خواند؛ تأیید خودکار برای آن خاموش ماند" % (b.get("name") or b.get("id")))
+            dest = None
+        if dest and kind == "vitrin":
+            # A site destination posts to the same /hook with the shop's own token.
+            dest["api"] = api_url or ""
+            dest["token"] = api_token
+        if dest and kind == "kiosk" and not (safe_vitrin_url(dest.get("api")) and len(dest.get("token") or "") >= 16):
+            # A bot destination is only usable after a signed `ping` (§3.3), so it needs api + token.
+            activity.appendLog("⚠️ %s: آدرس API یا توکن مقصد ربات ثبت نشده؛ مثل قبل دکمهٔ تأیید زده می‌شود" % (b.get("name") or b.get("id")))
+            dest = None
         if kind == "vitrin":
             sender = (b.get("sms_sender") or "").strip()
             if sender and not any((c.get("sender") or "").strip() == sender for c in cards):
@@ -1482,7 +1608,7 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
                 })
             if not cards or not api_url or not api_token:
                 continue
-        elif not cards or not (tg_name or bale_name):
+        elif not cards or not (tg_name or bale_name or dest):
             continue
         label_bits = []
         if tg_name:
@@ -1520,12 +1646,55 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
             "kind": kind,
             "api_url": api_url or "",
             "api_token": api_token,
+            "dest": dest,
         }
         shops.append(shop)
         if tg_name:
             tg_index[tg_name] = shop
 
     orders = {}
+
+    # ---- automatic confirmation by deposit (SPEC §6): modes, hints, outbox
+    outbox = dr.Outbox(work_dir)
+    modes_path = os.path.join(work_dir, "dest_modes.json")
+    try:
+        with open(modes_path, encoding="utf-8") as f:
+            dest_modes = json.load(f)
+        if not isinstance(dest_modes, dict):
+            dest_modes = {}
+    except Exception:
+        dest_modes = {}
+    order_hints = {}
+
+    def _save_modes():
+        try:
+            with open(modes_path, "w", encoding="utf-8") as f:
+                json.dump(dest_modes, f)
+        except Exception:
+            pass
+
+    def _mode_of(shop):
+        dest = shop.get("dest")
+        if not dest or not dest.get("enabled"):
+            return "legacy"
+        if shop["kind"] == "vitrin":
+            return "deposit"
+        row = dest_modes.get(shop["id"]) or {}
+        if row.get("store") != dest["store"]:
+            return "legacy"
+        return row.get("mode") if row.get("mode") in ("deposit", "legacy") else "legacy"
+
+    def _caps_of(shop):
+        row = dest_modes.get(shop["id"]) or {}
+        return row.get("capabilities") or []
+
+    def _uses_pipeline(shop):
+        dest = shop.get("dest")
+        if not dest or not dest.get("enabled"):
+            return False
+        if shop["kind"] == "vitrin":
+            return dest["deliver"] != "https"  # https-only sites stay on the unchanged _vitrin_sms loop
+        return _mode_of(shop) == "deposit"
 
     def _open_for(shop):
         return [o for o in orders.values() if o["shop"]["id"] == shop["id"] and not o.get("done")]
@@ -1737,6 +1906,15 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
         return True, rial, note
 
     async def _open_and_verify(shop, side, text, prompt, rial, photo):
+        if shop["kind"] == "kiosk" and _mode_of(shop) == "deposit":
+            # §6.2 deposit mode: virabot confirms by itself; never press the admin button here.
+            code = extract_tracking_code(text) or ""
+            hints = order_hints.setdefault(shop["id"], [])
+            now_hint = time.time()
+            hints[:] = [h for h in hints if now_hint - h["at"] < dr.HINT_SECONDS and h["id_order"] != code]
+            hints.append({"rial": int(rial), "id_order": code, "at": now_hint})
+            activity.appendLog("🤖 %s: تأیید خودکار سرور روشن است؛ دکمه زده نمی‌شود و واریز به سرور فرستاده می‌شود" % shop["label"])
+            return
         order = _touch(
             shop, text, side, prompt, rial,
             message_id=getattr(prompt, "id", None),
@@ -1866,6 +2044,7 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
     need_tg = tg_enabled and any(s["kind"] == "kiosk" and s["tg"] for s in shops)
     need_bale = bale_enabled and any(s["kind"] == "kiosk" and s["bale"] for s in shops)
     has_vitrin = any(s["kind"] == "vitrin" for s in shops)
+    has_bot_dest = any(s["kind"] == "kiosk" and s.get("dest") for s in shops)
     if need_tg:
         client = _make_gateway_client()
         tg_holder["client"] = client
@@ -2125,7 +2304,7 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
         noted = {}
         while not _stop_requested:
             for shop in shops:
-                if shop.get("kind") != "vitrin" or _stop_requested:
+                if shop.get("kind") != "vitrin" or _stop_requested or _uses_pipeline(shop):
                     continue
                 for card in shop["cards"]:
                     deposits = fresh_deposits(activity, card.get("sender"), card.get("rule"))
@@ -2208,6 +2387,225 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
                 _set_channel(activity, "api", "disabled")
             await _sleep_chunk(health_interval_seconds())
 
+    async def _dest_watch():
+        """§6.2: ping each virabot destination on start and every 15 min; pick deposit or legacy click mode."""
+        while not _stop_requested:
+            states = []
+            for shop in shops:
+                dest = shop.get("dest")
+                if _stop_requested:
+                    return
+                if not dest or shop["kind"] != "kiosk" or not dest.get("enabled"):
+                    continue
+                status, body, error = await asyncio.to_thread(
+                    post_signed_json_body,
+                    dr.api_action_url(dest["api"], "ping"),
+                    dest["token"],
+                    dr.ping_body(dest["store"], app_version),
+                )
+                prev = _mode_of(shop)
+                mode, info = dr.decide_mode(prev, status, body, error, dest["store"])
+                row = {"mode": mode, "store": dest["store"], "at": int(time.time())}
+                if info.get("capabilities") is not None:
+                    row["capabilities"] = info.get("capabilities")
+                else:
+                    row["capabilities"] = _caps_of(shop)
+                if info.get("last_vp1_ping") is not None:
+                    row["last_vp1_ping"] = info.get("last_vp1_ping")
+                row["unknown"] = bool(info.get("unknown"))
+                dest_modes[shop["id"]] = row
+                _save_modes()
+                states.append("error" if info.get("unknown") else ("auth" if status == 401 else "connected"))
+                if mode != prev or info.get("unknown"):
+                    if info.get("unknown"):
+                        activity.appendLog("⚠️ %s: سرور ربات پاسخ نداد؛ حالت قبلی (%s) نگه داشته شد" % (
+                            shop["label"], "تأیید خودکار" if prev == "deposit" else "زدن دکمه"))
+                    elif mode == "deposit":
+                        activity.appendLog("🟢 %s: تأیید خودکار سرور روشن است؛ واریزها مستقیم به ربات فرستاده می‌شوند" % shop["label"])
+                    else:
+                        activity.appendLog("ℹ️ %s: تأیید خودکار سرور خاموش است؛ مثل قبل دکمهٔ تأیید زده می‌شود" % shop["label"])
+            if not has_vitrin and states:
+                if any(x == "connected" for x in states):
+                    _set_channel(activity, "api", "connected")
+                elif any(x == "auth" for x in states):
+                    _set_channel(activity, "api", "auth")
+                else:
+                    _set_channel(activity, "api", "error")
+            await _sleep_chunk(dr.PING_SECONDS)
+
+    def _pick_hint(shop, rial, now):
+        hints = [h for h in order_hints.get(shop["id"], []) if now - h["at"] < dr.HINT_SECONDS]
+        same = [h for h in hints if h["rial"] == int(rial) and h["id_order"]]
+        if len(same) != 1:
+            return ""
+        order_hints[shop["id"]] = [h for h in hints if h is not same[0]]
+        return same[0]["id_order"]
+
+    def _collect_deposits(shop, now):
+        dest = shop["dest"]
+        by_sender = {}
+        for card in shop["cards"]:
+            by_sender.setdefault((card.get("sender") or "").strip().lower(), []).append(card)
+        for sender_key, cards_same in by_sender.items():
+            card = cards_same[0]
+            numbers = [c.get("number") or "" for c in cards_same if c.get("number")]
+            for dep in safe_fresh_deposits(activity, card.get("sender"), card.get("rule")):
+                problem = dr.ts_problem(dep.get("ts"), now)
+                if problem:
+                    consume_sms(work_dir, dep["sms_id"])
+                    activity.appendLog("⚠️ %s: پیامک واریز با زمان نامعتبر (%s) کنار گذاشته شد" % (shop["label"], problem))
+                    continue
+                configured = list(numbers)
+                dest_l4 = dr.pick_dest_last4(dep.get("card_last4s"), configured)
+                dep["dest_last4"] = dest_l4
+                dep["payer_last4"] = dr.payer_last4(dep.get("card_last4s"), dest_l4, configured)
+                dep["bank"] = dr.bank_code(card.get("sender"), numbers[0] if numbers else "")
+                dep["sender"] = card.get("sender") or ""
+                key = dr.vp1.dedup_key(dest["store"], int(dep["rial"]), int(dep["ts"]))
+                existing = outbox.rows.get(key)
+                if existing is not None:
+                    if existing.get("state") != "open":
+                        consume_sms(work_dir, dep["sms_id"])
+                    continue
+                row = outbox.add(shop["id"], dest, dep, now)
+                if row is not None:
+                    row["card_last4"] = _card_last4(card.get("number")) if len(numbers) == 1 else ""
+                    sms_l4, _payer = classify_sms_cards(dep.get("card_last4s"), row["card_last4"])
+                    row["sms_card_last4"] = sms_l4
+                    row["label"] = shop["label"]
+                    activity.appendLog("📥 %s: واریز %s ریال در صف ارسال قرار گرفت" % (shop["label"], f"{int(dep['rial']):,}"))
+
+    def _send_sms_lines(dest, text):
+        last = "error"
+        for line in dest.get("lines") or []:
+            try:
+                last = str(activity.sendVp1Sms(line, text))
+            except Exception as exc:
+                last = "error:%s" % exc
+            if last == "ok" or last == "no_permission":
+                return last
+        return last
+
+    async def _drain(now):
+        noted = {}
+        for row in list(outbox.open_rows()):
+            if _stop_requested:
+                return
+            shop = next((x for x in shops if x["id"] == row.get("dest_id")), None)
+            if shop is None or not shop.get("dest") or shop["dest"]["store"] != row.get("store"):
+                continue
+            dest = shop["dest"]
+            if dr.ts_problem(row.get("ts"), now) == "stale":
+                row["state"] = "expired"
+                consume_sms(work_dir, row.get("sms_id"))
+                activity.appendLog("⌛ %s: واریز %s ریال بیش از یک روز ارسال نشد و از صف خارج شد" % (shop["label"], f"{row['rial']:,}"))
+                continue
+            if not _uses_pipeline(shop):
+                continue
+            for action in dr.plan(row, dest, _caps_of(shop), now):
+                if action == "https" and shop["kind"] == "vitrin":
+                    payload = vitrin_payment_payload(
+                        shop.get("name") or "", row["rial"], row["sms_id"], row.get("sender") or "",
+                        row.get("card_last4") or "", row["ts"], row.get("tracking") or "",
+                        row.get("sms_card_last4") or "", row.get("payer_last4") or "",
+                    )
+                    status, error = await asyncio.to_thread(post_signed_json, dest["api"], dest["token"], payload)
+                    health = classify_http_health(status, error)
+                    row["https_tries"] = row.get("https_tries", 0) + 1
+                    if health == "connected":
+                        row["https"] = "done"
+                    elif health == "auth":
+                        row["next_https"] = now + 180
+                        if noted.get(shop["id"]) != "auth":
+                            noted[shop["id"]] = "auth"
+                            activity.appendLog("❌ %s: توکن رد شد؛ پیامک مصرف نشد. این خطای فیلترشکن نیست." % shop["label"])
+                    else:
+                        row["next_https"] = now + dr.backoff(row["https_tries"])
+                elif action == "https":
+                    hint = row.get("id_order") or _pick_hint(shop, row["rial"], now)
+                    if hint:
+                        row["id_order"] = hint
+                    body = dr.confirm_body(dest, row, hint)
+                    status, resp, error = await asyncio.to_thread(
+                        post_signed_json_body, dr.api_action_url(dest["api"], "confirm_by_deposit"), dest["token"], body)
+                    row["https_tries"] = row.get("https_tries", 0) + 1
+                    outcome, wait = dr.confirm_outcome(status, resp, error, row["https_tries"])
+                    if outcome == "done":
+                        row["https"] = "done"
+                        result = (resp or {}).get("result") or ""
+                        if result == "confirmed":
+                            activity.appendLog("✅ %s: سفارش %s با واریز %s ریال خودکار تأیید شد" % (
+                                shop["label"], (resp or {}).get("id_order") or "", f"{row['rial']:,}"))
+                    elif outcome == "legacy":
+                        dest_modes[shop["id"]] = {"mode": "legacy", "store": dest["store"], "at": int(now),
+                                                  "capabilities": _caps_of(shop)}
+                        _save_modes()
+                        activity.appendLog("ℹ️ %s: سرور گفت تأیید خودکار خاموش است؛ به حالت زدن دکمه برگشت" % shop["label"])
+                    elif outcome == "auth":
+                        row["next_https"] = now + wait
+                        if noted.get(shop["id"]) != "auth":
+                            noted[shop["id"]] = "auth"
+                            activity.appendLog("❌ %s: توکن رد شد؛ پیامک مصرف نشد." % shop["label"])
+                    elif outcome == "poison":
+                        row["state"] = "poison"
+                        consume_sms(work_dir, row.get("sms_id"))
+                        activity.appendLog("⚠️ %s: سرور این واریز را سه بار نپذیرفت (%s)؛ از صف خارج شد" % (
+                            shop["label"], (resp or {}).get("error") or status))
+                    else:
+                        row["next_https"] = now + wait
+                elif action == "vp1":
+                    allowed, why = outbox.vp1_allowed(row["key"], now, vp1_per_day)
+                    if not allowed:
+                        if why == "sent_before":
+                            row["vp1"] = "sent"
+                        else:
+                            row["next_vp1"] = now + (dr.VP1_MIN_GAP_SECONDS if why == "gap" else 300)
+                            if why in ("hour", "day") and noted.get("cap") != why:
+                                noted["cap"] = why
+                                activity.appendLog("⚠️ سقف ارسال پیامک VP1 (%s) پر شده است" % ("ساعتی" if why == "hour" else "روزانه"))
+                        continue
+                    text = dr.build_vp1(dest, row["rial"], row["ts"], row.get("bank") or "GEN", row.get("dest_last4") or "")
+                    if not text:
+                        row["vp1"] = "invalid"
+                        continue
+                    outbox.note_vp1_attempt(now)
+                    result = await asyncio.to_thread(_send_sms_lines, dest, text)
+                    row["vp1_tries"] = row.get("vp1_tries", 0) + 1
+                    if result == "ok":
+                        row["vp1"] = "sent"
+                        outbox.note_vp1_sent(row["key"], now)
+                        activity.appendLog("✉️ %s: پیامک VP1 برای واریز %s ریال به خط پنل فرستاده شد" % (shop["label"], f"{row['rial']:,}"))
+                    elif result == "no_permission":
+                        row["next_vp1"] = now + 600
+                        if noted.get("perm") is None:
+                            noted["perm"] = True
+                            activity.appendLog("❌ اجازهٔ ارسال پیامک داده نشده است؛ پیامک VP1 فرستاده نشد")
+                    else:
+                        row["next_vp1"] = now + dr.backoff(row["vp1_tries"])
+                        activity.appendLog("⚠️ %s: ارسال پیامک VP1 ناموفق بود (%s)" % (shop["label"], result))
+            if dr.row_finished(row, dest, _caps_of(shop)):
+                row["state"] = "done"
+                consume_sms(work_dir, row.get("sms_id"))
+                activity.recordTransaction(shop["label"], row.get("dest_last4") or "", int(row["rial"]), True)
+            outbox.save()
+
+    async def _deposit_pipeline():
+        """§6.3: bank SMS → outbox → HTTPS (signed) and/or VP1 SMS. Runs every 15 s."""
+        while not _stop_requested:
+            now = time.time()
+            try:
+                for shop in shops:
+                    if _stop_requested:
+                        return
+                    if _uses_pipeline(shop):
+                        _collect_deposits(shop, now)
+                await _drain(now)
+                outbox.prune(now)
+                outbox.save()
+            except Exception as exc:
+                activity.appendLog("⚠️ صف واریز: %s" % exc)
+            await _sleep_chunk(VITRIN_SMS_SECONDS)
+
     _tg_state = {"v": "idle"}
     _bale_state = {"v": "idle"}
 
@@ -2228,8 +2626,12 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
         if has_vitrin:
             tasks.append(asyncio.create_task(_vitrin_sms()))
             tasks.append(asyncio.create_task(_api_watch()))
-        else:
+        elif not has_bot_dest:
             _set_channel(activity, "api", "disabled")
+        if has_bot_dest:
+            tasks.append(asyncio.create_task(_dest_watch()))
+        if has_vitrin or has_bot_dest:
+            tasks.append(asyncio.create_task(_deposit_pipeline()))
         if not tasks:
             activity.setConnection("error")
             activity.appendLog("❌ هیچ کانالی برای این فروشگاه‌ها روشن نیست.")

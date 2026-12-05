@@ -97,8 +97,9 @@ object Store {
                     .put("sms_sender", bot.smsSender)
                     .put("sms_sample", bot.smsSample)
                     .put("cards", cardsArr)
+                    .also { o -> bot.dest?.let { o.put("dest", it.toJson()) } }
             )
         }
-        return JSONObject().put("bots", botsArr).toString()
+        return JSONObject().put("bots", botsArr).put("app_version", BuildConfig.VERSION_NAME).toString()
     }
 }

@@ -111,6 +111,7 @@ class GatewayService : Service() {
             if (bot.optString("kind") == "vitrin") {
                 useApi = true
             } else {
+                if (bot.optJSONObject("dest") != null) useApi = true
                 if (bot.optString("username").isNotBlank()) useTg = true
                 if (bot.optString("bale_username").isNotBlank()) useBale = true
             }
@@ -190,6 +191,12 @@ class GatewayService : Service() {
                           source: String = "", bank: String = "", userId: String = "") {
         Stats.record(applicationContext, bot, card, rial, ok, source, bank, userId)
     }
+
+    /**
+     * Called from Python (deposit pipeline, SPEC §6.3). Sends one VP1 text to the SMS-panel line
+     * and waits for the radio's result. Returns ok | no_permission | error:<code> | timeout.
+     */
+    fun sendVp1Sms(line: String, text: String): String = Vp1Sender.send(applicationContext, line, text)
 
     /** Called from Python with the receipt photo bytes. Returns OCR text, or ENGINE:reason. */
     fun ocrReceipt(data: ByteArray?): String = ReceiptOcr.recognize(applicationContext, data)

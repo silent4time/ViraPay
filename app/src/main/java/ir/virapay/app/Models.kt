@@ -22,7 +22,9 @@ data class Bot(
     val apiUrl: String = "",
     val apiToken: String = "",
     val smsSender: String = "",
-    val smsSample: String = ""
+    val smsSample: String = "",
+    /** Automatic confirmation destination imported from the QR (SPEC §2.2, §6.2). null = old behaviour. */
+    val dest: Destination? = null
 ) {
     fun isVitrin(): Boolean = kind == "vitrin"
 
@@ -53,6 +55,7 @@ data class Bot(
         .put("api_token", apiToken)
         .put("sms_sender", smsSender)
         .put("sms_sample", smsSample)
+        .also { o -> dest?.let { o.put("dest", it.toJson()) } }
 
     companion object {
         fun fromJson(o: JSONObject) = Bot(
@@ -70,7 +73,8 @@ data class Bot(
             o.optString("api_url"),
             o.optString("api_token"),
             o.optString("sms_sender"),
-            o.optString("sms_sample")
+            o.optString("sms_sample"),
+            o.optJSONObject("dest")?.let { Destination.fromJson(it) }
         )
 
         fun newId(): String = UUID.randomUUID().toString()
@@ -132,5 +136,46 @@ object Digits {
             }
         }
         return sb.toString()
+    }
+}
+
+/**
+ * One confirming destination (a ViraCard site or a virabot install), SPEC §2.
+ * Two independent credentials: [token] signs HTTPS, [secret] (sms_secret) signs VP1 SMS.
+ * Stored only in the app's private SharedPreferences (allowBackup=false), like apiToken.
+ */
+data class Destination(
+    val kind: String,              // wc | bot
+    val store: String,             // ^[A-Z0-9]{2,8}$
+    val secret: String,            // 52 base32 chars
+    val macLen: Int = 8,           // 8 | 10
+    val name: String = "",
+    val api: String = "",          // bot: https://<domain>/deposit_api.php (wc uses the shop's apiUrl)
+    val token: String = "",
+    val linePrimary: String = "",
+    val lineBackup: String = "",
+    val deliver: String = "https", // https | both | vp1
+    val vp1Enabled: Boolean = false,
+    val enabled: Boolean = true
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("kind", kind).put("store", store).put("secret", secret).put("mac_len", macLen)
+        .put("name", name).put("api", api).put("token", token)
+        .put("line_primary", linePrimary).put("line_backup", lineBackup)
+        .put("deliver", deliver).put("vp1_enabled", vp1Enabled).put("enabled", enabled)
+
+    /** Secret shown only as its first 4 and last 4 characters. */
+    fun maskedSecret(): String = if (secret.length > 8) secret.take(4) + "…" + secret.takeLast(4) else "••••"
+
+    companion object {
+        val DELIVER_KEYS = arrayOf("https", "both", "vp1")
+
+        fun fromJson(o: JSONObject) = Destination(
+            o.optString("kind"), o.optString("store"), o.optString("secret"),
+            o.optInt("mac_len", 8), o.optString("name"), o.optString("api"), o.optString("token"),
+            o.optString("line_primary"), o.optString("line_backup"),
+            o.optString("deliver", "https").let { if (it in DELIVER_KEYS) it else "https" },
+            o.optBoolean("vp1_enabled", false), o.optBoolean("enabled", true)
+        )
     }
 }
