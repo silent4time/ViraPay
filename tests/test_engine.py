@@ -475,6 +475,18 @@ class VitrinKeepalive(unittest.TestCase):
         e.consume_sms(None, "2")
         self.assertEqual(e.fresh_deposits(act, "Resalat", rule), [])
 
+    def test_open_orders_filter_the_bank_sms(self):
+        body = json.dumps({"ok": True, "event": "orders", "orders": [{"id": 7, "amount": 400000, "rial": 4000000}]})
+        orders = e.parse_orders_body(200, body)
+        self.assertEqual(e.order_amounts(orders), {400000, 4000000})
+        kept = e.deposits_for_orders(
+            [{"rial": 4000000, "sms_id": "1"}, {"rial": 9000, "sms_id": "2"}],
+            orders,
+        )
+        self.assertEqual([row["sms_id"] for row in kept], ["1"])
+        self.assertIsNone(e.parse_orders_body(404, body))
+        self.assertEqual(e.deposits_for_orders([{"rial": 4000000}], []), [])
+
 
 class MehrIranTrailingPlus(unittest.TestCase):
     """Bank Mehr compact SMS: amount with a trailing + on its own line, date on the next.
