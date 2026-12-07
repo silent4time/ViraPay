@@ -87,44 +87,12 @@ class CardsActivity : BaseActivity() {
             }
             .setNegativeButton(R.string.cancel, null)
             .create()
-        etNumber.addTextChangedListener(object : android.text.TextWatcher {
-                override fun afterTextChanged(s: android.text.Editable?) { updatePreview() }
-                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
-            })
-            etHolder.addTextChangedListener(object : android.text.TextWatcher {
-                override fun afterTextChanged(s: android.text.Editable?) { updatePreview() }
-                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
-            })
-            etSender.addTextChangedListener(object : android.text.TextWatcher {
-                override fun afterTextChanged(s: android.text.Editable?) { updatePreview() }
-                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
-            })
-            updatePreview()
-            showWithFont(dialog)
+        showWithFont(dialog)
     }
 
     private fun showCardDialog(existing: Card?) {
         val bots = Store.bots(this)
         val view = LayoutInflater.from(this).inflate(R.layout.dialog_card, null)
-        val preview = view.findViewById<View>(R.id.cardPreview)
-        val ivBg = preview.findViewById<android.widget.ImageView>(R.id.ivCardBg)
-        val tvNum = preview.findViewById<TextView>(R.id.tvCardNumber)
-        val tvHold = preview.findViewById<TextView>(R.id.tvHolder)
-        val tvBank = preview.findViewById<TextView>(R.id.tvBank)
-
-        fun updatePreview() {
-            val num = etNumber.text?.toString().orEmpty()
-            val hold = etHolder.text?.toString().orEmpty()
-            val snd = etSender.text?.toString().orEmpty()
-            val bank = BankCardHelper.detect(snd, num)
-            ivBg.setImageResource(bank.drawable)
-            tvNum.text = if (num.length >= 4) "•••• •••• •••• " + num.takeLast(4) else "•••• •••• •••• ••••"
-            tvHold.text = hold.ifBlank { "نام دارنده" }
-            tvBank.text = bank.name
-        }
         val tilNumber = view.findViewById<TextInputLayout>(R.id.tilCardNumber)
         val tilAccount = view.findViewById<TextInputLayout>(R.id.tilAccountLast4)
         val tilHolder = view.findViewById<TextInputLayout>(R.id.tilHolder)
@@ -133,7 +101,6 @@ class CardsActivity : BaseActivity() {
         val etNumber = view.findViewById<TextInputEditText>(R.id.etCardNumber)
         val etAccount = view.findViewById<TextInputEditText>(R.id.etAccountLast4)
         val etHolder = view.findViewById<TextInputEditText>(R.id.etHolder)
-        val etSender = view.findViewById<TextInputEditText>(R.id.etSender)
         val etSender = view.findViewById<TextInputEditText>(R.id.etSender)
         val etSample = view.findViewById<TextInputEditText>(R.id.etSample)
         val actBank = view.findViewById<MaterialAutoCompleteTextView>(R.id.actBank)
@@ -148,7 +115,6 @@ class CardsActivity : BaseActivity() {
             etNumber.setText(existing.number)
             etAccount.setText(existing.accountNumber)
             etHolder.setText(existing.holder)
-            updatePreview()
             etSender.setText(existing.sender)
             etSample.setText(existing.sampleSms)
             val bank = existing.bankOverride.ifBlank { auto }
@@ -210,23 +176,7 @@ class CardsActivity : BaseActivity() {
                 render()
             }
         }
-        etNumber.addTextChangedListener(object : android.text.TextWatcher {
-                override fun afterTextChanged(s: android.text.Editable?) { updatePreview() }
-                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
-            })
-            etHolder.addTextChangedListener(object : android.text.TextWatcher {
-                override fun afterTextChanged(s: android.text.Editable?) { updatePreview() }
-                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
-            })
-            etSender.addTextChangedListener(object : android.text.TextWatcher {
-                override fun afterTextChanged(s: android.text.Editable?) { updatePreview() }
-                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
-            })
-            updatePreview()
-            showWithFont(dialog)
+        showWithFont(dialog)
     }
 
     private fun fontAdapter(items: List<String>): ArrayAdapter<String> {
