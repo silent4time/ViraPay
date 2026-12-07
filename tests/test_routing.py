@@ -108,6 +108,61 @@ class AmountAndSender(unittest.TestCase):
         self.assertTrue(e.clock_is_skewed("Tue, 15 Nov 1994 08:12:31 GMT", now=784887151 + 301))
 
 
+class Inquiry(unittest.TestCase):
+    def test_url_and_payload_match_the_payment_webhook(self):
+        self.assertEqual(
+            e.inquiry_url("https://shop.example.com/wp-json/viracard/v1/hook"),
+            "https://shop.example.com/wp-json/viracard/v1/inquiry",
+        )
+        pay = e.vitrin_payment_payload("فروشگاه", 1500000, "sms1", "3000", "5670", 1765100000, "TRK", "5670", "1111", "2222")
+        asked = e.inquiry_payload("فروشگاه", 1500000, "sms1", "3000", "5670", 1765100000, "TRK", "5670", "1111", "2222")
+        self.assertEqual(asked["event"], "inquiry")
+        self.assertEqual(set(asked) - {"event"}, set(pay) - {"event"})
+        self.assertNotIn("sms_account", asked)
+
+    def test_classify(self):
+        self.assertEqual(e.classify_inquiry(200, {"ok": True, "v": 1, "match": "yes", "reason": "fit"}, None), "yes")
+        self.assertEqual(e.classify_inquiry(200, {"ok": True, "v": 1, "match": "yes", "reason": "duplicate"}, None), "yes")
+        self.assertEqual(e.classify_inquiry(200, {"ok": True, "v": 1, "match": "no", "reason": "none"}, None), "no")
+        self.assertEqual(e.classify_inquiry(200, {"ok": True, "v": 1, "match": "ambiguous", "reason": "multiple"}, None), "unknown")
+        self.assertEqual(e.classify_inquiry(404, {"code": "rest_no_route"}, None), "unknown")
+        self.assertEqual(e.classify_inquiry(401, {"ok": False, "error": "unauthorized"}, None), "unknown")
+        self.assertEqual(e.classify_inquiry(429, {"ok": False, "error": "limited"}, None), "unknown")
+        self.assertEqual(e.classify_inquiry(None, None, "timed out"), "unknown")
+
+    def test_one_yes_sends_when_no_bot_matches(self):
+        self.assertEqual(
+            e.resolve_shared_inquiry(["site-a", "site-b"], ["site-a", "site-b"], {"site-a": "yes", "site-b": "no"}, [], []),
+            ("send", "site-a"),
+        )
+
+    def test_unknown_or_two_yes_or_a_bot_stays_in_review(self):
+        owners = ["site-a", "site-b", "bot"]
+        vitrins = ["site-a", "site-b"]
+        self.assertEqual(
+            e.resolve_shared_inquiry(owners, vitrins, {"site-a": "yes", "site-b": "unknown"}, ["bot"], []),
+            ("review", None),
+        )
+        self.assertEqual(
+            e.resolve_shared_inquiry(owners, vitrins, {"site-a": "yes", "site-b": "yes"}, ["bot"], []),
+            ("review", None),
+        )
+        self.assertEqual(
+            e.resolve_shared_inquiry(owners, vitrins, {"site-a": "yes", "site-b": "no"}, ["bot"], ["bot"]),
+            ("review", None),
+        )
+        self.assertEqual(
+            e.resolve_shared_inquiry(["site", "pipe"], ["site"], {"site": "yes"}, [], []),
+            ("review", None),
+        )
+
+    def test_no_vitrin_keeps_the_click_bot_rule(self):
+        self.assertEqual(
+            e.resolve_shared_inquiry(["a", "b"], [], {}, ["a", "b"], ["b"]),
+            ("single", "b"),
+        )
+
+
 class JalaliDates(unittest.TestCase):
     def test_nowruz_2026(self):
         self.assertEqual(jalali.format_date(2026, 3, 21, persian=False), "1405/01/01")
