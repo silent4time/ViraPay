@@ -897,6 +897,79 @@ def virapay_sign(token, timestamp, event_id, body):
     return "sha256=" + hmac.new(secret, message, hashlib.sha256).hexdigest()
 
 
+def get_bearer_json(url, token, timeout=15, urlopen=None):
+    """GET JSON with the store token. Returns (status, body, error). Never raises."""
+    target = safe_vitrin_url(url)
+    if not target:
+        return None, None, "bad_url"
+    secret = (token or "").strip()
+    if not secret:
+        return None, None, "no_token"
+    opener = urlopen or urllib.request.urlopen
+    req = urllib.request.Request(
+        target,
+        headers={
+            "Accept": "application/json",
+            "Authorization": "Bearer " + secret,
+            "User-Agent": "ViraPay",
+        },
+        method="GET",
+    )
+    try:
+        with opener(req, timeout=timeout) as resp:
+            status = int(getattr(resp, "status", None) or getattr(resp, "code", None) or 0)
+            raw = resp.read()
+            return status, raw.decode("utf-8", "replace"), None
+    except urllib.error.HTTPError as exc:
+        raw = b""
+        try:
+            raw = exc.read() or b""
+        except Exception:
+            raw = b""
+        return int(exc.code), raw.decode("utf-8", "replace"), None
+    except Exception as exc:
+        return None, None, str(exc)
+
+
+def parse_orders_body(status, body):
+    """Open invoices, or None when this site does not publish them."""
+    if int(status or 0) != 200 or not body:
+        return None
+    try:
+        data = json.loads(body)
+    except Exception:
+        return None
+    if not isinstance(data, dict) or data.get("event") != "orders":
+        return None
+    rows = data.get("orders")
+    return rows if isinstance(rows, list) else []
+
+
+def order_amounts(orders):
+    """Rial amounts a deposit may match, including a toman figure stored as rial."""
+    wanted = set()
+    for order in orders or []:
+        if not isinstance(order, dict):
+            continue
+        try:
+            rial = int(order.get("rial") or 0)
+            amount = int(order.get("amount") or 0)
+        except (TypeError, ValueError):
+            continue
+        if rial > 0:
+            wanted.add(rial)
+        if amount > 0:
+            wanted.add(amount)
+            wanted.add(amount * 10)
+    return wanted
+
+
+def deposits_for_orders(deposits, orders):
+    """Keep only SMS amounts that belong to an open invoice."""
+    wanted = order_amounts(orders)
+    return [row for row in deposits or [] if int(row.get("rial") or 0) in wanted]
+
+
 def post_signed_json(url, token, payload, timeout=15, urlopen=None, now=None, event_id=None):
     """POST JSON with a bearer token and an HMAC signature. Returns (status, error). Never raises."""
     target = safe_vitrin_url(url)
@@ -1696,16 +1769,33 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
         return digits[-4:] if len(digits) >= 4 else ""
 
     async def _vitrin_sms():
-        """Push a matched deposit as soon as the SMS arrives. Do not wait 3 minutes."""
+        """Match a bank SMS with an open invoice, then tell the site directly."""
         noted = {}
+        seen_orders = {}
         while not _stop_requested:
             for shop in shops:
                 if shop.get("kind") != "vitrin" or _stop_requested:
                     continue
+                status, body, error = await asyncio.to_thread(
+                    get_bearer_json,
+                    shop.get("api_url") or "",
+                    shop.get("api_token") or "",
+                )
+                orders = parse_orders_body(status, body)
+                if orders is not None and seen_orders.get(shop["id"]) != len(orders):
+                    seen_orders[shop["id"]] = len(orders)
+                    activity.appendLog("📋 %s: %s سفارش باز از سایت خوانده شد" % (shop["label"], len(orders)))
                 for card in shop["cards"]:
                     deposits = fresh_deposits(activity, card.get("sender"), card.get("rule"))
                     if not deposits:
                         continue
+                    if orders is not None:
+                        deposits = deposits_for_orders(deposits, orders)
+                        if not deposits:
+                            if orders and noted.get(shop["id"]) != "no-amount":
+                                noted[shop["id"]] = "no-amount"
+                                activity.appendLog("ℹ️ %s: پیامک بانک با مبلغ سفارش باز جور نشد" % shop["label"])
+                            continue
                     for dep in deposits:
                         if _stop_requested:
                             return
