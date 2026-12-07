@@ -3084,10 +3084,11 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
             _stat(shop, st if action == "done" else ST_FAILED, rial, sms_id, stat_card, sender_name, detail)
             return True
         vitrin_tries[tkey] = n
-        vitrin_pending.setdefault(tkey, {
+        row = vitrin_pending.setdefault(tkey, {
             "rial": int(rial or 0), "card": stat_card, "bank": sender_name,
             "at": int(dep.get("occurred_at") or dep.get("ts") or 0) or int(time.time()),
         })
+        row["next"] = time.time() + VITRIN_SMS_SECONDS
         if action == "auth":
             activity.appendLog("❌ %s: %s (تلاش %d)؛ پیامک مصرف نشد. این خطای فیلترشکن نیست." % (shop["label"], detail, n))
         elif detail == "سایت مشغول بود":
@@ -3101,7 +3102,12 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
         """('handled', None) when sent or recorded, else ('single', shop_id) or ('review', None)."""
         sms_id = dep.get("sms_id")
         async with shared_lock:
-            if sms_id in shared_done or sms_id in _used_sms_ids:
+            if sms_id in _used_sms_ids:
+                return ("handled", None)
+            waiting = [info for (sid, mid), info in vitrin_pending.items() if mid == sms_id]
+            if waiting and min(info.get("next") or 0 for info in waiting) > time.time():
+                return ("retry", None)
+            if sms_id in shared_done:
                 return ("handled", None)
             vitrins = [shops_by_id[sid] for sid in owners if sid in shops_by_id and shops_by_id[sid]["kind"] == "vitrin"]
             local = _click_ids(owners)
@@ -3141,11 +3147,27 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
             return ("retry", None)
         return ("handled", None)
 
+    def _expire_vitrin_pending():
+        """Drop a vitrin send that is still failing after 30 minutes, including a pipeline (VP1) shop."""
+        now = time.time()
+        for tkey, info in list(vitrin_pending.items()):
+            if now - info["at"] <= dr.MAX_AGE_SECONDS:
+                continue
+            vitrin_pending.pop(tkey, None)
+            vitrin_tries.pop(tkey, None)
+            consume_sms(work_dir, tkey[1])
+            shop = shops_by_id.get(tkey[0])
+            label = shop["label"] if shop else tkey[0]
+            activity.appendLog("⌛ %s: واریز %s ریال تا ۳۰ دقیقه به سایت نرسید و دیگر ارسال نمی‌شود" % (label, f"{info['rial']:,}"))
+            if shop:
+                _stat(shop, ST_EXPIRED, info["rial"], tkey[1], info.get("card") or "", info.get("bank") or "", "پیامک بیش از ۳۰ دقیقه مانده بود")
+
     async def _vitrin_sms():
         """Push a matched deposit as soon as the SMS arrives. Do not wait 3 minutes."""
         tries = vitrin_tries
         pending = vitrin_pending  # (shop id, sms id) -> what to show if the SMS gets too old before delivery
         while not _stop_requested:
+            _expire_vitrin_pending()
             for shop in shops:
                 if shop.get("kind") != "vitrin" or _stop_requested or _uses_pipeline(shop):
                     continue
@@ -3227,14 +3249,6 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
                             activity.appendLog("⚠️ %s: سایت جواب نداد (تلاش %d)؛ پیامک نگه داشته شد تا دوباره ارسال شود." % (shop["label"], n))
                         _stat(shop, ST_FAILED, rial, sms_id, stat_card, sender_name, "%s (تلاش %d)" % (detail, n))
                         break
-                # An SMS older than 30 minutes is no longer sent (the same rule as the SMS reader): say so once.
-                for tkey, info in list(pending.items()):
-                    if tkey[0] == shop["id"] and time.time() - info["at"] > dr.MAX_AGE_SECONDS:
-                        pending.pop(tkey, None)
-                        tries.pop(tkey, None)
-                        consume_sms(work_dir, tkey[1])
-                        activity.appendLog("⌛ %s: واریز %s ریال تا ۳۰ دقیقه به سایت نرسید و دیگر ارسال نمی‌شود" % (shop["label"], f"{info['rial']:,}"))
-                        _stat(shop, ST_EXPIRED, info["rial"], tkey[1], info["card"], info["bank"], "پیامک بیش از ۳۰ دقیقه مانده بود")
             await wait_for_work(VITRIN_SMS_SECONDS)
 
     async def _api_watch():
