@@ -3101,7 +3101,14 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
                 row["unknown"] = bool(info.get("unknown"))
                 dest_modes[shop["id"]] = row
                 _save_modes()
-                states.append("error" if info.get("unknown") else ("auth" if status == 401 else "connected"))
+                if error == "clock_skew":
+                    states.append("auth")
+                elif info.get("unknown"):
+                    states.append("error")
+                elif status == 401:
+                    states.append("auth")
+                else:
+                    states.append("connected")
                 if error != "clock_skew" and (mode != prev or info.get("unknown")):
                     if info.get("unknown"):
                         activity.appendLog("⚠️ %s: سرور ربات پاسخ نداد؛ حالت قبلی (%s) نگه داشته شد" % (

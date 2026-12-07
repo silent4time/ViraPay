@@ -312,8 +312,10 @@ def confirm_body(dest, dep, id_order=""):
 def decide_mode(prev, status, body, error, store):
     """(mode, info) after a `ping`. Never switches to deposit on a failed probe (§6.2)."""
     prev = prev if prev in ("deposit", "legacy") else "legacy"
+    # A rejected ping caused only by the phone clock is not a mode decision.
+    # Keep the previous mode so automatic confirmation is not turned off.
     if error == "clock_skew":
-        error = None
+        return prev, {"unknown": True, "reason": "clock_skew"}
     if error or status is None:
         return prev, {"unknown": True}
     if status == 200 and isinstance(body, dict) and body.get("ok") is True:
