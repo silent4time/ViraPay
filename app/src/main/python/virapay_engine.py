@@ -68,8 +68,8 @@ def _normalize(text):
 
 def sender_matches(hint, sender):
     """Phone numbers compare on the last 10 digits. Any other sender stays a substring match."""
-    hint = (hint or "").strip()
-    who = (sender or "").strip()
+    hint = _normalize(hint or "").strip()
+    who = _normalize(sender or "").strip()
     if not hint:
         return False
     hint_body = re.sub(r"[\s+\-()]", "", hint)
@@ -1508,15 +1508,20 @@ def probe_destination(dest_json, app_version="", api_url="", api_token="", shop_
         return json.dumps({"ok": False, "error": "config"})
     if (raw.get("kind") or "") == "wc":
         status, error = post_signed_json(api_url, api_token, vitrin_ping_payload(shop_name))
+        shown = "اختلاف ساعت" if error == "clock_skew" else (error or "")
         return json.dumps({"ok": classify_http_health(status, error) == "connected", "status": status,
-                           "error": error or "", "mode": "deposit"})
+                           "error": shown, "mode": "deposit"})
     store = (raw.get("store") or "").upper()
     status, body, error = post_signed_json_body(
         dr.api_action_url(raw.get("api") or "", "ping"), raw.get("token") or "", dr.ping_body(store, app_version))
     mode, info = dr.decide_mode("legacy", status, body, error, store)
+    if error == "clock_skew":
+        shown = "اختلاف ساعت"
+    else:
+        shown = error or ((body or {}).get("error") if isinstance(body, dict) else "") or ""
     return json.dumps({
         "ok": status == 200 and isinstance(body, dict) and body.get("ok") is True,
-        "status": status, "error": error or ((body or {}).get("error") if isinstance(body, dict) else "") or "",
+        "status": status, "error": shown,
         "mode": mode, "last_vp1_ping": info.get("last_vp1_ping"), "server_time": info.get("server_time"),
     })
 
@@ -3043,9 +3048,10 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
                 )
                 health = classify_http_health(status, error)
                 states.append(health)
-                if last.get(shop["id"]) == health:
+                signature = (health, "clock" if error == "clock_skew" else "")
+                if last.get(shop["id"]) == signature:
                     continue
-                last[shop["id"]] = health
+                last[shop["id"]] = signature
                 if health == "connected":
                     activity.appendLog("🟢 %s: سایت پاسخ داد" % shop["label"])
                 elif health == "auth":
@@ -3083,6 +3089,8 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
                 )
                 prev = _mode_of(shop)
                 mode, info = dr.decide_mode(prev, status, body, error, dest["store"])
+                if error == "clock_skew":
+                    activity.appendLog("❌ %s: اختلاف ساعت گوشی با سرور بیشتر از ۵ دقیقه است. ساعت را درست کنید؛ این خطای فیلترشکن نیست." % shop["label"])
                 row = {"mode": mode, "store": dest["store"], "at": int(time.time())}
                 if info.get("capabilities") is not None:
                     row["capabilities"] = info.get("capabilities")
@@ -3094,7 +3102,7 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
                 dest_modes[shop["id"]] = row
                 _save_modes()
                 states.append("error" if info.get("unknown") else ("auth" if status == 401 else "connected"))
-                if mode != prev or info.get("unknown"):
+                if error != "clock_skew" and (mode != prev or info.get("unknown")):
                     if info.get("unknown"):
                         activity.appendLog("⚠️ %s: سرور ربات پاسخ نداد؛ حالت قبلی (%s) نگه داشته شد" % (
                             shop["label"], "تأیید خودکار" if prev == "deposit" else "زدن دکمه"))
@@ -3237,7 +3245,10 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
                         activity.appendLog("ℹ️ %s: سرور گفت تأیید خودکار خاموش است؛ به حالت زدن دکمه برگشت" % shop["label"])
                     elif outcome == "auth":
                         row["next_https"] = now + wait
-                        activity.appendLog("❌ %s: توکن رد شد (تلاش %d)؛ پیامک مصرف نشد." % (shop["label"], row["https_tries"]))
+                        if error == "clock_skew":
+                            activity.appendLog("❌ %s: اختلاف ساعت گوشی با سرور بیشتر از ۵ دقیقه است (تلاش %d)؛ پیامک مصرف نشد." % (shop["label"], row["https_tries"]))
+                        else:
+                            activity.appendLog("❌ %s: توکن رد شد (تلاش %d)؛ پیامک مصرف نشد." % (shop["label"], row["https_tries"]))
                     elif outcome == "poison":
                         row["state"] = "poison"
                         consume_sms(work_dir, row.get("sms_id"))

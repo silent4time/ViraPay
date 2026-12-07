@@ -97,6 +97,7 @@ class AmountAndSender(unittest.TestCase):
         self.assertTrue(e.sender_matches("09336576290", "+989336576290"))
         self.assertTrue(e.sender_matches("+989336576290", "09336576290"))
         self.assertFalse(e.sender_matches("09336576290", "09120000000"))
+        self.assertTrue(e.sender_matches("۰۹۳۳۶۵۷۶۲۹۰", "+989336576290"))
         self.assertTrue(e.sender_matches("Resalat", "Bank Resalat"))
         self.assertFalse(e.sender_matches("Mellat", "Resalat"))
 

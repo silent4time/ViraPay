@@ -312,6 +312,8 @@ def confirm_body(dest, dep, id_order=""):
 def decide_mode(prev, status, body, error, store):
     """(mode, info) after a `ping`. Never switches to deposit on a failed probe (§6.2)."""
     prev = prev if prev in ("deposit", "legacy") else "legacy"
+    if error == "clock_skew":
+        error = None
     if error or status is None:
         return prev, {"unknown": True}
     if status == 200 and isinstance(body, dict) and body.get("ok") is True:
@@ -337,6 +339,8 @@ def confirm_outcome(status, body, error, tries):
 
     Returns (action, retry_after_seconds): done | auth | legacy | retry | poison.
     """
+    if error == "clock_skew":
+        error = None
     if error or status is None:
         return "retry", backoff(tries)
     if 200 <= status < 300:
