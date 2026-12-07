@@ -94,6 +94,12 @@ class MainActivity : BaseActivity() {
         }
         statsSignature = ""
         ui.post(ticker)
+        BatteryGuard.onReturned(this) { refreshBatteryStatus() }
+    }
+
+    private fun refreshBatteryStatus() {
+        if (!::tvConnBattery.isInitialized) return
+        BatteryGuard.bindStatusViews(tvConnBattery, btnBatteryFix)
     }
 
     override fun onPause() {

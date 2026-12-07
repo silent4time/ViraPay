@@ -124,13 +124,17 @@ object Stats {
         return false
     }
 
-    /** A row's card is the full number or only its last 4 digits (the SMS digits); compare with the card or its account digits. */
+    /** A row's card is the full number, the full account, or only its last 4 digits. */
     fun cardMatches(txCard: String, card: Card): Boolean {
-        val t = txCard.filter { it.isDigit() }
-        if (t.isEmpty()) return false
-        if (t == card.number) return true
-        if (t.length != 4) return false
-        return (card.number.length >= 4 && card.number.endsWith(t)) || (card.accountLast4.isNotEmpty() && card.accountLast4 == t)
+        val only = Digits.only(txCard)
+        if (only.isEmpty()) return false
+        val pan = Digits.only(card.number)
+        if (only == pan) return true
+        val accountDigits = CardDigits.accountDigits(card.accountNumber)
+        if (accountDigits.isNotEmpty() && only == accountDigits) return true
+        if (only.length != 4) return false
+        return (pan.length >= 4 && pan.endsWith(only)) ||
+            (accountDigits.length >= 4 && accountDigits.endsWith(only))
     }
 
     private fun sameName(key: String, name: String): Boolean {

@@ -67,6 +67,30 @@
                 android:textAlignment="viewStart" />
         </com.google.android.material.textfield.TextInputLayout>
 
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="4dp"
+            android:text="@string/shop_cards_title"
+            android:textColor="@color/vp_primary"
+            android:textSize="14sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/tvShopCardsCount"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="6dp"
+            android:textColor="@color/vp_text_secondary"
+            android:textSize="13sp" />
+
+        <LinearLayout
+            android:id="@+id/boxShopCards"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="14dp"
+            android:orientation="vertical" />
+
         <LinearLayout
             android:id="@+id/boxKiosk"
             android:layout_width="match_parent"

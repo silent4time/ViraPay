@@ -47,6 +47,16 @@
             android:textStyle="bold" />
 
         <TextView
+            android:id="@+id/tvShops"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:textAlignment="viewStart"
+            android:textColor="#F5F5F5"
+            android:textDirection="rtl"
+            android:textSize="13sp" />
+
+        <TextView
             android:id="@+id/tvHolder"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"

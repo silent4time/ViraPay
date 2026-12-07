@@ -23,7 +23,32 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
  */
 object BatteryGuard {
 
+    private const val PREFS = "ViraPayPrefs"
     const val PREF_PROMPT_DONE = "battery_prompt_done"
+    const val PREF_OEM_AUTOSTART = "oem_autostart_confirmed"
+
+    enum class Level { OK, OEM_PENDING, RESTRICTED }
+
+    data class Snapshot(
+        val ignoringBattery: Boolean,
+        val backgroundRestricted: Boolean,
+        val family: String?,
+        val oemConfirmed: Boolean
+    ) {
+        val hardRestricted: Boolean get() = !ignoringBattery || backgroundRestricted
+        val level: Level
+            get() = when {
+                hardRestricted -> Level.RESTRICTED
+                family.isNullOrEmpty() || oemConfirmed -> Level.OK
+                else -> Level.OEM_PENDING
+            }
+        val shouldPromptOnStart: Boolean get() = hardRestricted
+        val shouldAskOemConfirm: Boolean get() = !hardRestricted && !family.isNullOrEmpty() && !oemConfirmed
+        val fullyOk: Boolean get() = level == Level.OK
+    }
+
+    @Volatile
+    private var pendingReturn: String? = null
 
     data class OemIntentSpec(
         val packageName: String,
@@ -119,9 +144,74 @@ object BatteryGuard {
         }
     }
 
-    fun logIfRestricted(context: Context) {
-        if (!isIgnoringBatteryOptimizations(context)) {
+    fun isBackgroundRestricted(context: Context): Boolean {
+        if (android.os.Build.VERSION.SDK_INT < 28) return false
+        return try {
+            val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
+            am?.isBackgroundRestricted == true
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    fun isOemAutostartConfirmed(context: Context): Boolean =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(PREF_OEM_AUTOSTART, false)
+
+    fun markOemAutostartConfirmed(context: Context) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit().putBoolean(PREF_OEM_AUTOSTART, true).apply()
+    }
+
+    fun snapshot(context: Context, family: String? = deviceFamily()): Snapshot = Snapshot(
+        isIgnoringBatteryOptimizations(context),
+        isBackgroundRestricted(context),
+        family,
+        isOemAutostartConfirmed(context)
+    )
+
+    fun statusLabelRes(snap: Snapshot): Int = when (snap.level) {
+        Level.OK -> R.string.battery_unrestricted
+        Level.OEM_PENDING -> R.string.battery_oem_pending
+        Level.RESTRICTED -> R.string.battery_restricted
+    }
+
+    fun statusColorRes(snap: Snapshot): Int = when (snap.level) {
+        Level.OK -> R.color.vp_success
+        Level.OEM_PENDING -> R.color.vp_gold
+        Level.RESTRICTED -> R.color.vp_error
+    }
+
+    fun logIfRestricted(context: Context, snap: Snapshot = snapshot(context)) {
+        if (snap.hardRestricted) {
             LogBus.append(context.getString(R.string.log_battery_restricted))
+        }
+    }
+
+    fun onReturned(activity: AppCompatActivity, refresh: () -> Unit) {
+        val which = pendingReturn
+        pendingReturn = null
+        refresh()
+        if (which == "oem" && snapshot(activity).shouldAskOemConfirm) {
+            askOemAutostartConfirm(activity, refresh)
+        }
+    }
+
+    fun askOemAutostartConfirm(activity: AppCompatActivity, refresh: () -> Unit) {
+        if (activity.isFinishing || activity.isDestroyed) return
+        val dialog = MaterialAlertDialogBuilder(activity)
+            .setTitle(R.string.battery_oem_confirm_title)
+            .setMessage(R.string.battery_oem_confirm_message)
+            .setPositiveButton(R.string.battery_oem_confirm_yes) { _, _ ->
+                markOemAutostartConfirmed(activity)
+                refresh()
+            }
+            .setNegativeButton(R.string.battery_oem_confirm_no, null)
+            .create()
+        dialog.setOnShowListener { Fonts.apply(dialog.window?.decorView) }
+        try {
+            dialog.show()
+            Fonts.apply(dialog.window?.decorView)
+        } catch (e: Exception) {
         }
     }
 
@@ -130,43 +220,38 @@ object BatteryGuard {
      * Marked done after the dialog is shown (or skipped because already exempt).
      */
     fun maybePromptOnFirstRun(activity: AppCompatActivity) {
-        val prefs = activity.getSharedPreferences("ViraPayPrefs", Context.MODE_PRIVATE)
+        val prefs = activity.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         if (prefs.getBoolean(PREF_PROMPT_DONE, false)) return
-        if (isIgnoringBatteryOptimizations(activity)) {
-            prefs.edit().putBoolean(PREF_PROMPT_DONE, true).apply()
-            return
-        }
         prefs.edit().putBoolean(PREF_PROMPT_DONE, true).apply()
+        if (snapshot(activity).fullyOk) return
         showExplainAndFix(activity)
     }
 
-    /** Called when the user starts the gateway while still battery-optimized. */
+    /** Called when the user starts the gateway while the phone can still sleep the app. */
     fun promptWhenStartingGateway(activity: AppCompatActivity) {
-        if (isIgnoringBatteryOptimizations(activity)) return
+        if (!snapshot(activity).shouldPromptOnStart) return
         showExplainAndFix(activity)
     }
 
     fun showExplainAndFix(activity: AppCompatActivity) {
         if (activity.isFinishing || activity.isDestroyed) return
-        val unrestricted = isIgnoringBatteryOptimizations(activity)
-        val message = if (unrestricted && deviceFamily() != null) {
-            activity.getString(R.string.battery_dialog_oem_only)
-        } else if (unrestricted) {
-            activity.getString(R.string.battery_already_ok)
-        } else {
-            activity.getString(R.string.battery_dialog_message)
+        val snap = snapshot(activity)
+        val message = when (snap.level) {
+            Level.OK -> activity.getString(R.string.battery_already_ok)
+            Level.OEM_PENDING -> activity.getString(R.string.battery_dialog_oem_only)
+            Level.RESTRICTED -> activity.getString(R.string.battery_dialog_message)
         }
         val dialog = MaterialAlertDialogBuilder(activity)
             .setTitle(R.string.battery_dialog_title)
             .setMessage(message)
             .setNegativeButton(R.string.later, null)
             .create()
-        if (!unrestricted) {
+        if (snap.hardRestricted) {
             dialog.setButton(AlertDialog.BUTTON_POSITIVE, activity.getString(R.string.battery_allow)) { _, _ ->
                 openExemptionRequest(activity)
             }
         }
-        if (deviceFamily() != null || !unrestricted) {
+        if (snap.level != Level.OK) {
             val oemLabel = activity.getString(R.string.battery_oem_settings)
             dialog.setButton(AlertDialog.BUTTON_NEUTRAL, oemLabel) { _, _ ->
                 openOemOrAppSettings(activity)
@@ -177,12 +262,12 @@ object BatteryGuard {
             dialog.show()
             Fonts.apply(dialog.window?.decorView)
         } catch (e: Exception) {
-            if (!unrestricted) openExemptionRequest(activity)
+            if (snap.hardRestricted) openExemptionRequest(activity)
         }
     }
 
     fun openExemptionRequest(activity: Activity): Boolean {
-        if (isIgnoringBatteryOptimizations(activity)) return true
+        if (isIgnoringBatteryOptimizations(activity) && !isBackgroundRestricted(activity)) return true
         val request = requestIgnoreIntent(activity.packageName)
         if (tryStart(activity, request)) return true
         val list = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
@@ -195,9 +280,14 @@ object BatteryGuard {
         val pm = activity.packageManager
         for (spec in oemSpecsFor(deviceFamily())) {
             val intent = intentFromSpec(spec)
-            if (canResolve(pm, intent) && tryStart(activity, intent)) return true
+            if (canResolve(pm, intent) && tryStart(activity, intent)) {
+                pendingReturn = "oem"
+                return true
+            }
         }
-        return tryStart(activity, appDetailsIntent(pkg))
+        val opened = tryStart(activity, appDetailsIntent(pkg))
+        if (opened) pendingReturn = "oem"
+        return opened
     }
 
     fun intentFromSpec(spec: OemIntentSpec): Intent {
@@ -230,9 +320,9 @@ object BatteryGuard {
 
     fun bindStatusViews(status: android.widget.TextView, fixButton: View?) {
         val ctx = status.context
-        val ok = isIgnoringBatteryOptimizations(ctx)
-        status.setText(statusLabelRes(ctx))
-        status.setTextColor(androidx.core.content.ContextCompat.getColor(ctx, statusColorRes(ctx)))
-        fixButton?.visibility = if (ok) View.GONE else View.VISIBLE
+        val snap = snapshot(ctx)
+        status.setText(statusLabelRes(snap))
+        status.setTextColor(androidx.core.content.ContextCompat.getColor(ctx, statusColorRes(snap)))
+        fixButton?.visibility = if (snap.fullyOk) View.GONE else View.VISIBLE
     }
 }

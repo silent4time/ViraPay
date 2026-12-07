@@ -24,15 +24,23 @@ data class Bot(
     val smsSender: String = "",
     val smsSample: String = "",
     /** Automatic confirmation destination imported from the QR (SPEC §2.2, §6.2). null = old behaviour. */
-    val dest: Destination? = null
+    val dest: Destination? = null,
+    /** Card ids linked to this shop. A card may appear on several shops. */
+    val cardIds: List<String> = emptyList()
 ) {
     fun isVitrin(): Boolean = kind == "vitrin"
 
-    /** A site shop can start with no card row: sender and sample live on the shop. */
+    /** Sender and sample saved on the shop before cards were picked inside the shop. */
+    fun hasLegacySms(): Boolean = smsSender.isNotBlank() && smsSample.isNotBlank()
+
+    /** A site is ready with linked cards, or with the old sender+sample pair. */
     fun isReadyVitrin(): Boolean {
-        if (!isVitrin() || apiToken.isBlank() || smsSender.isBlank() || smsSample.isBlank()) return false
+        if (!isVitrin() || apiToken.isBlank()) return false
+        if (cardIds.isEmpty() && !hasLegacySms()) return false
         val uri = android.net.Uri.parse(apiUrl.trim())
-        return uri.scheme == "https" && !uri.host.isNullOrBlank() && uri.userInfo.isNullOrBlank()
+        val host = uri.host
+        if (uri.scheme != "https" || host.isNullOrBlank()) return false
+        return uri.userInfo.isNullOrBlank()
     }
 
     fun displayLabel(): String {
@@ -55,6 +63,7 @@ data class Bot(
         .put("api_token", apiToken)
         .put("sms_sender", smsSender)
         .put("sms_sample", smsSample)
+        .put("card_ids", org.json.JSONArray(cardIds))
         .also { o -> dest?.let { o.put("dest", it.toJson()) } }
 
     companion object {
@@ -74,27 +83,40 @@ data class Bot(
             o.optString("api_token"),
             o.optString("sms_sender"),
             o.optString("sms_sample"),
-            o.optJSONObject("dest")?.let { Destination.fromJson(it) }
+            o.optJSONObject("dest")?.let { Destination.fromJson(it) },
+            o.optJSONArray("card_ids")?.let { arr ->
+                (0 until arr.length()).map { arr.optString(it) }.filter { it.isNotBlank() }.distinct()
+            } ?: emptyList()
         )
 
         fun newId(): String = UUID.randomUUID().toString()
     }
 }
 
-/** A bank card. A card belongs to exactly ONE bot (botRef); a bot can own many cards. */
+/**
+ * A bank card, independent of shops. Shops link to it by id.
+ * [botRef] is only the legacy shop id used by the one-time link migration.
+ */
 data class Card(
     val id: String,
     val number: String,     // 16 digits
     val holder: String,
     val sampleSms: String,  // a real deposit SMS, used to learn the SMS format
     val sender: String,     // SMS sender (short code / number / name)
-    val botRef: String,     // Bot.id this card is assigned to
-    val accountLast4: String = ""  // optional: last 4 digits of the account number the bank SMS prints instead of the card
+    val botRef: String = "",
+    val accountNumber: String = "",  // full account, separators allowed; legacy saves stored only the last 4
+    val bankOverride: String = ""    // optional Persian/English bank name; empty = detect
 ) {
+    val accountLast4: String
+        get() {
+            val only = Digits.only(accountNumber)
+            return if (only.length >= 4) only.takeLast(4) else ""
+        }
+
     fun toJson(): JSONObject = JSONObject()
         .put("id", id).put("number", number).put("holder", holder)
         .put("sample", sampleSms).put("sender", sender).put("bot", botRef)
-        .put("account_last4", accountLast4)
+        .put("account_number", accountNumber).put("bank_override", bankOverride)
 
     fun masked(): String = if (number.length >= 4) "•••• •••• •••• " + number.takeLast(4) else number
 
@@ -106,11 +128,14 @@ data class Card(
     }
 
     companion object {
-        fun fromJson(o: JSONObject) = Card(
-            o.getString("id"), o.getString("number"), o.optString("holder"),
-            o.optString("sample"), o.optString("sender"), o.getString("bot"),
-            o.optString("account_last4")
-        )
+        fun fromJson(o: JSONObject): Card {
+            val account = o.optString("account_number").ifBlank { o.optString("account_last4") }
+            return Card(
+                o.getString("id"), o.getString("number"), o.optString("holder"),
+                o.optString("sample"), o.optString("sender"), o.optString("bot"),
+                account, o.optString("bank_override")
+            )
+        }
 
         fun newId(): String = UUID.randomUUID().toString()
     }

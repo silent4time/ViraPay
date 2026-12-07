@@ -1,0 +1,88 @@
+"""Shared-card routing added with 2.2.0 (beta8 behaviour) plus Jalali display dates."""
+import os
+import sys
+import types
+import unittest
+
+for name in ("telethon", "telethon.errors"):
+    sys.modules.setdefault(name, types.ModuleType(name))
+sys.modules["telethon"].TelegramClient = object
+sys.modules["telethon"].events = object
+sys.modules["telethon.errors"].SessionPasswordNeededError = Exception
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "app", "src", "main", "python"))
+
+import deposit_route as dr  # noqa: E402
+import jalali  # noqa: E402
+import virapay_engine as e  # noqa: E402
+
+
+def card(cid, number, sender="Bank", account="", bank=""):
+    return {
+        "id": cid,
+        "number": number,
+        "sender": sender,
+        "account_number": account,
+        "bank_override": bank,
+        "key": "id:" + cid,
+    }
+
+
+class PrintedGroups(unittest.TestCase):
+    def test_prefix_and_last4(self):
+        groups = e.extract_printed_groups("از 6037990011112001 به 4047****1234")
+        self.assertEqual(groups[0], {"last4": "2001", "prefix": "6037"})
+        self.assertEqual(groups[1]["last4"], "1234")
+        self.assertEqual(groups[1]["prefix"], "4047")
+        self.assertEqual(e.extract_card_last4s("از 6037990011112001 به 4047****1234"), ["2001", "1234"])
+
+    def test_account_digits_prefer_full_number(self):
+        self.assertEqual(e._account_digits({"account_number": "12-3456.7890", "account_last4": "0000"}), "1234567890")
+        self.assertEqual(e.card_identifiers({"number": "6037990000001111", "account_number": "9999888877772001"}), ["1111", "2001"])
+
+
+class SharedDecision(unittest.TestCase):
+    def test_one_owner_is_sent(self):
+        self.assertEqual(e.shared_decision(["a"], [], []), ("single", "a"))
+
+    def test_site_owner_stays_in_review(self):
+        # A shop that is not a local click-bot (a site, or a server-confirmed bot) is not in local_click_ids.
+        self.assertEqual(e.shared_decision(["bot", "site"], ["bot"], ["bot"]), ("review", None))
+
+    def test_exactly_one_open_order_is_sent(self):
+        self.assertEqual(e.shared_decision(["a", "b"], ["a", "b"], ["b"]), ("single", "b"))
+
+    def test_zero_or_two_open_orders_stay_in_review(self):
+        self.assertEqual(e.shared_decision(["a", "b"], ["a", "b"], []), ("review", None))
+        self.assertEqual(e.shared_decision(["a", "b"], ["a", "b"], ["a", "b"]), ("review", None))
+
+
+class RouteSms(unittest.TestCase):
+    def test_printed_digits_go_only_to_that_cards_shops(self):
+        a = card("a", "6037990000001111")
+        b = card("b", "6037990000002222")
+        links = {"id:a": ["shop1", "shop2"], "id:b": ["shop2"]}
+        pick, owners = e.route_sms([{"last4": "1111", "prefix": "6037"}], [a, b], links)
+        self.assertEqual(pick["card"]["id"], "a")
+        self.assertEqual(owners, ["shop1", "shop2"])
+
+    def test_unknown_card_lists_every_shop_of_the_sender(self):
+        a = card("a", "6037990000001111", sender="Resalat")
+        b = card("b", "6219860000002222", sender="Resalat")
+        links = {"id:a": ["s1"], "id:b": ["s2"]}
+        pick, owners = e.route_sms([], [a, b], links)
+        self.assertIsNone(pick["card"])
+        self.assertEqual(owners, ["s1", "s2"])
+
+
+class Banks(unittest.TestCase):
+    def test_ansar_is_sepah_and_override_wins(self):
+        self.assertEqual(dr.bank_code("انصار", ""), "SEP")
+        self.assertEqual(dr.bank_code("", "6273810000000000"), "SEP")
+        self.assertEqual(dr.bank_code("ملت", "6037990000000000", "رسالت"), "RES")
+        self.assertEqual(dr.bank_code("unknown", "6063730000000000"), "MEH")
+
+
+class JalaliDates(unittest.TestCase):
+    def test_nowruz_2026(self):
+        self.assertEqual(jalali.format_date(2026, 3, 21, persian=False), "1405/01/01")
+        self.assertTrue(jalali.format_date(2026, 3, 21).startswith("۱۴۰۵"))

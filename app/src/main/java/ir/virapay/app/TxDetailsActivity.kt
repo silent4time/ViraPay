@@ -13,9 +13,6 @@ import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import java.text.NumberFormat
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 class TxDetailsActivity : BaseActivity() {
 
@@ -75,7 +72,6 @@ class TxDetailsActivity : BaseActivity() {
 
     private class TxAdapter(private val onDelete: (Tx) -> Unit) : RecyclerView.Adapter<TxAdapter.VH>() {
         private val items = mutableListOf<Tx>()
-        private val fmt = SimpleDateFormat("yyyy/MM/dd HH:mm", Locale.getDefault())
 
         fun submit(list: List<Tx>) {
             items.clear()
@@ -90,7 +86,7 @@ class TxDetailsActivity : BaseActivity() {
 
         override fun onBindViewHolder(holder: VH, position: Int) {
             val tx = items[position]
-            val date = fmt.format(Date(tx.time))
+            val date = Jalali.format(tx.time)
             holder.shop.text = tx.bot
             holder.source.text = "مرجع: ${tx.source.ifBlank { "—" }}"
             holder.bank.text = "بانک: ${tx.bank.ifBlank { "—" }}"

@@ -12,6 +12,7 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.WindowManager
 import android.widget.ArrayAdapter
+import android.widget.CheckBox
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
@@ -86,7 +87,7 @@ class BotsActivity : BaseActivity() {
 
             val cardsCount = Store.cardsOf(this, bot.id).size
             if (bot.isVitrin()) {
-                v.findViewById<TextView>(R.id.tvCardsCount).text = "ویترین"
+                v.findViewById<TextView>(R.id.tvCardsCount).text = "ویترین · $cardsCount کارت"
                 v.findViewById<TextView>(R.id.tvLine1).text = "سایت: " + (bot.apiUrl.ifBlank { "ثبت نشده" })
                 v.findViewById<TextView>(R.id.tvLine2).text = "سرشماره: " + (bot.smsSender.ifBlank { "ثبت نشده" })
                 val sample = bot.smsSample.ifBlank { "ثبت نشده" }
@@ -231,6 +232,42 @@ class BotsActivity : BaseActivity() {
             etBtn.setText("تایید")
         }
 
+        val boxCards = view.findViewById<LinearLayout>(R.id.boxShopCards)
+        val tvCardCount = view.findViewById<TextView>(R.id.tvShopCardsCount)
+        val allCards = Store.cards(this)
+        val selected = ArrayList<String>()
+        selected.addAll(existing?.cardIds ?: emptyList())
+        fun paintCount() {
+            tvCardCount.text = getString(R.string.shop_cards_count, selected.size)
+        }
+        paintCount()
+        if (allCards.isEmpty()) {
+            val empty = TextView(this)
+            empty.text = getString(R.string.card_shops_none)
+            boxCards.addView(empty)
+        } else {
+            for (card in allCards) {
+                val check = CheckBox(this)
+                check.text = card.grouped() + " · " + card.sender
+                check.isChecked = card.id in selected
+                check.setOnCheckedChangeListener { _, checked ->
+                    if (check.tag == "sync") return@setOnCheckedChangeListener
+                    val next = Links.toggle(selected.toList(), card.id, checked)
+                    if (next == null) {
+                        check.tag = "sync"
+                        check.isChecked = false
+                        check.tag = null
+                        toast(R.string.shop_cards_max)
+                        return@setOnCheckedChangeListener
+                    }
+                    selected.clear()
+                    selected.addAll(next)
+                    paintCount()
+                }
+                boxCards.addView(check)
+            }
+        }
+
         val destUi = DestUi(view, existing, { kind }) {
             Triple(etApiUrl.text?.toString().orEmpty().trim(), etApiToken.text?.toString().orEmpty().trim(),
                 etName.text?.toString().orEmpty().trim())
@@ -278,15 +315,20 @@ class BotsActivity : BaseActivity() {
                         tilApiToken.error = "توکن سایت را وارد کنید"
                         ok = false
                     }
-                    if (smsSender.isEmpty()) {
+                    val hasCard = selected.isNotEmpty()
+                    if (!hasCard && smsSender.isEmpty()) {
                         tilSmsSender.error = "سرشماره پیامک را وارد کنید"
                         ok = false
                     }
-                    if (smsSample.isEmpty()) {
+                    if (!hasCard && smsSample.isEmpty()) {
                         tilSmsSample.error = "نمونه پیامک واریز را وارد کنید"
                         ok = false
                     }
                 } else {
+                if (selected.isEmpty()) {
+                    toast(R.string.shop_need_card)
+                    ok = false
+                }
                 if (user.isEmpty() && baleUser.isEmpty()) {
                     tilUser.error = getString(R.string.shop_need_one)
                     tilBaleUser.error = getString(R.string.shop_need_one)
@@ -351,7 +393,8 @@ class BotsActivity : BaseActivity() {
                         if (savedKind == "vitrin") apiToken else "",
                         if (savedKind == "vitrin") smsSender else "",
                         if (savedKind == "vitrin") smsSample else "",
-                        finalDest
+                        finalDest,
+                        selected.toList()
                     )
                 )
                 dialog.dismiss()
