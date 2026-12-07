@@ -469,7 +469,7 @@ class MainActivity : BaseActivity() {
                     bold = true, indentDp = 0, topDp = 12
                 )
             )
-            for (card in cards.filter { it.botRef == bot.id }) {
+            for (card in Store.cardsOf(this, bot.id)) {
                 val n = tx.count { TxStatus.isSuccess(it, now) && Stats.cardMatches(it.card, card) }
                 llStats.addView(
                     statRow(
