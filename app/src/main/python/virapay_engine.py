@@ -1443,29 +1443,39 @@ def extract_sms_tracking(text):
     return ""
 
 
-def extract_card_last4s(text):
-    """Last four digits of card / account numbers printed in an SMS, in SMS order. Amounts are ignored.
+def extract_printed_groups(text):
+    """Card / account groups printed in an SMS, in SMS order. Amounts are ignored.
+
+    Each item is `{"last4": "2001", "prefix": "4047"}`. `prefix` is the leading
+    digits when the SMS prints a masked form like `4047…2001` or `6037****1234`;
+    it is the first four digits of a plain 16-digit card number. Amounts are ignored.
 
     Forms: 16 plain digits, `6037****1234`, `6037 **** 1234`, `4047…2001`, `4047..2001`,
     `4047xx2001`, `4047xxxxxxxxxx2001`."""
     norm = _normalize(text or "")
     hits = []
-
     for match in re.finditer(r"(?<![\d*])((?:\d{4}[\s\-]*){3}\d{4})(?!\d)", norm):
         digits = re.sub(r"\D", "", match.group(1))
         if len(digits) == 16:
-            hits.append((match.start(), digits[-4:]))
+            hits.append((match.start(), digits[-4:], digits[:4]))
     for match in re.finditer(r"(?<!\d)(\d{4})(?:[\s\-]*\*){2,}[\s\-]*(\d{4})(?!\d)", norm):
-        hits.append((match.start(), match.group(2)))
+        hits.append((match.start(), match.group(2), match.group(1)))
     for match in re.finditer(r"(?<!\d)(\d{4})\*+(\d{4})(?!\d)", norm):
-        hits.append((match.start(), match.group(2)))
+        hits.append((match.start(), match.group(2), match.group(1)))
     for match in _CARD_MASK_RE.finditer(norm):
-        hits.append((match.start(), match.group(2)))
+        hits.append((match.start(), match.group(2), match.group(1)))
     found = []
-    for _pos, value in sorted(hits, key=lambda item: item[0]):
-        if value not in found:
-            found.append(value)
+    seen = set()
+    for _pos, last4, prefix in sorted(hits, key=lambda item: item[0]):
+        if last4 not in seen:
+            seen.add(last4)
+            found.append({"last4": last4, "prefix": prefix or ""})
     return found
+
+
+def extract_card_last4s(text):
+    """Last four digits of card / account numbers printed in an SMS, in SMS order."""
+    return [g["last4"] for g in extract_printed_groups(text)]
 
 
 def _digits4(value):
@@ -1474,20 +1484,74 @@ def _digits4(value):
     return digits[-4:] if len(digits) >= 4 else ""
 
 
+def _account_digits(card):
+    """Normalized digits of the configured account (full number or legacy last-4)."""
+    raw = card.get("account_number")
+    if raw is None or str(raw).strip() == "":
+        raw = card.get("account_last4") or ""
+    return re.sub(r"\D", "", _normalize(str(raw)))
+
+
 def card_identifiers(card):
     """Digits that identify a configured card inside a bank SMS: card last-4 and optional account last-4."""
     ids = []
-    for value in (card.get("number"), card.get("account_last4")):
-        item = _digits4(value)
-        if item and item not in ids:
+    item = _digits4(card.get("number"))
+    if item:
+        ids.append(item)
+    acc = _account_digits(card)
+    if len(acc) >= 4:
+        item = acc[-4:]
+        if item not in ids:
             ids.append(item)
     return ids
+
+
+def _printed_items(printed):
+    """Normalize printed groups to dicts with last4 and optional prefix.
+
+    Accepts last-4 strings (existing callers), dicts from extract_printed_groups,
+    or (prefix, last4) tuples.
+    """
+    out = []
+    seen = set()
+    for item in printed or []:
+        if isinstance(item, dict):
+            last4 = str(item.get("last4") or "")
+            prefix = str(item.get("prefix") or "")
+        elif isinstance(item, (tuple, list)) and len(item) >= 2 and not isinstance(item, (str, bytes)):
+            prefix, last4 = str(item[0] or ""), str(item[1] or "")
+        else:
+            last4, prefix = str(item or ""), ""
+        if last4 and last4 not in seen:
+            seen.add(last4)
+            out.append({"last4": last4, "prefix": prefix})
+    return out
+
+
+def _printed_matches_card(group, card):
+    """Last-4 equality, plus prefix vs start of the stored number when that number is long enough."""
+    last4 = group["last4"]
+    prefix = group.get("prefix") or ""
+    candidates = []
+    pan = re.sub(r"\D", "", _normalize(card.get("number") or ""))
+    acc = _account_digits(card)
+    if len(pan) >= 4:
+        candidates.append(pan)
+    if len(acc) >= 4:
+        candidates.append(acc)
+    for cand in candidates:
+        if cand[-4:] != last4:
+            continue
+        if prefix and len(cand) >= len(prefix) + 4 and not cand.startswith(prefix):
+            continue
+        return True
+    return False
 
 
 def attribute_sms_card(printed, cards):
     """Which configured card (of one SMS sender) a deposit SMS belongs to. Never guesses.
 
-    `printed` = last-4 groups printed in the SMS (SMS order); `cards` = the shop's cards for that sender.
+    `printed` = last-4 strings or `{last4, prefix}` groups in SMS order; `cards` = that sender's cards.
     Returns a dict:
       card               the attributed card or None
       match              "digits" | "sender" | "ambiguous" | "none"
@@ -1497,18 +1561,18 @@ def attribute_sms_card(printed, cards):
       sms_account_last4  dest digits printed in the SMS (card or account digits)
       payer_last4        another printed group that is not ours (only when the destination is known)
     """
-    items = []
-    for item in printed or []:
-        if item and item not in items:
-            items.append(item)
+    groups = _printed_items(printed)
+    items = [g["last4"] for g in groups]
     ids_of = [card_identifiers(card) for card in cards]
     hits = {}
-    for digits in items:
-        for index, ids in enumerate(ids_of):
-            if digits in ids:
-                hits.setdefault(index, digits)
-    out = {"card": None, "match": "none", "dest_last4": "", "card_last4": "", "sms_card_last4": "",
-           "sms_account_last4": "", "payer_last4": ""}
+    for group in groups:
+        for index, card in enumerate(cards):
+            if _printed_matches_card(group, card):
+                hits.setdefault(index, group["last4"])
+    out = {
+        "card": None, "match": "none", "dest_last4": "", "card_last4": "",
+        "sms_card_last4": "", "sms_account_last4": "", "payer_last4": "",
+    }
     if len(hits) == 1:
         index, digits = next(iter(hits.items()))
         out["card"] = cards[index]
@@ -1561,6 +1625,91 @@ def classify_sms_cards(last4s, dest_last4):
     return "", ""
 
 
+MAX_CARDS_PER_SHOP = 10
+SHARED_REVIEW_DETAIL = "کارت مشترک چند فروشگاه (%s)؛ برای جلوگیری از تأیید دوباره، خودکار ارسال یا تأیید نشد. دستی بررسی کنید."
+
+
+def card_key(card):
+    """Stable identity of one configured card: the app's card id, else number|sender|account digits."""
+    cid = str(card.get("id") or "").strip()
+    if cid:
+        return "id:" + cid
+    number = re.sub(r"\D", "", _normalize(str(card.get("number") or "")))
+    sender = (card.get("sender") or "").strip().lower()
+    return f"n:{number!s}|{sender!s}|{_account_digits(card)!s}"
+
+
+def route_sms(printed, sender_cards, links):
+    """Which card and which shops one deposit SMS belongs to, across ALL shops.
+
+    `sender_cards` = every configured card with this SMS sender (each card once, even if shared);
+    `links` = card key -> [shop id, ...] in shop order.
+    Returns (pick, shop_ids). A card found by its printed digits routes only to its own shops.
+    Without a unique card, every shop that has a card of this sender could own the SMS."""
+    pick = attribute_sms_card(printed, sender_cards)
+    owners = []
+    if pick["card"] is not None:
+        for sid in links.get(pick["card"].get("key") or card_key(pick["card"]), []):
+            if sid not in owners:
+                owners.append(sid)
+    else:
+        for card in sender_cards:
+            for sid in links.get(card.get("key") or card_key(card), []):
+                if sid not in owners:
+                    owners.append(sid)
+    return pick, owners
+
+
+def shared_decision(owner_ids, local_click_ids, pending_ids):
+    """Safety rule for one SMS whose card is linked to several shops (never guesses, never confirms twice).
+
+    owner_ids        shops the SMS may belong to
+    local_click_ids  owners that confirm by clicking in their bot chat (their open orders are known here)
+    pending_ids      owners that have an open order of exactly this amount
+    Returns ("single", shop_id) or ("review", None).
+    A site or a server-confirmed bot decides on its own the moment it receives a payment, and it has no
+    dry-run, so a shared SMS is never sent to any of them automatically. Only when every owner is a
+    click-mode bot and exactly one has an open order of this amount is that one confirmed."""
+    owners = list(dict.fromkeys(owner_ids or []))
+    if len(owners) == 1:
+        return ("single", owners[0])
+    if not owners:
+        return ("review", None)
+    if any(sid not in set(local_click_ids or []) for sid in owners):
+        return ("review", None)
+    hits = [sid for sid in owners if sid in set(pending_ids or [])]
+    if len(hits) == 1:
+        return ("single", hits[0])
+    return ("review", None)
+
+
+def match_bank_sms_all(activity, expected_rial, sender_hint, rule=None):
+    """Every unconsumed deposit SMS of this sender and exact amount: [(body, sms_id), ...]."""
+    out = []
+    try:
+        sms_list = json.loads(activity.getSmsInboxJson())
+    except Exception:
+        return out
+    now_ms = int(time.time() * 1000)
+    for sms in sms_list:
+        sms_id = str(sms.get("id", ""))
+        sender = sms.get("sender", "")
+        body = sms.get("body", "")
+        date_ms = sms.get("date", 0)
+        if sms_id in _used_sms_ids:
+            continue
+        if date_ms and now_ms - date_ms > SMS_MAX_AGE_MS:
+            continue
+        if (
+            sender_hint
+            and sender_hint.lower() in sender.lower()
+            and not dr.is_sensitive_sms(body)
+            and amount_matches(body, expected_rial, rule)
+        ):
+            out.append((body, sms_id))
+    return out
+
+
 def fresh_deposits(activity, sender, rule, now_ms=None):
     """Unconsumed deposit SMS from this sender. Each item is a dict, never the raw body."""
     hint = (sender or "").strip().lower()
@@ -1591,6 +1740,7 @@ def fresh_deposits(activity, sender, rule, now_ms=None):
                 "occurred_at": int(int(date_ms) / 1000) if date_ms else 0,
                 "tracking": extract_sms_tracking(body),
                 "card_last4s": extract_card_last4s(body),
+                "printed": extract_printed_groups(body),
             })
     return found
 
@@ -1627,11 +1777,10 @@ def safe_fresh_deposits(activity, sender, rule, now_ms=None):
                 "ts": int(int(date_ms) / 1000) if date_ms else 0,
                 "tracking": extract_sms_tracking(body),
                 "card_last4s": extract_card_last4s(body),
+                "printed": extract_printed_groups(body),
                 "sender": who,
             })
     return found
-
-
 _TRACK_PATTERNS = (
     r"کد\s*پیگیری\s*پرداخت\s*[:：\-]?\s*([0-9A-Za-z][0-9A-Za-z\-]{3,})",
     r"کد\s*پیگیری\s*[:：\-]?\s*([0-9A-Za-z][0-9A-Za-z\-]{3,})",
@@ -1809,18 +1958,34 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
 
     shops = []
     tg_index = {}
+    registry = {}
     for b in cfg.get("bots", []):
         cards = []
         for c in b.get("cards", []):
             number = (c.get("number") or "").strip()
             sender = (c.get("sender") or "").strip()
             if number and sender:
-                cards.append({
+                key = card_key(c)
+                if key in registry:
+                    if registry[key] not in cards:
+                        cards.append(registry[key])
+                    continue
+                raw_account = c.get("account_number")
+                if raw_account is None or str(raw_account).strip() == "":
+                    raw_account = c.get("account_last4") or ""
+                raw_account = str(raw_account).strip()
+                acc_digits = re.sub(r"\D", "", _normalize(raw_account))
+                item = {
+                    "key": key,
                     "number": number,
-                    "account_last4": _digits4(c.get("account_last4")) if len(re.sub(r"\D", "", _normalize(str(c.get("account_last4") or "")))) == 4 else "",
+                    "account_number": raw_account,
+                    "account_last4": acc_digits[-4:] if len(acc_digits) >= 4 else "",
                     "sender": sender,
+                    "bank_override": (c.get("bank_override") or "").strip(),
                     "rule": build_rule(c.get("sample", "")),
-                })
+                }
+                registry[key] = item
+                cards.append(item)
         kind = (b.get("kind") or "kiosk").strip().lower()
         if kind not in ("kiosk", "vitrin"):
             kind = "kiosk"
@@ -1844,6 +2009,7 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
             sender = (b.get("sms_sender") or "").strip()
             if sender and not any((c.get("sender") or "").strip() == sender for c in cards):
                 cards.append({
+                    "key": "legacy:%s" % b.get("id"),
                     "number": "",
                     "sender": sender,
                     "rule": build_rule(b.get("sms_sample") or ""),
@@ -1893,6 +2059,20 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
         shops.append(shop)
         if tg_name:
             tg_index[tg_name] = shop
+
+    shops_by_id = {s["id"]: s for s in shops}
+    links = {}
+    sender_cards = {}
+    for s in shops:
+        for card in s["cards"]:
+            key = card.get("key") or card_key(card)
+            links.setdefault(key, [])
+            if s["id"] not in links[key]:
+                links[key].append(s["id"])
+            group = sender_cards.setdefault((card.get("sender") or "").strip().lower(), [])
+            if not any(item is card for item in group):
+                group.append(card)
+    shared_done = set()
 
     orders = {}
 
@@ -2029,11 +2209,52 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
             if _stop_requested or order.get("done") or ledger.status(key) == "done":
                 return
             matched = None
+            review = None
             for card in shop["cards"]:
-                ok, _body, sms_id = match_bank_sms(activity, rial, card["sender"], card["rule"])
-                if ok:
-                    matched = (card, sms_id)
+                skey = (card.get("sender") or "").strip().lower()
+                for body, sms_id in match_bank_sms_all(activity, rial, card["sender"], card["rule"]):
+                    pick, owners = route_sms(
+                        extract_printed_groups(body),
+                        sender_cards.get(skey) or [card],
+                        links,
+                    )
+                    if shop["id"] not in owners:
+                        continue
+                    if len(owners) > 1:
+                        local = [sid for sid in owners
+                                 if sid in shops_by_id
+                                 and shops_by_id[sid]["kind"] == "kiosk" and not _uses_pipeline(shops_by_id[sid])]
+                        pending = [
+                            sid for sid in owners
+                            if sid in shops_by_id and any(
+                                int(o.get("rial") or 0) == int(rial) for o in _open_for(shops_by_id[sid])
+                            )
+                        ]
+                        verdict, winner = shared_decision(owners, local, pending)
+                        if verdict != "single" or winner != shop["id"]:
+                            review = (sms_id, owners, pick)
+                            continue
+                    matched = (pick.get("card") or card, sms_id)
                     break
+                if matched:
+                    break
+            if not matched and review:
+                sms_id, owners, pick = review
+                if sms_id not in shared_done:
+                    shared_done.add(sms_id)
+                    detail = SHARED_REVIEW_DETAIL % _owner_names(owners)
+                    activity.appendLog(
+                        f"🟡 {shop['label']!s}: واریز {f'{rial:,}'!s} ریال روی کارت مشترک ({_owner_names(owners)!s}) با چند سفارش باز یا فروشگاه سایتی جور است؛ دکمه زده نشد"
+                    )
+                    for sid in owners:
+                        if sid in shops_by_id:
+                            _stat(
+                                shops_by_id[sid], ST_REVIEW, rial, sms_id,
+                                (pick.get("card") or {}).get("number") or "",
+                                (pick.get("card") or card).get("sender") or "",
+                                detail,
+                            )
+                return
             if not matched:
                 reason = diagnose_sms(activity, rial, shop["cards"])
                 if reason != last_reason:
@@ -2042,7 +2263,7 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
                 await asyncio.sleep(10)
                 continue
             card, sms_id = matched
-            activity.appendLog("✅ پیامک کارت ••••%s با مبلغ جور شد" % card["number"][-4:])
+            activity.appendLog("✅ پیامک کارت ••••%s با مبلغ جور شد" % (card.get("number") or "")[-4:])
             if not ledger.begin(key, side):
                 activity.appendLog("ℹ️ %s: این رسید فقط یک بار تأیید می‌شود؛ دکمهٔ دوم زده نشد" % shop["label"])
                 return
@@ -2061,7 +2282,7 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
             ledger.finish(key)
             order["done"] = True
             activity.appendLog("🟢 دکمه «%s» در %s زده شد؛ پیامک مصرف شد" % (detail, side))
-            activity.recordTransaction(shop_stats_key(shop), card["number"], int(rial), True)
+            activity.recordTransaction(shop_stats_key(shop), card.get("number") or "", int(rial), True)
             return
         activity.appendLog("⏳ %s: تا یک دقیقه پیامک منطبق نیامد؛ آخرین دلیل: %s" % (shop["label"], last_reason or "نامشخص"))
 
@@ -2560,6 +2781,35 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
             groups.setdefault((card.get("sender") or "").strip().lower(), []).append(card)
         return groups
 
+    def _owner_names(owner_ids):
+        return "، ".join(
+            shops_by_id[sid].get("name") or shops_by_id[sid]["label"]
+            for sid in owner_ids if sid in shops_by_id
+        )
+
+    def _shared_review(dep, owner_ids, pick, sender_name):
+        """A shared card's SMS that cannot be given to exactly one shop: consume once, mark review everywhere."""
+        sms_id = dep.get("sms_id")
+        rial = int(dep.get("rial") or 0)
+        consume_sms(work_dir, sms_id)
+        if sms_id in shared_done:
+            return
+        shared_done.add(sms_id)
+        card = pick.get("card") or {}
+        stat_card = card.get("number") or pick.get("card_last4") or pick.get("dest_last4") or ""
+        detail = SHARED_REVIEW_DETAIL % _owner_names(owner_ids)
+        activity.appendLog(
+            f"🟡 واریز {f'{rial:,}'!s} ریال روی کارت مشترک ({_owner_names(owner_ids)!s}) خودکار تأیید نشد؛ برای جلوگیری از تأیید دوباره در بررسی ماند"
+        )
+        for sid in owner_ids:
+            if sid in shops_by_id:
+                _stat(shops_by_id[sid], ST_REVIEW, rial, sms_id, stat_card, sender_name, detail)
+
+    def _route(shop, dep, sender_key, cards_same):
+        """(pick, owners). Falls back to this shop's own cards of the sender."""
+        pool = sender_cards.get(sender_key) or cards_same
+        return route_sms(dep.get("printed") or dep.get("card_last4s"), pool, links)
+
     async def _vitrin_sms():
         """Push a matched deposit as soon as the SMS arrives. Do not wait 3 minutes."""
         tries = {}
@@ -2581,9 +2831,16 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
                         if _stop_requested:
                             return
                         sms_id = dep.get("sms_id")
+                        if sms_id in _used_sms_ids:
+                            continue
                         rial = dep.get("rial")
                         sender_name = cards_same[0].get("sender") or ""
-                        pick = attribute_sms_card(dep.get("card_last4s"), cards_same)
+                        pick, owners = _route(shop, dep, _sender_key, cards_same)
+                        if shop["id"] not in owners:
+                            continue
+                        if len(owners) > 1:
+                            _shared_review(dep, owners, pick, sender_name)
+                            continue
                         card = pick["card"] or {}
                         stat_card = card.get("number") or pick["card_last4"] or pick["dest_last4"]
                         payload = vitrin_payment_payload(
@@ -2744,12 +3001,17 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
                 problem = dr.ts_problem(dep.get("ts"), now)
                 if problem:
                     consume_sms(work_dir, dep["sms_id"])
-                    activity.appendLog("⚠️ %s: پیامک واریز با زمان نامعتبر (%s) کنار گذاشته شد" % (shop["label"], problem))
+                    activity.appendLog(f"⚠️ {shop['label']!s}: پیامک واریز با زمان نامعتبر ({problem!s}) کنار گذاشته شد")
                     continue
-                pick = attribute_sms_card(dep.get("card_last4s"), cards_same)
+                pick, owners = _route(shop, dep, sender_key, cards_same)
+                if shop["id"] not in owners:
+                    continue
+                if len(owners) > 1:
+                    _shared_review(dep, owners, pick, card.get("sender") or "")
+                    continue
                 dep["dest_last4"] = pick["dest_last4"]
                 dep["payer_last4"] = pick["payer_last4"]
-                dep["bank"] = dr.bank_code(card.get("sender"), numbers[0] if numbers else "")
+                dep["bank"] = dr.bank_code(card.get("sender"), numbers[0] if numbers else "", card.get("bank_override") or "")
                 dep["sender"] = card.get("sender") or ""
                 key = dr.vp1.dedup_key(dest["store"], int(dep["rial"]), int(dep["ts"]))
                 existing = outbox.rows.get(key)
