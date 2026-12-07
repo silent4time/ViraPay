@@ -13,6 +13,7 @@ import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import java.text.NumberFormat
+import java.util.Locale
 
 class TxDetailsActivity : BaseActivity() {
 
