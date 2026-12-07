@@ -11,3 +11,4 @@ private.pem
 licenses.db
 *.env
 !*.env.example
+local.properties

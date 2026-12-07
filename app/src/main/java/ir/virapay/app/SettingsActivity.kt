@@ -61,6 +61,11 @@ class SettingsActivity : BaseActivity() {
             }) { startActivity(Intent(this, LicenseActivity::class.java)) }
         )
         items.add(
+            Item("🔋", R.string.battery_settings_title, { BatteryGuard.settingsSubtitle(this) }) {
+                BatteryGuard.showExplainAndFix(this)
+            }
+        )
+        items.add(
             Item("ℹ️", R.string.about_title, { getString(R.string.settings_about_sub) }) {
                 startActivity(Intent(this, AboutActivity::class.java))
             }

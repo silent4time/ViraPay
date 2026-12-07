@@ -488,6 +488,89 @@ class VitrinKeepalive(unittest.TestCase):
         self.assertEqual(e.deposits_for_orders([{"rial": 4000000}], []), [])
 
 
+class MehrIranTrailingPlus(unittest.TestCase):
+    """Bank Mehr compact SMS: amount with a trailing + on its own line, date on the next.
+
+    The plus-rule regex used to read `+\n1405` (the Jalali year) as 1,405 rial.
+    """
+    MASKED = "4047xxxxxxxxxx2001\n500,000+\n1405/9/14-16:03\nمانده:924,473"
+    NUMERIC = "4047123456782001\n500,000+\n1405/9/14-16:03\nمانده:924,473"
+    PERSIAN = "4047xxxxxxxxxx2001\n۵۰۰٬۰۰۰+\n۱۴۰۵/۹/۱۴-۱۶:۰۳\nمانده:۹۲۴٬۴۷۳"
+    WITHDRAW = "4047xxxxxxxxxx2001\n500,000-\n1405/9/14-16:03\nمانده:924,473"
+    PLUS = e.build_rule("+1,000")
+    WORD = e.build_rule("مبلغ 2,000,000 ریال به حساب شما واریز شد")
+    EMPTY = e.build_rule("something")
+
+    def test_build_rule_learns_trailing_plus_from_this_sms(self):
+        self.assertEqual(e.build_rule(self.MASKED), {"plus": True, "word": None})
+        self.assertEqual(e.build_rule(self.PERSIAN), {"plus": True, "word": None})
+        self.assertTrue(e.build_rule("+1,000")["plus"])
+        self.assertEqual(e.build_rule("مبلغ 2,000,000 ریال به حساب شما واریز شد"),
+                         {"plus": False, "word": "واریز"})
+
+    def test_exact_sms_is_500000_on_every_learned_path(self):
+        for body in (self.MASKED, self.NUMERIC, self.PERSIAN):
+            for rule in (self.PLUS, self.WORD, self.EMPTY):
+                with self.subTest(body=body[:20], plus=rule.get("plus"), word=rule.get("word")):
+                    self.assertEqual(e.extract_deposit_rial(body, rule), 500_000)
+                    self.assertTrue(e.amount_matches(body, 500_000, rule))
+                    self.assertFalse(e.amount_matches(body, 1405, rule))
+                    self.assertFalse(e.amount_matches(body, 924473, rule))
+
+    def test_trailing_minus_is_not_a_deposit(self):
+        for rule in (self.PLUS, self.WORD, self.EMPTY):
+            self.assertIsNone(e.extract_deposit_rial(self.WITHDRAW, rule))
+            self.assertFalse(e.amount_matches(self.WITHDRAW, 500_000, rule))
+
+    def test_fresh_deposits_forwards_500000_not_1405(self):
+        e._used_sms_ids.clear()
+        act = FakeActivity([sms(self.MASKED, sender="MehrIran", sid="m1")])
+        rows = e.fresh_deposits(act, "Mehr", self.PLUS)
+        self.assertEqual([(r["sms_id"], r["rial"]) for r in rows], [("m1", 500_000)])
+        self.assertNotIn("body", rows[0])
+
+
+class BankFormatRegression(unittest.TestCase):
+    """Existing repo samples and common Iranian bank layouts, with date and balance present."""
+    PLUS = e.build_rule("+1,000")
+    WORD = {"plus": False, "word": "واریز"}
+    EMPTY = {"plus": False, "word": None}
+
+    CASES = [
+        ("mellat leading plus", "واریز +2,000,000 به کارت 6104****1111\n1405/9/14-16:03\nمانده 12,000,000", "PLUS", 2_000_000),
+        ("melli word", "مبلغ 2,500,000 ریال به حساب شما واریز شد\nمانده 9,000,000\n1405/09/14", "WORD", 2_500_000),
+        ("mablagh colon", "مبلغ: 1,500,000 ریال واریز شد مانده: 4,000,000", "WORD", 1_500_000),
+        ("saderat leading plus and date dash", "واریز +3,000,000\n1405-09-14 16:03\nموجودی 8,000,000", "PLUS", 3_000_000),
+        ("tejarat persian plus", "واریز +۲٬۰۰۰٬۰۰۰ مانده ۹٬۰۰۰٬۰۰۰", "PLUS", 2_000_000),
+        ("masked card plus", "واریز به کارت 6037****7890 مبلغ +1,500,000 شماره پیگیری: 458219", "PLUS", 1_500_000),
+        ("account then plus line", "حساب 1234567\n+5,000,000\nمانده 12,000,000", "PLUS", 5_000_000),
+        ("sepah word with time", "2,500,000 ریال واریز شد 16:03 مانده 1,000,000", "WORD", 2_500_000),
+        ("pasargad leading plus", "+750,000 ریال واریز\nمانده:924,473\n1405/9/14", "PLUS", 750_000),
+        ("saman word", "ایداع 4,000,000 ریال به حساب\nمانده 10,000,000", "EMPTY", 4_000_000),
+        ("resalat plus no comma wrap", "واریز +1500000 مانده 2000000 تاریخ 1405/9/14", "PLUS", 1_500_000),
+    ]
+
+    def test_common_formats(self):
+        rules = {"PLUS": self.PLUS, "WORD": self.WORD, "EMPTY": e.build_rule("ایداع 1,000 ریال")}
+        # saman case uses EMPTY key but should use a rule learned from ایداع, i.e. word=ایداع
+        for name, body, rule_key, rial in self.CASES:
+            rule = rules[rule_key] if rule_key != "EMPTY" else rules["EMPTY"]
+            if name.startswith("saman"):
+                rule = e.build_rule("ایداع 1,000 ریال")
+            with self.subTest(name):
+                self.assertEqual(e.extract_deposit_rial(body, rule), rial, body)
+                self.assertTrue(e.amount_matches(body, rial, rule))
+
+    def test_prefix_and_withdrawal_still_hold(self):
+        plus = self.PLUS
+        self.assertNotEqual(e.extract_deposit_rial("+5,000,000", plus), 5_000)
+        self.assertIsNone(e.extract_deposit_rial("برداشت -5,000,000 مانده 1,000", plus))
+        self.assertIsNone(e.extract_deposit_rial("2,500,000 ریال برداشت شد", self.WORD))
+        self.assertIsNone(e.extract_deposit_rial("-2,500,000 واریز", self.WORD))
+        self.assertIsNone(e.extract_deposit_rial("2,500,000 ریال", self.WORD))
+
+
+
 class _Body:
     def __init__(self, data):
         self._data = data
@@ -508,6 +591,207 @@ class _Resp:
 
     def __exit__(self, *a):
         return False
+
+
+SILENTPING_ASK = "درخواست تمدید حساب کاربری\nکاربر «Baharnikinila@» به مبلغ «270,000 تومان»"
+SILENTPING_CONFIRM = "آیا سند واریزی فوق مورد تایید است:"
+ETESALAT_NOTICE = """خرید سرویس جدید
+کد پیگیری پرداخت: 1e84ce244e
+مبلغ پرداختی: 300,000 تومان"""
+
+
+class ReceiptAmount(unittest.TestCase):
+    def test_silentping_phrase_has_no_paid_line(self):
+        phrase = ["آیا سند واریزی فوق مورد تایید است:"]
+        self.assertTrue(e.is_payment_notice(SILENTPING_CONFIRM, phrase))
+        self.assertIsNone(e.parse_paid_rial(SILENTPING_CONFIRM))
+        self.assertIsNone(e.extract_tracking_code(SILENTPING_CONFIRM))
+        self.assertFalse(e.is_payment_notice(SILENTPING_ASK, phrase))
+        self.assertEqual(e.receipt_ocr.extract_stated_rial(SILENTPING_ASK), 2_700_000)
+
+    def test_etesalat_text_amount_unchanged(self):
+        self.assertTrue(e.is_payment_notice(ETESALAT_NOTICE))
+        self.assertEqual(e.parse_paid_rial(ETESALAT_NOTICE), 3_000_000)
+        self.assertEqual(e.extract_tracking_code(ETESALAT_NOTICE), "1e84ce244e")
+        self.assertEqual(e.notice_key(ETESALAT_NOTICE, 3_000_000, message_id=9, shop_id="s"), "track:1e84ce244e")
+
+    def test_ocr_plus_rial_matches_stated_toman(self):
+        ocr = "انتقال موفق\n+2,700,000\nمانده: 9,000,000 ریال"
+        rial, note = e.receipt_ocr.resolve_receipt_amount(ocr, SILENTPING_ASK)
+        self.assertEqual(rial, 2_700_000)
+        self.assertIn("270,000", note)
+        self.assertNotIn("9,000,000", note)
+
+    def test_ocr_toman_line_and_persian_digits(self):
+        ocr = "مبلغ\n۲۷۰,۰۰۰\nتومان"
+        rial, _note = e.receipt_ocr.resolve_receipt_amount(ocr, None)
+        self.assertEqual(rial, 2_700_000)
+
+    def test_ocr_disagreement_does_not_confirm(self):
+        ocr = "مبلغ: 3,000,000 ریال"
+        rial, note = e.receipt_ocr.resolve_receipt_amount(ocr, SILENTPING_ASK)
+        self.assertIsNone(rial)
+        self.assertIn("یکی نیست", note)
+
+    def test_ocr_empty_or_unitless_does_not_invent(self):
+        rial, note = e.receipt_ocr.resolve_receipt_amount("", None)
+        self.assertIsNone(rial)
+        self.assertIn("خوانده نشد", note)
+        rial, note = e.receipt_ocr.resolve_receipt_amount("270000", None)
+        self.assertIsNone(rial)
+        self.assertIn("واحد", note)
+        rial, note = e.receipt_ocr.resolve_receipt_amount("||||", None)
+        self.assertIsNone(rial)
+        self.assertIn("پیدا نشد", note)
+
+    def test_two_amounts_do_not_confirm(self):
+        ocr = "مبلغ: 2,700,000 ریال\nمبلغ: 3,000,000 ریال"
+        rial, note = e.receipt_ocr.resolve_receipt_amount(ocr, None)
+        self.assertIsNone(rial)
+        self.assertIn("متفاوت", note)
+
+    def test_photo_context_window(self):
+        rows = [
+            {"id": 1, "ts": 1000, "text": SILENTPING_ASK, "photo": False},
+            {"id": 2, "ts": 1010, "text": "", "photo": True, "msg": "photo"},
+            {"id": 3, "ts": 1020, "text": SILENTPING_CONFIRM, "photo": False},
+        ]
+        picked = e.pick_receipt_photo(rows, 1020)
+        self.assertEqual(picked["id"], 2)
+        context = e.context_text_for(rows, 1020, notice_id=3)
+        self.assertIn("270,000", context)
+        self.assertIsNone(e.pick_receipt_photo([{"id": 2, "ts": 10, "photo": True}], 200))
+
+
+class ScanAndButtons(unittest.TestCase):
+    def test_stale_and_already_confirmed_are_skipped(self):
+        now = 1_700_000_000
+        old = now - 31 * 60
+        recent = now - 60
+        phrase = ["آیا سند واریزی فوق مورد تایید است:"]
+        self.assertEqual(
+            e.scan_skip_reason(SILENTPING_CONFIRM, phrase, ["بله"], "بله", old, now=now),
+            "stale",
+        )
+        self.assertEqual(
+            e.scan_skip_reason(ETESALAT_NOTICE, None, ["✅ تایید شده"], "تایید پرداخت", recent, now=now),
+            "confirmed",
+        )
+        self.assertIsNone(
+            e.scan_skip_reason(SILENTPING_CONFIRM, phrase, ["بله"], "بله", recent, now=now)
+        )
+        self.assertEqual(
+            e.scan_skip_reason("سلام", phrase, ["بله"], "بله", recent, now=now),
+            "not_payment",
+        )
+
+    def test_done_button_is_not_approve(self):
+        self.assertTrue(e.button_is_approve("بله", "بله"))
+        self.assertTrue(e.button_is_approve("✅ بله", "بله"))
+        self.assertFalse(e.button_is_approve("تایید شده", "تایید"))
+        self.assertFalse(e.button_is_approve("✅ تایید شده", "تایید پرداخت"))
+        self.assertFalse(e.approve_button_pending(["تایید شده"], "تایید"))
+        self.assertTrue(e.approve_button_pending(["بله"], "بله"))
+        self.assertTrue(e.approve_button_pending(None, "بله"))
+
+    def test_same_shop_for_username_and_id(self):
+        shop = {"id": "s", "tg": "silentping_bot", "tg_id": "7776469094"}
+        index = {"silentping_bot": shop}
+        shops = [shop]
+        self.assertIs(e.shop_for_telegram(index, shops, "silentping_bot", "7776469094"), shop)
+        self.assertIs(e.shop_for_telegram(index, shops, "", "7776469094"), shop)
+        self.assertIsNone(e.shop_for_telegram(index, shops, "silentping_vpn", ""))
+
+    def test_stats_key_is_username(self):
+        shop = {"tg": "etesalat4bot", "bale": "etesalat4bot", "label": "«اتصالات» (@etesalat4bot)", "name": "اتصالات"}
+        self.assertEqual(e.shop_stats_key(shop), "etesalat4bot")
+
+
+class TelegramReconnect(unittest.TestCase):
+    def test_empty_timeout_is_named(self):
+        self.assertEqual(e.exc_text(TimeoutError()), "TimeoutError")
+
+    def test_abandon_does_not_wait_on_a_hung_disconnect(self):
+        class Slow:
+            def is_connected(self):
+                return True
+
+            async def disconnect(self):
+                await asyncio.sleep(30)
+
+        async def never():
+            await asyncio.sleep(30)
+
+        async def run():
+            waiter = asyncio.create_task(never())
+            started = time.time()
+            ok = await e.abandon_telegram(Slow(), waiter, timeout=0.3)
+            return ok, time.time() - started, waiter.cancelled()
+
+        import asyncio
+        ok, elapsed, cancelled = asyncio.run(run())
+        self.assertFalse(ok)
+        self.assertLess(elapsed, 2.0)
+        self.assertTrue(cancelled)
+
+
+class ImmediateWakeAndOtpFilter(unittest.TestCase):
+    def tearDown(self):
+        e._used_sms_ids.clear()
+        e._gw_loop = None
+        e._wake_event = None
+        e._stop_requested = False
+
+    def test_fresh_deposits_never_forwards_otp_or_password(self):
+        e._used_sms_ids.clear()
+        now = int(time.time() * 1000) - 1000
+        act = FakeActivity([
+            {"id": "otp1", "sender": "BankMellat", "body": "رمز پویا: 552211 برای خرید 9,000,000", "date": now},
+            {"id": "otp2", "sender": "BankMellat", "body": "Your OTP is 552188", "date": now},
+            {"id": "ok", "sender": "BankMellat", "body": "واریز +2,000,000 به کارت 6104****1111", "date": now},
+        ])
+        rule = e.build_rule("واریز +1,000")
+        rows = e.fresh_deposits(act, "mellat", rule)
+        self.assertEqual([(r["sms_id"], r["rial"]) for r in rows], [("ok", 2_000_000)])
+        self.assertFalse(e.check_bank_sms(act, 9000000, "mellat", rule)[0])
+
+    def test_notify_inbox_changed_wakes_wait_for_work(self):
+        import asyncio
+
+        async def run():
+            e._stop_requested = False
+            loop = asyncio.get_running_loop()
+            e._gw_loop = loop
+            e._wake_event = asyncio.Event()
+            loop.call_later(0.05, e.notify_inbox_changed)
+            started = time.time()
+            woke = await e.wait_for_work(5)
+            return woke, time.time() - started
+
+        woke, elapsed = asyncio.run(run())
+        self.assertTrue(woke)
+        self.assertLess(elapsed, 1.5)
+
+    def test_wait_for_work_times_out_without_notify(self):
+        import asyncio
+
+        async def run():
+            e._stop_requested = False
+            e._gw_loop = asyncio.get_running_loop()
+            e._wake_event = asyncio.Event()
+            started = time.time()
+            woke = await e.wait_for_work(0.2)
+            return woke, time.time() - started
+
+        woke, elapsed = asyncio.run(run())
+        self.assertFalse(woke)
+        self.assertGreaterEqual(elapsed, 0.15)
+
+    def test_notify_returns_false_when_loop_not_running(self):
+        e._gw_loop = None
+        e._wake_event = None
+        self.assertFalse(e.notify_inbox_changed())
+        self.assertFalse(e.notify_network_restored())
 
 
 if __name__ == "__main__":

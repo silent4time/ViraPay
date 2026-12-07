@@ -47,6 +47,9 @@ class MainActivity : BaseActivity() {
     private lateinit var tvConnSms: TextView
     private lateinit var tvConnBots: TextView
     private lateinit var tvConnCards: TextView
+    private lateinit var rowBattery: View
+    private lateinit var tvConnBattery: TextView
+    private lateinit var btnBatteryFix: MaterialButton
     private lateinit var rowLicense: View
     private lateinit var tvConnLicense: TextView
     private lateinit var tvStatTotal: TextView
@@ -91,6 +94,12 @@ class MainActivity : BaseActivity() {
         }
         statsSignature = ""
         ui.post(ticker)
+        BatteryGuard.onReturned(this) { refreshBatteryStatus() }
+    }
+
+    private fun refreshBatteryStatus() {
+        if (!::tvConnBattery.isInitialized) return
+        BatteryGuard.bindStatusViews(tvConnBattery, btnBatteryFix)
     }
 
     override fun onPause() {
@@ -115,6 +124,9 @@ class MainActivity : BaseActivity() {
         tvConnSms = findViewById(R.id.tvConnSms)
         tvConnBots = findViewById(R.id.tvConnBots)
         tvConnCards = findViewById(R.id.tvConnCards)
+        rowBattery = findViewById(R.id.rowBattery)
+        tvConnBattery = findViewById(R.id.tvConnBattery)
+        btnBatteryFix = findViewById(R.id.btnBatteryFix)
         rowLicense = findViewById(R.id.rowLicense)
         tvConnLicense = findViewById(R.id.tvConnLicense)
         tvStatTotal = findViewById(R.id.tvStatTotal)
@@ -130,6 +142,8 @@ class MainActivity : BaseActivity() {
         btnStart.setOnClickListener { startGateway() }
         btnStop.setOnClickListener { stopGateway() }
         btnSettings.setOnClickListener { startActivity(Intent(this, SettingsActivity::class.java)) }
+        rowBattery.setOnClickListener { BatteryGuard.showExplainAndFix(this) }
+        btnBatteryFix.setOnClickListener { BatteryGuard.showExplainAndFix(this) }
         btnViewTx.setOnClickListener { startActivity(Intent(this, TxDetailsActivity::class.java)) }
         btnClearLogs.setOnClickListener {
             LogBus.clear()
@@ -149,6 +163,7 @@ class MainActivity : BaseActivity() {
         val prefs = getSharedPreferences("ViraPayPrefs", Context.MODE_PRIVATE)
         if (Session.isUnlocked(this)) {
             root.visibility = View.VISIBLE
+            BatteryGuard.maybePromptOnFirstRun(this)
             return
         }
         root.visibility = View.INVISIBLE
@@ -175,6 +190,7 @@ class MainActivity : BaseActivity() {
                     Session.markUnlocked(this)
                     root.visibility = View.VISIBLE
                     dialog.dismiss()
+                    BatteryGuard.maybePromptOnFirstRun(this)
                 } else {
                     input.text?.clear()
                     Session.failedAttempts++
@@ -212,6 +228,7 @@ class MainActivity : BaseActivity() {
                         Session.markUnlocked(this)
                         root.visibility = View.VISIBLE
                         dialog.dismiss()
+                        BatteryGuard.maybePromptOnFirstRun(this)
                     }
                 }
             }
@@ -296,6 +313,11 @@ class MainActivity : BaseActivity() {
 
         val missing = mutableListOf<String>()
         if (!hasSmsPermission()) missing.add(Manifest.permission.READ_SMS)
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECEIVE_SMS)
+            != PackageManager.PERMISSION_GRANTED
+        ) {
+            missing.add(Manifest.permission.RECEIVE_SMS)
+        }
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
             != PackageManager.PERMISSION_GRANTED
@@ -310,6 +332,8 @@ class MainActivity : BaseActivity() {
             .edit()
             .putBoolean("gateway_desired_running", true)
             .apply()
+        BatteryGuard.logIfRestricted(this)
+        BatteryGuard.promptWhenStartingGateway(this)
         LogBus.append(getString(R.string.log_starting))
         ContextCompat.startForegroundService(this, Intent(this, GatewayService::class.java))
         ui.postDelayed({ renderStatus() }, 500)
@@ -359,6 +383,8 @@ class MainActivity : BaseActivity() {
         val sms = hasSmsPermission()
         tvConnSms.setText(if (sms) R.string.sms_granted else R.string.sms_missing)
         tvConnSms.setTextColor(ContextCompat.getColor(this, if (sms) R.color.vp_success else R.color.vp_error))
+
+        BatteryGuard.bindStatusViews(tvConnBattery, btnBatteryFix)
 
         tvConnBots.text = fa(Store.bots(this).size)
         tvConnCards.text = fa(Store.cards(this).size)
@@ -418,29 +444,33 @@ class MainActivity : BaseActivity() {
         val tx = Stats.all(this)
         val bots = Store.bots(this)
         val cards = Store.cards(this)
-        val signature = "${tx.size}|${tx.lastOrNull()?.time}|${bots.hashCode()}|${cards.hashCode()}"
+        val now = System.currentTimeMillis()
+        // rows are updated in place and a failed row expires with time, so the signature covers both
+        val signature = "${tx.hashCode()}|${now / 60000}|${bots.hashCode()}|${cards.hashCode()}"
         if (signature == statsSignature) return
         statsSignature = signature
 
-        val ok = tx.count { it.ok }
+        val ok = tx.count { TxStatus.isSuccess(it, now) }
+        val failed = tx.count { TxStatus.isFailure(it, now) }
         tvStatTotal.text = fa(tx.size)
         tvStatOk.text = fa(ok)
-        tvStatFail.text = fa(tx.size - ok)
+        tvStatFail.text = fa(failed)
 
         llStats.removeAllViews()
         tvStatsEmpty.visibility = if (bots.isEmpty()) View.VISIBLE else View.GONE
         for (bot in bots) {
-            val botTx = tx.filter { it.bot.equals(bot.username, ignoreCase = true) }
-            val botOk = botTx.count { it.ok }
+            val botTx = tx.filter { Stats.belongsTo(it.bot, bot.username, bot.baleUsername, bot.name) }
+            val botOk = botTx.count { TxStatus.isSuccess(it, now) }
+            val botFailed = botTx.count { TxStatus.isFailure(it, now) }
             llStats.addView(
                 statRow(
                     "🤖 " + bot.displayLabel(),
-                    getString(R.string.stat_counts, botOk, botTx.size - botOk),
+                    getString(R.string.stat_counts, botOk, botFailed),
                     bold = true, indentDp = 0, topDp = 12
                 )
             )
-            for (card in cards.filter { it.botRef == bot.id }) {
-                val n = tx.count { it.ok && it.card == card.number }
+            for (card in Store.cardsOf(this, bot.id)) {
+                val n = tx.count { TxStatus.isSuccess(it, now) && Stats.cardMatches(it.card, card) }
                 llStats.addView(
                     statRow(
                         "💳 " + card.number.takeLast(4) + (if (card.holder.isNotBlank()) " · " + card.holder else ""),

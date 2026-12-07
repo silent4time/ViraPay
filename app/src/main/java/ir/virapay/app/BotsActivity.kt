@@ -1,12 +1,29 @@
 package ir.virapay.app
 
+import android.Manifest
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
+import android.text.Editable
+import android.text.TextWatcher
 import android.view.LayoutInflater
 import android.view.View
+import android.view.WindowManager
 import android.widget.ArrayAdapter
+import android.widget.CheckBox
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
+import com.chaquo.python.Python
+import com.chaquo.python.android.AndroidPlatform
+import com.google.android.material.switchmaterial.SwitchMaterial
+import com.journeyapps.barcodescanner.ScanContract
+import com.journeyapps.barcodescanner.ScanOptions
+import org.json.JSONObject
+import kotlin.concurrent.thread
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.textfield.MaterialAutoCompleteTextView
 import com.google.android.material.textfield.TextInputEditText
@@ -24,6 +41,18 @@ class BotsActivity : BaseActivity() {
 
     private lateinit var llList: LinearLayout
     private lateinit var tvEmpty: TextView
+
+    /** The open shop dialog receives the scanned QR text / the SEND_SMS answer through these. */
+    private var onScanned: ((String?) -> Unit)? = null
+    private var onSmsPermission: ((Boolean) -> Unit)? = null
+
+    private val scanLauncher = registerForActivityResult(ScanContract()) { result ->
+        onScanned?.invoke(result.contents)
+    }
+
+    private val smsPermissionLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        onSmsPermission?.invoke(granted)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -58,7 +87,7 @@ class BotsActivity : BaseActivity() {
 
             val cardsCount = Store.cardsOf(this, bot.id).size
             if (bot.isVitrin()) {
-                v.findViewById<TextView>(R.id.tvCardsCount).text = "ویترین"
+                v.findViewById<TextView>(R.id.tvCardsCount).text = "ویترین · $cardsCount کارت"
                 v.findViewById<TextView>(R.id.tvLine1).text = "سایت: " + (bot.apiUrl.ifBlank { "ثبت نشده" })
                 v.findViewById<TextView>(R.id.tvLine2).text = "سرشماره: " + (bot.smsSender.ifBlank { "ثبت نشده" })
                 val sample = bot.smsSample.ifBlank { "ثبت نشده" }
@@ -89,6 +118,15 @@ class BotsActivity : BaseActivity() {
                 val btn = if (bot.confirmButton.isNotBlank()) bot.confirmButton else "تایید"
                 v.findViewById<TextView>(R.id.tvDetectionPhrase).text = "عبارت تشخیص پرداخت: «$phrase»"
                 v.findViewById<TextView>(R.id.tvConfirmBtn).text = "دکمه تأیید ربات: «$btn»"
+            }
+
+            bot.dest?.let { d ->
+                val tvBtn = v.findViewById<TextView>(R.id.tvConfirmBtn)
+                val deliverLabel = deliverLabels()[Destination.DELIVER_KEYS.indexOf(d.deliver).coerceAtLeast(0)]
+                val mode = if (bot.isVitrin()) "" else " · " + getString(
+                    if (destMode(bot) == "deposit") R.string.dest_mode_deposit else R.string.dest_mode_legacy
+                )
+                tvBtn.text = tvBtn.text.toString() + "\n🔐 " + d.store + " · " + deliverLabel + mode
             }
 
             v.findViewById<View>(R.id.btnEdit).setOnClickListener { showBotDialog(bot) }
@@ -194,6 +232,47 @@ class BotsActivity : BaseActivity() {
             etBtn.setText("تایید")
         }
 
+        val boxCards = view.findViewById<LinearLayout>(R.id.boxShopCards)
+        val tvCardCount = view.findViewById<TextView>(R.id.tvShopCardsCount)
+        val allCards = Store.cards(this)
+        val selected = ArrayList<String>()
+        selected.addAll(existing?.cardIds ?: emptyList())
+        fun paintCount() {
+            tvCardCount.text = getString(R.string.shop_cards_count, selected.size)
+        }
+        paintCount()
+        if (allCards.isEmpty()) {
+            val empty = TextView(this)
+            empty.text = getString(R.string.card_shops_none)
+            boxCards.addView(empty)
+        } else {
+            for (card in allCards) {
+                val check = CheckBox(this)
+                check.text = card.grouped() + " · " + card.sender
+                check.isChecked = card.id in selected
+                check.setOnCheckedChangeListener { _, checked ->
+                    if (check.tag == "sync") return@setOnCheckedChangeListener
+                    val next = Links.toggle(selected.toList(), card.id, checked)
+                    if (next == null) {
+                        check.tag = "sync"
+                        check.isChecked = false
+                        check.tag = null
+                        toast(R.string.shop_cards_max)
+                        return@setOnCheckedChangeListener
+                    }
+                    selected.clear()
+                    selected.addAll(next)
+                    paintCount()
+                }
+                boxCards.addView(check)
+            }
+        }
+
+        val destUi = DestUi(view, existing, { kind }) {
+            Triple(etApiUrl.text?.toString().orEmpty().trim(), etApiToken.text?.toString().orEmpty().trim(),
+                etName.text?.toString().orEmpty().trim())
+        }
+
         val dialog = MaterialAlertDialogBuilder(this)
             .setTitle(if (existing == null) "افزودن فروشگاه جدید" else "ویرایش فروشگاه")
             .setView(view)
@@ -236,15 +315,20 @@ class BotsActivity : BaseActivity() {
                         tilApiToken.error = "توکن سایت را وارد کنید"
                         ok = false
                     }
-                    if (smsSender.isEmpty()) {
+                    val hasCard = selected.isNotEmpty()
+                    if (!hasCard && smsSender.isEmpty()) {
                         tilSmsSender.error = "سرشماره پیامک را وارد کنید"
                         ok = false
                     }
-                    if (smsSample.isEmpty()) {
+                    if (!hasCard && smsSample.isEmpty()) {
                         tilSmsSample.error = "نمونه پیامک واریز را وارد کنید"
                         ok = false
                     }
                 } else {
+                if (selected.isEmpty()) {
+                    toast(R.string.shop_need_card)
+                    ok = false
+                }
                 if (user.isEmpty() && baleUser.isEmpty()) {
                     tilUser.error = getString(R.string.shop_need_one)
                     tilBaleUser.error = getString(R.string.shop_need_one)
@@ -285,6 +369,9 @@ class BotsActivity : BaseActivity() {
                 }
                 }
 
+                val finalDest = destUi.collect()
+                if (destUi.error) ok = false
+
                 if (!ok) return@setOnClickListener
 
                 val savedKind = if (kind == "vitrin") "vitrin" else "kiosk"
@@ -305,14 +392,340 @@ class BotsActivity : BaseActivity() {
                         if (savedKind == "vitrin") apiUrl else "",
                         if (savedKind == "vitrin") apiToken else "",
                         if (savedKind == "vitrin") smsSender else "",
-                        if (savedKind == "vitrin") smsSample else ""
+                        if (savedKind == "vitrin") smsSample else "",
+                        finalDest,
+                        selected.toList()
                     )
                 )
                 dialog.dismiss()
                 render()
             }
         }
+        dialog.setOnDismissListener {
+            onScanned = null
+            onSmsPermission = null
+        }
+        destUi.dialog = dialog
         showWithFont(dialog)
+        destUi.paint()
+    }
+
+    private fun deliverLabels() = arrayOf(
+        getString(R.string.dest_deliver_https), getString(R.string.dest_deliver_both), getString(R.string.dest_deliver_vp1)
+    )
+
+    /** deposit | legacy, as last decided by the gateway's `ping` (dest_modes.json in the app's private dir). */
+    private fun destMode(bot: Bot): String = try {
+        val o = JSONObject(java.io.File(filesDir, "dest_modes.json").readText()).optJSONObject(bot.id)
+        if (o != null && o.optString("store") == bot.dest?.store && o.optString("mode") == "deposit") "deposit" else "legacy"
+    } catch (e: Exception) {
+        "legacy"
+    }
+
+    private fun startPython() {
+        if (!Python.isStarted()) Python.start(AndroidPlatform(applicationContext))
+    }
+
+    /**
+     * The «تأیید خودکار با واریز» part of the shop dialog (SPEC §2.2, §6.4): QR / JSON import,
+     * panel line(s), delivery mode, VP1 switch with SEND_SMS opt-in, HTTPS test and VP1 test SMS.
+     */
+    private inner class DestUi(
+        view: View,
+        private val existing: Bot?,
+        private val kindNow: () -> String,
+        private val shopApi: () -> Triple<String, String, String>
+    ) {
+        var dialog: AlertDialog? = null
+        var error = false
+        private var dest: Destination? = existing?.dest
+
+        private val tvStatus = view.findViewById<TextView>(R.id.tvDestStatus)
+        private val box = view.findViewById<View>(R.id.boxDestOptions)
+        private val tilApi = view.findViewById<TextInputLayout>(R.id.tilDestApi)
+        private val tilToken = view.findViewById<TextInputLayout>(R.id.tilDestToken)
+        private val tilLine = view.findViewById<TextInputLayout>(R.id.tilLinePrimary)
+        private val tilBackup = view.findViewById<TextInputLayout>(R.id.tilLineBackup)
+        private val etApi = view.findViewById<TextInputEditText>(R.id.etDestApi)
+        private val etToken = view.findViewById<TextInputEditText>(R.id.etDestToken)
+        private val etLine = view.findViewById<TextInputEditText>(R.id.etLinePrimary)
+        private val etBackup = view.findViewById<TextInputEditText>(R.id.etLineBackup)
+        private val tvLineShortWarn = view.findViewById<TextView>(R.id.tvLineShortWarn)
+        private val actDeliver = view.findViewById<MaterialAutoCompleteTextView>(R.id.actDeliver)
+        private val switchVp1 = view.findViewById<SwitchMaterial>(R.id.switchVp1)
+        private val tvNote = view.findViewById<TextView>(R.id.tvVp1Note)
+        private var deliverIndex = 0
+        private val labels = deliverLabels()
+
+        init {
+            actDeliver.setAdapter(ArrayAdapter(this@BotsActivity, android.R.layout.simple_dropdown_item_1line, labels))
+            actDeliver.setOnItemClickListener { _, _, pos, _ -> deliverIndex = pos }
+            load(dest)
+            view.findViewById<View>(R.id.btnDestScan).setOnClickListener {
+                onScanned = { text -> if (text != null) import(text) }
+                scanLauncher.launch(
+                    ScanOptions()
+                        .setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+                        .setPrompt(getString(R.string.dest_scan_prompt))
+                        .setBeepEnabled(false)
+                        .setOrientationLocked(false)
+                )
+            }
+            view.findViewById<View>(R.id.btnDestPaste).setOnClickListener { askPaste() }
+            view.findViewById<View>(R.id.btnDestRemove).setOnClickListener {
+                dest = null
+                load(null)
+                paint()
+            }
+            switchVp1.setOnCheckedChangeListener { _, on -> if (on) ensureSmsPermission() }
+            view.findViewById<View>(R.id.btnDestTestHttps).setOnClickListener { testHttps() }
+            view.findViewById<View>(R.id.btnDestTestSms).setOnClickListener { testSms() }
+            val lineWatch = object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+                override fun afterTextChanged(s: Editable?) { refreshLineWarning() }
+            }
+            etLine.addTextChangedListener(lineWatch)
+            etBackup.addTextChangedListener(lineWatch)
+            refreshLineWarning()
+        }
+
+        private fun load(d: Destination?) {
+            etApi.setText(d?.api.orEmpty())
+            etToken.setText(d?.token.orEmpty())
+            etLine.setText(d?.linePrimary.orEmpty())
+            etBackup.setText(d?.lineBackup.orEmpty())
+            deliverIndex = Destination.DELIVER_KEYS.indexOf(d?.deliver ?: "https").coerceAtLeast(0)
+            actDeliver.setText(labels[deliverIndex], false)
+            switchVp1.setOnCheckedChangeListener(null)
+            switchVp1.isChecked = d?.vp1Enabled == true
+            switchVp1.setOnCheckedChangeListener { _, on -> if (on) ensureSmsPermission() }
+            refreshLineWarning()
+        }
+
+        /** Advisory only (A1): 4–8 digit Iranian lines may show a premium-SMS dialog; saving is still allowed. */
+        private fun refreshLineWarning() {
+            val shortLine = Destination.isShortPanelLine(etLine.text?.toString().orEmpty()) ||
+                Destination.isShortPanelLine(etBackup.text?.toString().orEmpty())
+            tvLineShortWarn.visibility = if (shortLine) View.VISIBLE else View.GONE
+        }
+
+        fun paint() {
+            val d = dest
+            box.visibility = if (d == null) View.GONE else View.VISIBLE
+            if (d == null) {
+                tvStatus.text = getString(R.string.dest_none)
+                return
+            }
+            dialog?.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            val bot = d.kind == "bot"
+            tilApi.visibility = if (bot) View.VISIBLE else View.GONE
+            tilToken.visibility = if (bot) View.VISIBLE else View.GONE
+            val sent = Vp1Sender.sentToday(this@BotsActivity)
+            tvStatus.text = getString(R.string.dest_status, d.name.ifBlank { d.store }, d.store, d.maskedSecret()) +
+                "\n" + getString(R.string.dest_sent_today, sent)
+            tvNote.text = getString(R.string.dest_vp1_note)
+            dialog?.window?.decorView?.let { Fonts.apply(it) }
+        }
+
+        private fun askPaste() {
+            val input = TextInputEditText(this@BotsActivity).apply {
+                hint = getString(R.string.dest_paste_hint)
+                minLines = 3
+                textDirection = View.TEXT_DIRECTION_LTR
+            }
+            val d = MaterialAlertDialogBuilder(this@BotsActivity)
+                .setTitle(R.string.dest_paste_title)
+                .setView(input)
+                .setPositiveButton(R.string.dest_read) { _, _ -> import(input.text?.toString().orEmpty()) }
+                .setNegativeButton(R.string.cancel, null)
+                .create()
+            d.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            showWithFont(d)
+        }
+
+        private fun import(text: String) {
+            when (val r = DestinationQr.parse(text)) {
+                is DestinationQr.Result.Error -> toast(r.messageFa)
+                is DestinationQr.Result.Ok -> {
+                    val got = r.dest
+                    val wantKind = if (kindNow() == "vitrin") "wc" else "bot"
+                    if (got.kind != wantKind) {
+                        toast(if (got.kind == "wc") R.string.dest_kind_mismatch_wc else R.string.dest_kind_mismatch_bot)
+                        return
+                    }
+                    val others = Store.bots(this@BotsActivity).filter { it.id != existing?.id }.mapNotNull { it.dest }
+                    when (DestinationQr.compare(got, dest, others)) {
+                        "conflict" -> toast(R.string.dest_conflict)
+                        "rotate" -> {
+                            val ask = MaterialAlertDialogBuilder(this@BotsActivity)
+                                .setTitle(R.string.dest_rotate_title)
+                                .setMessage(R.string.dest_rotate_message)
+                                .setPositiveButton(R.string.dest_replace) { _, _ -> accept(got) }
+                                .setNegativeButton(R.string.cancel, null)
+                                .create()
+                            showWithFont(ask)
+                        }
+                        else -> accept(got)
+                    }
+                }
+            }
+        }
+
+        /** Keep the user's own line/delivery choices when only the key changes. */
+        private fun accept(got: Destination) {
+            val keep = dest?.takeIf { it.store == got.store }
+            val merged = got.copy(
+                api = got.api.ifBlank { keep?.api.orEmpty() },
+                token = got.token.ifBlank { keep?.token.orEmpty() },
+                linePrimary = got.linePrimary.ifBlank { keep?.linePrimary.orEmpty() },
+                lineBackup = keep?.lineBackup.orEmpty(),
+                deliver = keep?.deliver ?: "https",
+                vp1Enabled = keep?.vp1Enabled ?: false
+            )
+            dest = merged
+            load(merged)
+            paint()
+            toast(getString(R.string.dest_imported, merged.name.ifBlank { merged.store }))
+        }
+
+        private fun ensureSmsPermission() {
+            if (Vp1Sender.hasPermission(this@BotsActivity)) return
+            val ask = MaterialAlertDialogBuilder(this@BotsActivity)
+                .setTitle(R.string.dest_sms_rationale_title)
+                .setMessage(R.string.dest_sms_rationale)
+                .setPositiveButton(R.string.dest_allow) { _, _ ->
+                    onSmsPermission = { granted -> if (!granted) smsDenied() }
+                    smsPermissionLauncher.launch(Manifest.permission.SEND_SMS)
+                }
+                .setNegativeButton(R.string.cancel) { _, _ -> switchVp1.isChecked = false }
+                .setOnCancelListener { switchVp1.isChecked = false }
+                .create()
+            showWithFont(ask)
+        }
+
+        /** Android 15+ «restricted settings» blocks SMS permissions for apps installed from a file (U8). */
+        private fun smsDenied() {
+            switchVp1.isChecked = false
+            if (Build.VERSION.SDK_INT >= 33) {
+                val help = MaterialAlertDialogBuilder(this@BotsActivity)
+                    .setTitle(R.string.dest_sms_rationale_title)
+                    .setMessage(R.string.dest_sms_restricted)
+                    .setPositiveButton(R.string.dest_open_app_info) { _, _ ->
+                        startActivity(
+                            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null))
+                        )
+                    }
+                    .setNegativeButton(R.string.cancel, null)
+                    .create()
+                showWithFont(help)
+            } else {
+                toast(R.string.dest_sms_denied)
+            }
+        }
+
+        /** Current form values on top of the imported destination; sets [error] and field errors. */
+        fun collect(): Destination? {
+            error = false
+            listOf(tilApi, tilToken, tilLine, tilBackup).forEach { it.error = null }
+            val d = dest ?: return null
+            val line = Digits.normalize(etLine.text?.toString().orEmpty().trim()).replace(" ", "")
+            val backup = Digits.normalize(etBackup.text?.toString().orEmpty().trim()).replace(" ", "")
+            val api = etApi.text?.toString().orEmpty().trim()
+            val token = etToken.text?.toString().orEmpty().trim()
+            val vp1 = switchVp1.isChecked
+            val lineRe = Regex("^[0-9+]{5,16}$")
+            if (line.isNotEmpty() && !lineRe.matches(line)) { tilLine.error = getString(R.string.dest_err_line); error = true }
+            if (backup.isNotEmpty() && !lineRe.matches(backup)) { tilBackup.error = getString(R.string.dest_err_line); error = true }
+            if (vp1 && line.isEmpty()) { tilLine.error = getString(R.string.dest_err_line); error = true }
+            refreshLineWarning()
+            if (d.kind == "bot") {
+                if (!DestinationQr.isSafeHttps(api)) { tilApi.error = getString(R.string.dest_err_api); error = true }
+                if (token.length < 16 || token.any { it.isWhitespace() }) { tilToken.error = getString(R.string.dest_err_token); error = true }
+            }
+            val deliver = if (vp1) Destination.DELIVER_KEYS[deliverIndex] else "https"
+            return d.copy(
+                api = if (d.kind == "bot") api else "",
+                token = if (d.kind == "bot") token else "",
+                linePrimary = line, lineBackup = backup, deliver = deliver, vp1Enabled = vp1
+            )
+        }
+
+        private fun testHttps() {
+            val d = collect() ?: return
+            if (error) return
+            val (shopUrl, shopToken, name) = shopApi()
+            toast(R.string.dest_testing)
+            thread {
+                val msg = try {
+                    startPython()
+                    val out = Python.getInstance().getModule("virapay_engine").callAttr(
+                        "probe_destination", d.toJson().toString(), BuildConfig.VERSION_NAME, shopUrl, shopToken, name
+                    ).toString()
+                    val o = JSONObject(out)
+                    if (o.optBoolean("ok")) {
+                        val bits = ArrayList<String>()
+                        if (d.kind == "bot") {
+                            bits.add(getString(if (o.optString("mode") == "deposit") R.string.dest_mode_deposit else R.string.dest_mode_legacy))
+                        } else {
+                            bits.add("HTTP " + o.opt("status"))
+                        }
+                        val ping = o.optLong("last_vp1_ping", 0L)
+                        val now = o.optLong("server_time", 0L)
+                        if (ping > 0 && now >= ping) bits.add(getString(R.string.dest_sms_seen, (now - ping).toString()))
+                        getString(R.string.dest_https_ok, bits.joinToString(" · "))
+                    } else {
+                        val why = o.optString("error").ifBlank { "HTTP " + o.opt("status") }
+                        getString(R.string.dest_https_fail, why)
+                    }
+                } catch (e: Exception) {
+                    getString(R.string.dest_https_fail, e.javaClass.simpleName)
+                }
+                runOnUiThread { showInfo(msg) }
+            }
+        }
+
+        private fun testSms() {
+            val d = collect() ?: return
+            if (error) return
+            if (d.linePrimary.isEmpty()) { tilLine.error = getString(R.string.dest_err_line); return }
+            if (!Vp1Sender.hasPermission(this@BotsActivity)) {
+                switchVp1.isChecked = true  // asks for the permission with the rationale
+                return
+            }
+            toast(R.string.dest_testing)
+            thread {
+                val msg = try {
+                    startPython()
+                    val text = Python.getInstance().getModule("deposit_route")
+                        .callAttr("test_ping_text", d.toJson().toString()).toString()
+                    if (text.isBlank()) {
+                        getString(R.string.dest_sms_failed, "VP1")
+                    } else {
+                        var r = Vp1Sender.send(applicationContext, d.linePrimary, text)
+                        if (r != "ok" && r != "no_permission" && d.lineBackup.isNotEmpty()) {
+                            r = Vp1Sender.send(applicationContext, d.lineBackup, text)
+                        }
+                        if (r == "ok") getString(R.string.dest_sms_sent) else getString(R.string.dest_sms_failed, r)
+                    }
+                } catch (e: Exception) {
+                    getString(R.string.dest_sms_failed, e.javaClass.simpleName)
+                }
+                runOnUiThread {
+                    paint()
+                    showInfo(msg)
+                }
+            }
+        }
+
+        private fun showInfo(msg: String) {
+            if (isFinishing) return
+            val d = MaterialAlertDialogBuilder(this@BotsActivity)
+                .setMessage(msg)
+                .setPositiveButton(android.R.string.ok, null)
+                .create()
+            showWithFont(d)
+        }
     }
 
     companion object {

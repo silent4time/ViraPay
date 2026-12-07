@@ -2,9 +2,6 @@ package ir.virapay.app
 
 import android.os.Handler
 import android.os.Looper
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 /** Shared log buffer: written by the service/Python, shown by the activity when visible. */
 object LogBus {
@@ -16,7 +13,7 @@ object LogBus {
 
     @Synchronized
     fun append(msg: String) {
-        val time = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
+        val time = Jalali.format(System.currentTimeMillis(), withSeconds = true)
         val line = "[$time] $msg"
         buffer.append(line).append('\n')
         if (buffer.length > 20000) buffer.delete(0, buffer.length - 15000)
