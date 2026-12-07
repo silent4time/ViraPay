@@ -2269,6 +2269,8 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
                 group.append(card)
     shared_done = set()
     shared_lock = asyncio.Lock()
+    vitrin_tries = {}
+    vitrin_pending = {}
 
     orders = {}
 
@@ -2421,8 +2423,8 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
                             {"sms_id": sms_id, "rial": rial, "occurred_at": 0, "tracking": ""},
                             owners, pick, card.get("sender") or "",
                         )
-                        if action == "handled" or action == "review":
-                            return
+                        if action in ("handled", "review", "retry"):
+                            continue
                         if action != "single" or winner != shop["id"]:
                             continue
                     matched = (pick.get("card") or card, sms_id)
@@ -3043,7 +3045,7 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
         return dict(pairs)
 
     async def _post_vitrin(shop, dep, pick, sender_name):
-        """Existing payment webhook. Unchanged body; only the chosen site receives it."""
+        """Existing payment webhook. Unchanged body. Retries and the 30-minute expiry use the same maps as a single-shop send."""
         rial = dep.get("rial")
         sms_id = dep.get("sms_id")
         payload = vitrin_payment_payload(
@@ -3061,12 +3063,16 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
         status, resp, error = await asyncio.to_thread(
             post_signed_json_body, shop.get("api_url") or "", shop.get("api_token") or "", payload,
         )
-        action, st, detail = vitrin_outcome(status, resp, error, 1)
+        tkey = (shop["id"], sms_id)
+        n = vitrin_tries.get(tkey, 0) + 1
+        action, st, detail = vitrin_outcome(status, resp, error, n)
         stat_card = (pick.get("card") or {}).get("number") or pick.get("card_last4") or pick.get("dest_last4") or ""
         if action in ("done", "poison"):
             consume_sms(work_dir, sms_id)
+            vitrin_tries.pop(tkey, None)
+            vitrin_pending.pop(tkey, None)
             if action == "poison":
-                activity.appendLog("⚠️ %s: سایت واریز %s ریال را نپذیرفت؛ کنار گذاشته شد" % (shop["label"], f"{int(rial):,}"))
+                activity.appendLog("⚠️ %s: سایت واریز %s ریال را سه بار نپذیرفت؛ کنار گذاشته شد" % (shop["label"], f"{int(rial):,}"))
             elif st == ST_CONFIRMED:
                 activity.appendLog("✅ %s: واریز %s ریال به سایت رسید و سفارش تأیید شد" % (shop["label"], f"{int(rial):,}"))
             elif st == ST_NO_MATCH:
@@ -3077,8 +3083,18 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
                 activity.appendLog("🟢 %s: واریز %s ریال به سایت ارسال شد" % (shop["label"], f"{int(rial):,}"))
             _stat(shop, st if action == "done" else ST_FAILED, rial, sms_id, stat_card, sender_name, detail)
             return True
-        activity.appendLog("❌ %s: %s؛ پیامک برای تلاش بعدی ماند" % (shop["label"], detail))
-        _stat(shop, ST_FAILED, rial, sms_id, stat_card, sender_name, detail)
+        vitrin_tries[tkey] = n
+        vitrin_pending.setdefault(tkey, {
+            "rial": int(rial or 0), "card": stat_card, "bank": sender_name,
+            "at": int(dep.get("occurred_at") or dep.get("ts") or 0) or int(time.time()),
+        })
+        if action == "auth":
+            activity.appendLog("❌ %s: %s (تلاش %d)؛ پیامک مصرف نشد. این خطای فیلترشکن نیست." % (shop["label"], detail, n))
+        elif detail == "سایت مشغول بود":
+            activity.appendLog("⏳ %s: سایت مشغول بود (تلاش %d)؛ پیامک نگه داشته شد تا دوباره ارسال شود." % (shop["label"], n))
+        else:
+            activity.appendLog("⚠️ %s: سایت جواب نداد (تلاش %d)؛ پیامک نگه داشته شد تا دوباره ارسال شود." % (shop["label"], n))
+        _stat(shop, ST_FAILED, rial, sms_id, stat_card, sender_name, "%s (تلاش %d)" % (detail, n))
         return False
 
     async def _shared_or_send(dep, owners, pick, sender_name):
@@ -3089,36 +3105,46 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
                 return ("handled", None)
             vitrins = [shops_by_id[sid] for sid in owners if sid in shops_by_id and shops_by_id[sid]["kind"] == "vitrin"]
             local = _click_ids(owners)
-            pending = _pending_ids(owners, dep.get("rial") or 0)
             if vitrins:
                 answers = await _ask_vitrins(vitrins, dep, pick, sender_name)
                 if sms_id in shared_done or sms_id in _used_sms_ids:
                     return ("handled", None)
+                # Open bot orders can arrive while the sites are answering. Read them after the inquiry.
+                pending = _pending_ids(owners, dep.get("rial") or 0)
                 action, winner = resolve_shared_inquiry(
                     owners, [site["id"] for site in vitrins], answers, local, pending,
                 )
             else:
+                pending = _pending_ids(owners, dep.get("rial") or 0)
                 action, winner = shared_decision(owners, local, pending)
             if action == "review":
                 _shared_review(dep, owners, pick, sender_name)
                 return ("review", None)
             if action != "send":
                 return (action, winner)
-            shared_done.add(sms_id)
+            if _pending_ids(owners, dep.get("rial") or 0):
+                _shared_review(dep, owners, pick, sender_name)
+                return ("review", None)
             site = shops_by_id.get(winner)
+            shared_done.add(sms_id)
         if site is None:
+            shared_done.discard(sms_id)
+            _shared_review(dep, owners, pick, sender_name)
+            return ("review", None)
+        if _pending_ids(owners, dep.get("rial") or 0):
             shared_done.discard(sms_id)
             _shared_review(dep, owners, pick, sender_name)
             return ("review", None)
         sent = await _post_vitrin(site, dep, pick, sender_name)
         if not sent:
             shared_done.discard(sms_id)
+            return ("retry", None)
         return ("handled", None)
 
     async def _vitrin_sms():
         """Push a matched deposit as soon as the SMS arrives. Do not wait 3 minutes."""
-        tries = {}
-        pending = {}  # (shop id, sms id) -> what to show if the SMS gets too old before delivery
+        tries = vitrin_tries
+        pending = vitrin_pending  # (shop id, sms id) -> what to show if the SMS gets too old before delivery
         while not _stop_requested:
             for shop in shops:
                 if shop.get("kind") != "vitrin" or _stop_requested or _uses_pipeline(shop):
@@ -3145,7 +3171,7 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
                             continue
                         if len(owners) > 1:
                             action, _winner = await _shared_or_send(dep, owners, pick, sender_name)
-                            if action in ("handled", "review"):
+                            if action in ("handled", "review", "retry"):
                                 continue
                             _shared_review(dep, owners, pick, sender_name)
                             continue
@@ -3332,7 +3358,7 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
                     if action == "single" and winner == shop["id"]:
                         pass
                     else:
-                        if action not in ("handled", "review"):
+                        if action not in ("handled", "review", "retry"):
                             _shared_review(dep, owners, pick, card.get("sender") or "")
                         continue
                 dep["dest_last4"] = pick["dest_last4"]
