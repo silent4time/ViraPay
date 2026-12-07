@@ -126,9 +126,9 @@ class Inquiry(unittest.TestCase):
         self.assertEqual(e.classify_inquiry(200, {"ok": True, "v": 1, "match": "no", "reason": "none"}, None), "no")
         self.assertEqual(e.classify_inquiry(200, {"ok": True, "v": 1, "match": "ambiguous", "reason": "multiple"}, None), "unknown")
         self.assertEqual(e.classify_inquiry(404, {"code": "rest_no_route"}, None), "unknown")
-        self.assertEqual(e.classify_inquiry(401, {"ok": False, "error": "unauthorized"}, None), "unknown")
-        self.assertEqual(e.classify_inquiry(429, {"ok": False, "error": "limited"}, None), "unknown")
-        self.assertEqual(e.classify_inquiry(None, None, "timed out"), "unknown")
+        self.assertEqual(e.classify_inquiry(401, {"ok": False, "error": "unauthorized"}, None), "error")
+        self.assertEqual(e.classify_inquiry(429, {"ok": False, "error": "limited"}, None), "error")
+        self.assertEqual(e.classify_inquiry(None, None, "timed out"), "error")
 
     def test_one_yes_sends_when_no_bot_matches(self):
         self.assertEqual(
@@ -142,6 +142,10 @@ class Inquiry(unittest.TestCase):
         self.assertEqual(
             e.resolve_shared_inquiry(owners, vitrins, {"site-a": "yes", "site-b": "unknown"}, ["bot"], []),
             ("review", None),
+        )
+        self.assertEqual(
+            e.resolve_shared_inquiry(owners, vitrins, {"site-a": "yes", "site-b": "error"}, ["bot"], []),
+            ("retry", None),
         )
         self.assertEqual(
             e.resolve_shared_inquiry(owners, vitrins, {"site-a": "yes", "site-b": "yes"}, ["bot"], []),

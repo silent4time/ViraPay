@@ -1266,17 +1266,23 @@ def inquiry_payload(store_name, rial, sms_id, sender, card_last4="", occurred_at
 
 
 def classify_inquiry(status, body, error):
-    """yes | no | unknown. A 404 (old plugin) and every error are unknown, never yes."""
+    """yes | no | unknown | error. Never yes on a failure.
+
+    unknown = a final non-answer (old plugin 404, or ambiguous). error = try again
+    (timeout, 401, 409, 429, 5xx). The customer may enter the payment time a few seconds later.
+    """
     if error or status is None:
-        return "unknown"
+        return "error"
     try:
         code = int(status)
     except (TypeError, ValueError):
+        return "error"
+    if code == 404:
         return "unknown"
     if code != 200:
-        return "unknown"
+        return "error"
     if not isinstance(body, dict) or body.get("ok") is not True:
-        return "unknown"
+        return "error"
     match = str(body.get("match") or "").strip().lower()
     if match == "yes":
         return "yes"
@@ -1301,6 +1307,8 @@ def resolve_shared_inquiry(owner_ids, vitrin_ids, answers, local_click_ids, pend
     asked = set(vitrins)
     if any(sid not in local and sid not in asked for sid in owners):
         return ("review", None)
+    if any(answers.get(sid) == "error" for sid in vitrins):
+        return ("retry", None)
     if any(answers.get(sid) not in ("yes", "no") for sid in vitrins):
         return ("review", None)
     yeses = [sid for sid in vitrins if answers.get(sid) == "yes"]
@@ -3123,6 +3131,10 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
             else:
                 pending = _pending_ids(owners, dep.get("rial") or 0)
                 action, winner = shared_decision(owners, local, pending)
+            if action == "retry":
+                _note_inquiry_wait(dep, owners, sender_name, pick)
+                return ("retry", None)
+            _drop_inquiry_wait(sms_id)
             if action == "review":
                 _shared_review(dep, owners, pick, sender_name)
                 return ("review", None)
@@ -3147,6 +3159,24 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
             return ("retry", None)
         return ("handled", None)
 
+    def _drop_inquiry_wait(sms_id):
+        vitrin_pending.pop(("inquiry", sms_id), None)
+
+    def _note_inquiry_wait(dep, owners, sender_name, pick):
+        """Remember a transient inquiry so the next pass waits, and the 30-minute sweep can review it."""
+        sms_id = dep.get("sms_id")
+        now = time.time()
+        row = vitrin_pending.setdefault(("inquiry", sms_id), {
+            "kind": "inquiry",
+            "at": int(dep.get("occurred_at") or dep.get("ts") or 0) or int(now),
+            "rial": int(dep.get("rial") or 0),
+            "card": (pick.get("card") or {}).get("number") or pick.get("card_last4") or "",
+            "bank": sender_name or "",
+            "owners": list(owners),
+        })
+        row["next"] = now + VITRIN_SMS_SECONDS
+        row["owners"] = list(owners)
+
     def _expire_vitrin_pending():
         """Drop a vitrin send that is still failing after 30 minutes, including a pipeline (VP1) shop."""
         now = time.time()
@@ -3156,6 +3186,13 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
             vitrin_pending.pop(tkey, None)
             vitrin_tries.pop(tkey, None)
             consume_sms(work_dir, tkey[1])
+            if info.get("kind") == "inquiry":
+                activity.appendLog("🟡 واریز %s ریال بعد از استعلام ناموفق در بررسی ماند" % f"{info['rial']:,}")
+                for sid in info.get("owners") or []:
+                    shop = shops_by_id.get(sid)
+                    if shop:
+                        _stat(shop, ST_REVIEW, info["rial"], tkey[1], info.get("card") or "", info.get("bank") or "", "استعلام سایت تا ۳۰ دقیقه جواب قطعی نداد")
+                continue
             shop = shops_by_id.get(tkey[0])
             label = shop["label"] if shop else tkey[0]
             activity.appendLog("⌛ %s: واریز %s ریال تا ۳۰ دقیقه به سایت نرسید و دیگر ارسال نمی‌شود" % (label, f"{info['rial']:,}"))
