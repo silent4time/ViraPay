@@ -61,7 +61,23 @@ _WITHDRAW_WORDS = ["برداشت", "withdraw", "bardasht", "انتقال از", 
 
 
 def _normalize(text):
-    return (text or "").translate(_DIGIT_MAP).replace("٬", ",").replace("،", ",")
+    # U+066C (Arabic thousands separator) is a comma. U+060C (Arabic comma) is punctuation,
+    # so it must not glue itself to the following amount.
+    return (text or "").translate(_DIGIT_MAP).replace("٬", ",").replace("،", " ")
+
+
+def sender_matches(hint, sender):
+    """Phone numbers compare on the last 10 digits. Any other sender stays a substring match."""
+    hint = (hint or "").strip()
+    who = (sender or "").strip()
+    if not hint:
+        return False
+    hint_body = re.sub(r"[\s+\-()]", "", hint)
+    hint_digits = re.sub(r"\D", "", hint)
+    who_digits = re.sub(r"\D", "", who)
+    if hint_body.isdigit() and len(hint_digits) >= 10 and len(who_digits) >= 10:
+        return hint_digits[-10:] == who_digits[-10:]
+    return hint.lower() in who.lower()
 
 
 def _resolve_credentials(api_id, api_hash):
@@ -126,7 +142,7 @@ _CARD_MASK_RE = re.compile(
 )
 _AMOUNT_NUM = r"(?:\d{1,3}(?:,\d{3})+|\d{1,12})"
 _SIGNED_AMOUNT_RE = re.compile(
-    r"(?<![\d,./:])"
+    r"(?<![\d./:])"
     r"(?P<lsign>[+\-−–])?[ \t]?"
     r"(?P<num>" + _AMOUNT_NUM + r")"
     r"[ \t]?(?P<tsign>[+\-−–])?"
@@ -212,7 +228,7 @@ def match_bank_sms(activity, expected_rial, sender_hint, rule=None):
             continue
 
         # sender AND amount must both match
-        if sender_hint and sender_hint.lower() in sender.lower() and not dr.is_sensitive_sms(body) and amount_matches(body, expected_rial, rule):
+        if sender_hint and sender_matches(sender_hint, sender) and not dr.is_sensitive_sms(body) and amount_matches(body, expected_rial, rule):
             return True, body, sms_id
 
     return False, None, None
@@ -545,7 +561,7 @@ def diagnose_sms(activity, rial, cards):
         fresh += 1
         for card in cards:
             hint = card.get("sender") or ""
-            if hint and hint.lower() in sender.lower() and not amount_matches(body, rial, card.get("rule")):
+            if hint and sender_matches(hint, sender) and not amount_matches(body, rial, card.get("rule")):
                 wrong_amount = sender
     if wrong_amount:
         return "پیامک از %s آمد ولی مبلغ دقیقاً %s ریال نبود" % (wrong_amount, f"{rial:,}")
@@ -1173,8 +1189,8 @@ def health_interval_seconds():
 
 
 def classify_http_health(status, error=None):
-    """connected, auth (token rejected) or down (network / other HTTP)."""
-    if error:
+    """connected, auth (token rejected or clock skew) or down (network / other HTTP)."""
+    if error and error != "clock_skew":
         return "down"
     if status in (401, 403):
         return "auth"
@@ -1260,11 +1276,39 @@ def site_result_detail(status, body):
     return "برای سایت ارسال شد"
 
 
+def clock_is_skewed(date_header, now=None):
+    """True when the HTTP Date header and this phone differ by more than the server's 300s skew window."""
+    if not date_header:
+        return False
+    try:
+        from email.utils import parsedate_to_datetime
+        server = parsedate_to_datetime(str(date_header)).timestamp()
+    except Exception:
+        return False
+    local = now if now is not None else time.time()
+    return abs(float(local) - float(server)) > 300
+
+
+def _header_date(resp):
+    headers = getattr(resp, "headers", None)
+    if not headers:
+        return ""
+    try:
+        return headers.get("Date") or ""
+    except Exception:
+        return ""
+
+
 def vitrin_outcome(status, body, error, tries):
     """What to do with a vitrin deposit after the signed POST.
 
     Returns (action, stats_status, detail): action is done | retry | auth | poison.
-    A `busy` reply is a retry (the site did not store it); a 2xx reply is final even when no order matched."""
+    A `busy` reply is a retry (the site did not store it); a 2xx reply is final even when no order matched.
+    A 401 is «توکن رد شد» unless the response Date shows the phone clock is outside the 300s window."""
+    if status in (401, 403):
+        if error == "clock_skew":
+            return "auth", ST_FAILED, "اختلاف ساعت"
+        return "auth", ST_FAILED, "توکن رد شد"
     if error or status is None:
         return "retry", ST_FAILED, "سایت جواب نداد"
     if 200 <= status < 300:
@@ -1273,8 +1317,6 @@ def vitrin_outcome(status, body, error, tries):
             return "retry", ST_FAILED, "سایت مشغول بود"
         st = site_result_status(result)
         return "done", st, site_result_detail(st, body)
-    if status in (401, 403):
-        return "auth", ST_FAILED, "توکن رد شد"
     if status == 400:
         if tries >= 3:
             return "poison", ST_FAILED, "سایت واریز را نپذیرفت (۴۰۰)"
@@ -1322,7 +1364,8 @@ def post_signed_json(url, token, payload, timeout=15, urlopen=None, now=None, ev
             status = getattr(resp, "status", None) or getattr(resp, "code", None) or 0
             return int(status), None
     except urllib.error.HTTPError as exc:
-        return int(exc.code), None
+        err = "clock_skew" if int(exc.code) in (401, 403) and clock_is_skewed(_header_date(exc)) else None
+        return int(exc.code), err
     except Exception as exc:
         return None, str(exc)
 
@@ -1372,7 +1415,8 @@ def post_signed_json_body(url, token, payload, timeout=15, urlopen=None, now=Non
             raw = exc.read(65536)
         except Exception:
             raw = b""
-        return int(exc.code), _parse(raw), None
+        err = "clock_skew" if int(exc.code) in (401, 403) and clock_is_skewed(_header_date(exc)) else None
+        return int(exc.code), _parse(raw), err
     except Exception as exc:
         return None, None, str(exc)
 
@@ -1419,7 +1463,10 @@ def extract_deposit_rial(body, rule=None):
         return None
     text = _normalize(body or "")
     low = text.lower()
-    if any(word in low for word in _WITHDRAW_WORDS):
+    blocking = [word for word in _WITHDRAW_WORDS if word in low]
+    if "واریز" in low:
+        blocking = [word for word in blocking if word not in ("انتقال از", "خرید")]
+    if blocking:
         return None
     word = rule.get("word")
     if word and word not in low:
@@ -1702,7 +1749,7 @@ def match_bank_sms_all(activity, expected_rial, sender_hint, rule=None):
             continue
         if (
             sender_hint
-            and sender_hint.lower() in sender.lower()
+            and sender_matches(sender_hint, sender)
             and not dr.is_sensitive_sms(body)
             and amount_matches(body, expected_rial, rule)
         ):
@@ -1729,7 +1776,7 @@ def fresh_deposits(activity, sender, rule, now_ms=None):
         if date_ms and now_ms - date_ms > SMS_MAX_AGE_MS:
             continue
         who = (sms.get("sender") or "")
-        if hint not in who.lower():
+        if not sender_matches(hint, who):
             continue
         body = sms.get("body") or ""
         rial = dr.deposit_rial(body, rule, extract_deposit_rial)
@@ -1766,7 +1813,7 @@ def safe_fresh_deposits(activity, sender, rule, now_ms=None):
         if date_ms and now_ms - date_ms > SMS_MAX_AGE_MS:
             continue
         who = (sms.get("sender") or "")
-        if hint not in who.lower():
+        if not sender_matches(hint, who):
             continue
         body = sms.get("body") or ""
         rial = dr.deposit_rial(body, rule, extract_deposit_rial)
@@ -2886,7 +2933,7 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
                             "at": int(dep.get("occurred_at") or 0) or int(time.time()),
                         })
                         if action == "auth":
-                            activity.appendLog("❌ %s: توکن رد شد (تلاش %d)؛ پیامک مصرف نشد. این خطای فیلترشکن نیست." % (shop["label"], n))
+                            activity.appendLog("❌ %s: %s (تلاش %d)؛ پیامک مصرف نشد. این خطای فیلترشکن نیست." % (shop["label"], detail, n))
                         elif detail == "سایت مشغول بود":
                             activity.appendLog("⏳ %s: سایت مشغول بود (تلاش %d)؛ پیامک نگه داشته شد تا دوباره ارسال شود." % (shop["label"], n))
                         else:
@@ -2925,7 +2972,10 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
                 if health == "connected":
                     activity.appendLog("🟢 %s: سایت پاسخ داد" % shop["label"])
                 elif health == "auth":
-                    activity.appendLog("❌ %s: توکن رد شد. توکن را در فروشگاه درست کنید؛ این خطای فیلترشکن نیست." % shop["label"])
+                    if error == "clock_skew":
+                        activity.appendLog("❌ %s: اختلاف ساعت گوشی با سرور بیشتر از ۵ دقیقه است. ساعت را درست کنید؛ این خطای فیلترشکن نیست." % shop["label"])
+                    else:
+                        activity.appendLog("❌ %s: توکن رد شد. توکن را در فروشگاه درست کنید؛ این خطای فیلترشکن نیست." % shop["label"])
                 else:
                     activity.appendLog("⚠️ %s: سایت در دسترس نیست. سه دقیقهٔ دیگر دوباره چک می‌شود." % shop["label"])
             if any(item == "connected" for item in states):
@@ -3079,7 +3129,7 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
                     else:
                         if act == "auth":
                             row["next_https"] = now + 180
-                            activity.appendLog("❌ %s: توکن رد شد (تلاش %d)؛ پیامک مصرف نشد. این خطای فیلترشکن نیست." % (shop["label"], row["https_tries"]))
+                            activity.appendLog("❌ %s: %s (تلاش %d)؛ پیامک مصرف نشد. این خطای فیلترشکن نیست." % (shop["label"], detail, row["https_tries"]))
                         else:
                             row["next_https"] = now + dr.backoff(row["https_tries"])
                             activity.appendLog("⚠️ %s: %s (تلاش %d)؛ پیامک نگه داشته شد تا دوباره ارسال شود." % (

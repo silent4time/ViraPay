@@ -487,10 +487,12 @@ class MainActivity : BaseActivity() {
         val d = resources.displayMetrics.density
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
             setPadding((indentDp * d).toInt(), (topDp * d).toInt(), 0, 0)
         }
         val left = TextView(this).apply {
             text = label
+            gravity = android.view.Gravity.RIGHT
             textSize = if (bold) 14f else 13f
             setTextColor(ContextCompat.getColor(context, if (bold) R.color.vp_text else R.color.vp_text_secondary))
             if (bold) setTypeface(typeface, android.graphics.Typeface.BOLD)

@@ -88,6 +88,6 @@ jobs:
           name: ViraPay ${{ steps.ver.outputs.version }}
           body_path: release_notes.md
           files: dist/*.apk
-          prerelease: ${{ (github.event_name == 'workflow_dispatch' && github.event.inputs.prerelease == 'true') || contains(github.ref_name, '-rc') }}
-          make_latest: ${{ ((github.event_name == 'workflow_dispatch' && github.event.inputs.prerelease == 'true') || contains(github.ref_name, '-rc')) && 'false' || 'true' }}
+          prerelease: ${{ (github.event_name == 'workflow_dispatch' && github.event.inputs.prerelease == 'true') || contains(github.ref_name, '-rc') || contains(github.ref_name, '-beta') }}
+          make_latest: ${{ ((github.event_name == 'workflow_dispatch' && github.event.inputs.prerelease == 'true') || contains(github.ref_name, '-rc') || contains(github.ref_name, '-beta')) && 'false' || 'true' }}
           fail_on_unmatched_files: true

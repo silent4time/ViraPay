@@ -9,10 +9,13 @@ object SmsReader {
     fun readInboxJson(ctx: Context): String {
         val arr = JSONArray()
         try {
+            val since = System.currentTimeMillis() - 30L * 60L * 1000L
             val cursor = ctx.contentResolver.query(
                 Uri.parse("content://sms/inbox"),
                 arrayOf("_id", "address", "body", "date"),
-                null, null, "date DESC"
+                "date>=?",
+                arrayOf(since.toString()),
+                "date DESC"
             )
             cursor?.use {
                 val idIdx = it.getColumnIndex("_id")
@@ -20,7 +23,7 @@ object SmsReader {
                 val bodyIdx = it.getColumnIndex("body")
                 val dateIdx = it.getColumnIndex("date")
                 var count = 0
-                while (count < 25 && it.moveToNext()) {
+                while (count < 200 && it.moveToNext()) {
                     val obj = JSONObject()
                     obj.put("id", it.getString(idIdx) ?: "")
                     obj.put("sender", it.getString(addrIdx) ?: "")

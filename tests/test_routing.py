@@ -82,6 +82,31 @@ class Banks(unittest.TestCase):
         self.assertEqual(dr.bank_code("unknown", "6063730000000000"), "MEH")
 
 
+class AmountAndSender(unittest.TestCase):
+    def test_amount_after_persian_or_ascii_comma(self):
+        self.assertEqual(e.extract_deposit_rial("نصراله عزیز،10,500,000 ریال", {"plus": False, "word": None}), 10500000)
+        self.assertEqual(e.extract_deposit_rial("عزیز,10,500,000 ریال", {"plus": False, "word": None}), 10500000)
+        self.assertEqual(e.extract_deposit_rial("واریز 10,500,000 ریال", {"plus": False, "word": None}), 10500000)
+
+    def test_variz_keeps_transfer_and_purchase_words(self):
+        rule = {"plus": False, "word": None}
+        self.assertEqual(e.extract_deposit_rial("واریز به کارت انتقال از خرید 2,000,000 ریال", rule), 2000000)
+        self.assertIsNone(e.extract_deposit_rial("برداشت 2,000,000 ریال", rule))
+
+    def test_phone_senders_match_on_last_ten_digits(self):
+        self.assertTrue(e.sender_matches("09336576290", "+989336576290"))
+        self.assertTrue(e.sender_matches("+989336576290", "09336576290"))
+        self.assertFalse(e.sender_matches("09336576290", "09120000000"))
+        self.assertTrue(e.sender_matches("Resalat", "Bank Resalat"))
+        self.assertFalse(e.sender_matches("Mellat", "Resalat"))
+
+    def test_clock_skew_is_separate_from_a_rejected_token(self):
+        self.assertEqual(e.vitrin_outcome(401, None, None, 1)[2], "توکن رد شد")
+        self.assertEqual(e.vitrin_outcome(401, None, "clock_skew", 1)[2], "اختلاف ساعت")
+        self.assertFalse(e.clock_is_skewed("Tue, 15 Nov 1994 08:12:31 GMT", now=784887151))
+        self.assertTrue(e.clock_is_skewed("Tue, 15 Nov 1994 08:12:31 GMT", now=784887151 + 301))
+
+
 class JalaliDates(unittest.TestCase):
     def test_nowruz_2026(self):
         self.assertEqual(jalali.format_date(2026, 3, 21, persian=False), "1405/01/01")

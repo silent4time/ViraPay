@@ -88,6 +88,9 @@ class TxDetailsActivity : BaseActivity() {
         override fun onBindViewHolder(holder: VH, position: Int) {
             val tx = items[position]
             val date = Jalali.format(tx.time)
+            val last4 = Digits.only(tx.card).takeLast(4)
+            holder.card.text = if (last4.length == 4) "•••• $last4" else ""
+            holder.card.visibility = if (last4.length == 4) View.VISIBLE else View.GONE
             holder.shop.text = tx.bot
             holder.source.text = "مرجع: ${tx.source.ifBlank { "—" }}"
             holder.bank.text = "بانک: ${tx.bank.ifBlank { "—" }}"
@@ -116,6 +119,7 @@ class TxDetailsActivity : BaseActivity() {
         override fun getItemCount() = items.size
 
         class VH(v: View) : RecyclerView.ViewHolder(v) {
+            val card: TextView = v.findViewById(R.id.tvCard)
             val shop: TextView = v.findViewById(R.id.tvShop)
             val status: TextView = v.findViewById(R.id.tvStatus)
             val source: TextView = v.findViewById(R.id.tvSource)
