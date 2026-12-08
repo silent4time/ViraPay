@@ -75,6 +75,10 @@ object BankCardHelper {
 
     fun names(): List<String> = rows.map { it.info.name }
 
+    /** Bank of a card: the manual choice if set, otherwise detected from the SMS sender and the card number. */
+    fun forCard(card: Card): BankInfo =
+        detect(if (card.bankOverride.isNotBlank()) card.bankOverride else card.sender, card.number)
+
     fun detect(sender: String, number: String): BankInfo {
         val s = sender.lowercase()
         val n = number.filter { it.isDigit() }
