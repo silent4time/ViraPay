@@ -19,6 +19,7 @@ import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.core.content.ContextCompat
+import androidx.core.view.doOnLayout
 import androidx.core.widget.NestedScrollView
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
@@ -510,7 +511,7 @@ class MainActivity : BaseActivity() {
     private fun fa(n: Int): String = NumberFormat.getInstance(Locale("fa")).format(n)
 
     private fun scrollLogsToEnd() {
-        svLogs.post { svLogs.fullScroll(View.FOCUS_DOWN) }
+        svLogs.doOnLayout { svLogs.fullScroll(View.FOCUS_DOWN) }
     }
 
 }
