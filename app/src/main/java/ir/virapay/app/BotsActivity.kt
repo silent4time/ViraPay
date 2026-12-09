@@ -17,6 +17,8 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
+import androidx.core.text.BidiFormatter
+import androidx.core.text.TextDirectionHeuristicsCompat
 import com.chaquo.python.Python
 import com.chaquo.python.android.AndroidPlatform
 import com.google.android.material.switchmaterial.SwitchMaterial
@@ -89,9 +91,16 @@ class BotsActivity : BaseActivity() {
             if (bot.isVitrin()) {
                 v.findViewById<TextView>(R.id.tvCardsCount).text = "ویترین · $cardsCount کارت"
                 v.findViewById<TextView>(R.id.tvLine1).text = "سایت: " + (bot.apiUrl.ifBlank { "ثبت نشده" })
-                v.findViewById<TextView>(R.id.tvLine2).text = "سرشماره: " + (bot.smsSender.ifBlank { "ثبت نشده" })
-                val sample = bot.smsSample.ifBlank { "ثبت نشده" }
-                v.findViewById<TextView>(R.id.tvDetectionPhrase).text = "نمونه پیامک: «$sample»"
+                val shopCards = Store.cardsOf(this, bot.id)
+                v.findViewById<TextView>(R.id.tvLine2).text = when {
+                    shopCards.isNotEmpty() ->
+                        "کارت‌ها:\n" + shopCards.joinToString("\n") {
+                            BankCardHelper.forCard(it).name + " · " + formatCardNumber(it)
+                        }
+                    bot.hasLegacySms() -> "سرشمارهٔ قدیمی: " + bot.smsSender
+                    else -> "کارت‌ها: انتخاب نشده"
+                }
+                v.findViewById<TextView>(R.id.tvDetectionPhrase).visibility = View.GONE
                 v.findViewById<TextView>(R.id.tvConfirmBtn).text =
                     if (bot.apiToken.isNotBlank()) "توکن: ثبت شده" else "توکن: ثبت نشده"
             } else {
@@ -135,6 +144,10 @@ class BotsActivity : BaseActivity() {
         }
         Fonts.apply(llList)
     }
+
+    private fun formatCardNumber(card: Card): String =
+        BidiFormatter.getInstance(true)
+            .unicodeWrap(card.grouped(), TextDirectionHeuristicsCompat.LTR)
 
     private fun confirmDelete(bot: Bot) {
         val n = Store.cardsOf(this, bot.id).size
@@ -248,7 +261,7 @@ class BotsActivity : BaseActivity() {
         } else {
             for (card in allCards) {
                 val check = CheckBox(this)
-                check.text = card.grouped() + " · " + card.sender
+                check.text = BankCardHelper.forCard(card).name + " · " + formatCardNumber(card)
                 check.isChecked = card.id in selected
                 check.setOnCheckedChangeListener { _, checked ->
                     if (check.tag == "sync") return@setOnCheckedChangeListener
@@ -315,13 +328,8 @@ class BotsActivity : BaseActivity() {
                         tilApiToken.error = "توکن سایت را وارد کنید"
                         ok = false
                     }
-                    val hasCard = selected.isNotEmpty()
-                    if (!hasCard && smsSender.isEmpty()) {
-                        tilSmsSender.error = "سرشماره پیامک را وارد کنید"
-                        ok = false
-                    }
-                    if (!hasCard && smsSample.isEmpty()) {
-                        tilSmsSample.error = "نمونه پیامک واریز را وارد کنید"
+                    if (selected.isEmpty() && existing?.hasLegacySms() != true) {
+                        toast(R.string.shop_need_card)
                         ok = false
                     }
                 } else {

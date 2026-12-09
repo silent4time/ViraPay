@@ -207,6 +207,13 @@ class ApiPolicy(unittest.TestCase):
     def test_confirm_outcome(self):
         self.assertEqual(dr.confirm_outcome(200, {"ok": True}, None, 1), ("done", 0))
         self.assertEqual(dr.confirm_outcome(401, None, None, 1), ("auth", 180))
+        self.assertEqual(dr.confirm_outcome(401, None, "clock_skew", 1), ("auth", 180))
+        mode, info = dr.decide_mode("deposit", 401, None, "clock_skew", "B9QX")
+        self.assertEqual(mode, "deposit")
+        self.assertTrue(info.get("unknown"))
+        mode, info = dr.decide_mode("deposit", 403, None, "clock_skew", "B9QX")
+        self.assertEqual(mode, "deposit")
+        self.assertTrue(info.get("unknown"))
         self.assertEqual(dr.confirm_outcome(403, {"error": "disabled"}, None, 1), ("legacy", 0))
         self.assertEqual(dr.confirm_outcome(403, {"error": "store"}, None, 1)[0], "auth")
         self.assertEqual(dr.confirm_outcome(404, None, None, 1), ("legacy", 0))

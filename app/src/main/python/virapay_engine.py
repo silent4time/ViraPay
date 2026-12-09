@@ -61,7 +61,23 @@ _WITHDRAW_WORDS = ["برداشت", "withdraw", "bardasht", "انتقال از", 
 
 
 def _normalize(text):
-    return (text or "").translate(_DIGIT_MAP).replace("٬", ",").replace("،", ",")
+    # U+066C (Arabic thousands separator) is a comma. U+060C (Arabic comma) is punctuation,
+    # so it must not glue itself to the following amount.
+    return (text or "").translate(_DIGIT_MAP).replace("٬", ",").replace("،", " ")
+
+
+def sender_matches(hint, sender):
+    """Phone numbers compare on the last 10 digits. Any other sender stays a substring match."""
+    hint = _normalize(hint or "").strip()
+    who = _normalize(sender or "").strip()
+    if not hint:
+        return False
+    hint_body = re.sub(r"[\s+\-()]", "", hint)
+    hint_digits = re.sub(r"\D", "", hint)
+    who_digits = re.sub(r"\D", "", who)
+    if hint_body.isdigit() and len(hint_digits) >= 10 and len(who_digits) >= 10:
+        return hint_digits[-10:] == who_digits[-10:]
+    return hint.lower() in who.lower()
 
 
 def _resolve_credentials(api_id, api_hash):
@@ -126,7 +142,7 @@ _CARD_MASK_RE = re.compile(
 )
 _AMOUNT_NUM = r"(?:\d{1,3}(?:,\d{3})+|\d{1,12})"
 _SIGNED_AMOUNT_RE = re.compile(
-    r"(?<![\d,./:])"
+    r"(?<![\d./:])"
     r"(?P<lsign>[+\-−–])?[ \t]?"
     r"(?P<num>" + _AMOUNT_NUM + r")"
     r"[ \t]?(?P<tsign>[+\-−–])?"
@@ -212,7 +228,7 @@ def match_bank_sms(activity, expected_rial, sender_hint, rule=None):
             continue
 
         # sender AND amount must both match
-        if sender_hint and sender_hint.lower() in sender.lower() and not dr.is_sensitive_sms(body) and amount_matches(body, expected_rial, rule):
+        if sender_hint and sender_matches(sender_hint, sender) and not dr.is_sensitive_sms(body) and amount_matches(body, expected_rial, rule):
             return True, body, sms_id
 
     return False, None, None
@@ -545,7 +561,7 @@ def diagnose_sms(activity, rial, cards):
         fresh += 1
         for card in cards:
             hint = card.get("sender") or ""
-            if hint and hint.lower() in sender.lower() and not amount_matches(body, rial, card.get("rule")):
+            if hint and sender_matches(hint, sender) and not amount_matches(body, rial, card.get("rule")):
                 wrong_amount = sender
     if wrong_amount:
         return "پیامک از %s آمد ولی مبلغ دقیقاً %s ریال نبود" % (wrong_amount, f"{rial:,}")
@@ -1173,8 +1189,8 @@ def health_interval_seconds():
 
 
 def classify_http_health(status, error=None):
-    """connected, auth (token rejected) or down (network / other HTTP)."""
-    if error:
+    """connected, auth (token rejected or clock skew) or down (network / other HTTP)."""
+    if error and error != "clock_skew":
         return "down"
     if status in (401, 403):
         return "auth"
@@ -1228,6 +1244,80 @@ def vitrin_payment_payload(store_name, rial, sms_id, sender, card_last4="", occu
     return payload
 
 
+def inquiry_url(api_url):
+    """The site's /inquiry route beside the existing /hook URL."""
+    url = (api_url or "").strip()
+    if url.endswith("/hook/"):
+        return url[:-6] + "/inquiry"
+    if url.endswith("/hook"):
+        return url[:-5] + "/inquiry"
+    return url.rstrip("/") + "/inquiry"
+
+
+def inquiry_payload(store_name, rial, sms_id, sender, card_last4="", occurred_at=0, tracking="", sms_card_last4="", payer_last4="",
+                    sms_account_last4=""):
+    """Same fields as the payment webhook. Only `event` is `inquiry`."""
+    payload = vitrin_payment_payload(
+        store_name, rial, sms_id, sender, card_last4, occurred_at, tracking,
+        sms_card_last4, payer_last4, sms_account_last4,
+    )
+    payload["event"] = "inquiry"
+    return payload
+
+
+def classify_inquiry(status, body, error):
+    """yes | no | unknown | error. Never yes on a failure.
+
+    unknown = a final non-answer (old plugin 404, or ambiguous). error = try again
+    (timeout, 401, 409, 429, 5xx). The customer may enter the payment time a few seconds later.
+    """
+    if error or status is None:
+        return "error"
+    try:
+        code = int(status)
+    except (TypeError, ValueError):
+        return "error"
+    if code == 404:
+        return "unknown"
+    if code != 200:
+        return "error"
+    if not isinstance(body, dict) or body.get("ok") is not True:
+        return "error"
+    match = str(body.get("match") or "").strip().lower()
+    if match == "yes":
+        return "yes"
+    if match == "no":
+        return "no"
+    return "unknown"
+
+
+def resolve_shared_inquiry(owner_ids, vitrin_ids, answers, local_click_ids, pending_ids):
+    """Where a shared-card SMS goes after each vitrin site has been asked.
+
+    No vitrin owner: the beta8 click-bot rule (`shared_decision`).
+    Otherwise ("send", shop_id) only when exactly one site said yes, every other site said no,
+    and no click-bot has an open order of this amount. A server-confirmed bot among the owners,
+    an `ambiguous` answer, or any error/404/timeout stays ("review", None).
+    """
+    owners = list(dict.fromkeys(owner_ids or []))
+    vitrins = [sid for sid in owners if sid in set(vitrin_ids or [])]
+    if not vitrins:
+        return shared_decision(owners, local_click_ids, pending_ids)
+    local = set(local_click_ids or [])
+    asked = set(vitrins)
+    if any(sid not in local and sid not in asked for sid in owners):
+        return ("review", None)
+    if any(answers.get(sid) == "error" for sid in vitrins):
+        return ("retry", None)
+    if any(answers.get(sid) not in ("yes", "no") for sid in vitrins):
+        return ("review", None)
+    yeses = [sid for sid in vitrins if answers.get(sid) == "yes"]
+    bot_hits = [sid for sid in owners if sid in local and sid in set(pending_ids or [])]
+    if len(yeses) == 1 and not bot_hits:
+        return ("send", yeses[0])
+    return ("review", None)
+
+
 # ----------------------------------------------------------- transaction status
 
 ST_CONFIRMED = "confirmed"   # the site confirmed the order (ViraCard `paid`, virabot `confirmed`)
@@ -1260,11 +1350,39 @@ def site_result_detail(status, body):
     return "برای سایت ارسال شد"
 
 
+def clock_is_skewed(date_header, now=None):
+    """True when the HTTP Date header and this phone differ by more than the server's 300s skew window."""
+    if not date_header:
+        return False
+    try:
+        from email.utils import parsedate_to_datetime
+        server = parsedate_to_datetime(str(date_header)).timestamp()
+    except Exception:
+        return False
+    local = now if now is not None else time.time()
+    return abs(float(local) - float(server)) > 300
+
+
+def _header_date(resp):
+    headers = getattr(resp, "headers", None)
+    if not headers:
+        return ""
+    try:
+        return headers.get("Date") or ""
+    except Exception:
+        return ""
+
+
 def vitrin_outcome(status, body, error, tries):
     """What to do with a vitrin deposit after the signed POST.
 
     Returns (action, stats_status, detail): action is done | retry | auth | poison.
-    A `busy` reply is a retry (the site did not store it); a 2xx reply is final even when no order matched."""
+    A `busy` reply is a retry (the site did not store it); a 2xx reply is final even when no order matched.
+    A 401 is «توکن رد شد» unless the response Date shows the phone clock is outside the 300s window."""
+    if status in (401, 403):
+        if error == "clock_skew":
+            return "auth", ST_FAILED, "اختلاف ساعت"
+        return "auth", ST_FAILED, "توکن رد شد"
     if error or status is None:
         return "retry", ST_FAILED, "سایت جواب نداد"
     if 200 <= status < 300:
@@ -1273,8 +1391,6 @@ def vitrin_outcome(status, body, error, tries):
             return "retry", ST_FAILED, "سایت مشغول بود"
         st = site_result_status(result)
         return "done", st, site_result_detail(st, body)
-    if status in (401, 403):
-        return "auth", ST_FAILED, "توکن رد شد"
     if status == 400:
         if tries >= 3:
             return "poison", ST_FAILED, "سایت واریز را نپذیرفت (۴۰۰)"
@@ -1399,7 +1515,8 @@ def post_signed_json(url, token, payload, timeout=15, urlopen=None, now=None, ev
             status = getattr(resp, "status", None) or getattr(resp, "code", None) or 0
             return int(status), None
     except urllib.error.HTTPError as exc:
-        return int(exc.code), None
+        err = "clock_skew" if int(exc.code) in (401, 403) and clock_is_skewed(_header_date(exc)) else None
+        return int(exc.code), err
     except Exception as exc:
         return None, str(exc)
 
@@ -1449,7 +1566,8 @@ def post_signed_json_body(url, token, payload, timeout=15, urlopen=None, now=Non
             raw = exc.read(65536)
         except Exception:
             raw = b""
-        return int(exc.code), _parse(raw), None
+        err = "clock_skew" if int(exc.code) in (401, 403) and clock_is_skewed(_header_date(exc)) else None
+        return int(exc.code), _parse(raw), err
     except Exception as exc:
         return None, None, str(exc)
 
@@ -1464,15 +1582,20 @@ def probe_destination(dest_json, app_version="", api_url="", api_token="", shop_
         return json.dumps({"ok": False, "error": "config"})
     if (raw.get("kind") or "") == "wc":
         status, error = post_signed_json(api_url, api_token, vitrin_ping_payload(shop_name))
+        shown = "اختلاف ساعت" if error == "clock_skew" else (error or "")
         return json.dumps({"ok": classify_http_health(status, error) == "connected", "status": status,
-                           "error": error or "", "mode": "deposit"})
+                           "error": shown, "mode": "deposit"})
     store = (raw.get("store") or "").upper()
     status, body, error = post_signed_json_body(
         dr.api_action_url(raw.get("api") or "", "ping"), raw.get("token") or "", dr.ping_body(store, app_version))
     mode, info = dr.decide_mode("legacy", status, body, error, store)
+    if error == "clock_skew":
+        shown = "اختلاف ساعت"
+    else:
+        shown = error or ((body or {}).get("error") if isinstance(body, dict) else "") or ""
     return json.dumps({
         "ok": status == 200 and isinstance(body, dict) and body.get("ok") is True,
-        "status": status, "error": error or ((body or {}).get("error") if isinstance(body, dict) else "") or "",
+        "status": status, "error": shown,
         "mode": mode, "last_vp1_ping": info.get("last_vp1_ping"), "server_time": info.get("server_time"),
     })
 
@@ -1496,7 +1619,10 @@ def extract_deposit_rial(body, rule=None):
         return None
     text = _normalize(body or "")
     low = text.lower()
-    if any(word in low for word in _WITHDRAW_WORDS):
+    blocking = [word for word in _WITHDRAW_WORDS if word in low]
+    if "واریز" in low:
+        blocking = [word for word in blocking if word not in ("انتقال از", "خرید")]
+    if blocking:
         return None
     word = rule.get("word")
     if word and word not in low:
@@ -1779,7 +1905,7 @@ def match_bank_sms_all(activity, expected_rial, sender_hint, rule=None):
             continue
         if (
             sender_hint
-            and sender_hint.lower() in sender.lower()
+            and sender_matches(sender_hint, sender)
             and not dr.is_sensitive_sms(body)
             and amount_matches(body, expected_rial, rule)
         ):
@@ -1806,7 +1932,7 @@ def fresh_deposits(activity, sender, rule, now_ms=None):
         if date_ms and now_ms - date_ms > SMS_MAX_AGE_MS:
             continue
         who = (sms.get("sender") or "")
-        if hint not in who.lower():
+        if not sender_matches(hint, who):
             continue
         body = sms.get("body") or ""
         rial = dr.deposit_rial(body, rule, extract_deposit_rial)
@@ -1843,7 +1969,7 @@ def safe_fresh_deposits(activity, sender, rule, now_ms=None):
         if date_ms and now_ms - date_ms > SMS_MAX_AGE_MS:
             continue
         who = (sms.get("sender") or "")
-        if hint not in who.lower():
+        if not sender_matches(hint, who):
             continue
         body = sms.get("body") or ""
         rial = dr.deposit_rial(body, rule, extract_deposit_rial)
@@ -2150,6 +2276,9 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
             if not any(item is card for item in group):
                 group.append(card)
     shared_done = set()
+    shared_lock = asyncio.Lock()
+    vitrin_tries = {}
+    vitrin_pending = {}
 
     orders = {}
 
@@ -2298,18 +2427,13 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
                     if shop["id"] not in owners:
                         continue
                     if len(owners) > 1:
-                        local = [sid for sid in owners
-                                 if sid in shops_by_id
-                                 and shops_by_id[sid]["kind"] == "kiosk" and not _uses_pipeline(shops_by_id[sid])]
-                        pending = [
-                            sid for sid in owners
-                            if sid in shops_by_id and any(
-                                int(o.get("rial") or 0) == int(rial) for o in _open_for(shops_by_id[sid])
-                            )
-                        ]
-                        verdict, winner = shared_decision(owners, local, pending)
-                        if verdict != "single" or winner != shop["id"]:
-                            review = (sms_id, owners, pick)
+                        action, winner = await _shared_or_send(
+                            {"sms_id": sms_id, "rial": rial, "occurred_at": 0, "tracking": ""},
+                            owners, pick, card.get("sender") or "",
+                        )
+                        if action in ("handled", "review", "retry"):
+                            continue
+                        if action != "single" or winner != shop["id"]:
                             continue
                     matched = (pick.get("card") or card, sms_id)
                     break
@@ -2887,11 +3011,200 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
         pool = sender_cards.get(sender_key) or cards_same
         return route_sms(dep.get("printed") or dep.get("card_last4s"), pool, links)
 
+    def _click_ids(owner_ids):
+        return [
+            sid for sid in owner_ids
+            if sid in shops_by_id and shops_by_id[sid]["kind"] == "kiosk" and not _uses_pipeline(shops_by_id[sid])
+        ]
+
+    def _pending_ids(owner_ids, rial):
+        return [
+            sid for sid in owner_ids
+            if sid in shops_by_id and any(int(o.get("rial") or 0) == int(rial) for o in _open_for(shops_by_id[sid]))
+        ]
+
+    async def _ask_vitrins(vitrin_shops, dep, pick, sender_name):
+        payload = inquiry_payload(
+            "",
+            dep.get("rial") or 0,
+            dep.get("sms_id"),
+            sender_name,
+            pick.get("card_last4") or "",
+            dep.get("occurred_at") or dep.get("ts") or 0,
+            dep.get("tracking") or "",
+            pick.get("sms_card_last4") or "",
+            pick.get("payer_last4") or "",
+            pick.get("sms_account_last4") or "",
+        )
+
+        async def one(site):
+            payload_for_site = dict(payload)
+            payload_for_site["store"] = site.get("name") or ""
+            status, body, error = await asyncio.to_thread(
+                post_signed_json_body,
+                inquiry_url(site.get("api_url") or ""),
+                site.get("api_token") or "",
+                payload_for_site,
+                10,
+            )
+            return site["id"], classify_inquiry(status, body, error)
+
+        pairs = await asyncio.gather(*(one(site) for site in vitrin_shops))
+        return dict(pairs)
+
+    async def _post_vitrin(shop, dep, pick, sender_name):
+        """Existing payment webhook. Unchanged body. Retries and the 30-minute expiry use the same maps as a single-shop send."""
+        rial = dep.get("rial")
+        sms_id = dep.get("sms_id")
+        payload = vitrin_payment_payload(
+            shop.get("name") or "",
+            rial,
+            sms_id,
+            sender_name,
+            pick.get("card_last4") or "",
+            dep.get("occurred_at") or dep.get("ts") or 0,
+            dep.get("tracking") or "",
+            pick.get("sms_card_last4") or "",
+            pick.get("payer_last4") or "",
+            pick.get("sms_account_last4") or "",
+        )
+        status, resp, error = await asyncio.to_thread(
+            post_signed_json_body, shop.get("api_url") or "", shop.get("api_token") or "", payload,
+        )
+        tkey = (shop["id"], sms_id)
+        n = vitrin_tries.get(tkey, 0) + 1
+        action, st, detail = vitrin_outcome(status, resp, error, n)
+        stat_card = (pick.get("card") or {}).get("number") or pick.get("card_last4") or pick.get("dest_last4") or ""
+        if action in ("done", "poison"):
+            consume_sms(work_dir, sms_id)
+            vitrin_tries.pop(tkey, None)
+            vitrin_pending.pop(tkey, None)
+            if action == "poison":
+                activity.appendLog("⚠️ %s: سایت واریز %s ریال را سه بار نپذیرفت؛ کنار گذاشته شد" % (shop["label"], f"{int(rial):,}"))
+            elif st == ST_CONFIRMED:
+                activity.appendLog("✅ %s: واریز %s ریال به سایت رسید و سفارش تأیید شد" % (shop["label"], f"{int(rial):,}"))
+            elif st == ST_NO_MATCH:
+                activity.appendLog("ℹ️ %s: واریز %s ریال به سایت رسید ولی سفارش منطبقی نبود؛ سایت آن را نگه داشت" % (shop["label"], f"{int(rial):,}"))
+            elif st == ST_REVIEW:
+                activity.appendLog("🟡 %s: واریز %s ریال به سایت رسید و برای بررسی دستی ثبت شد" % (shop["label"], f"{int(rial):,}"))
+            else:
+                activity.appendLog("🟢 %s: واریز %s ریال به سایت ارسال شد" % (shop["label"], f"{int(rial):,}"))
+            _stat(shop, st if action == "done" else ST_FAILED, rial, sms_id, stat_card, sender_name, detail)
+            return True
+        vitrin_tries[tkey] = n
+        row = vitrin_pending.setdefault(tkey, {
+            "rial": int(rial or 0), "card": stat_card, "bank": sender_name,
+            "at": int(dep.get("occurred_at") or dep.get("ts") or 0) or int(time.time()),
+        })
+        row["next"] = time.time() + VITRIN_SMS_SECONDS
+        if action == "auth":
+            activity.appendLog("❌ %s: %s (تلاش %d)؛ پیامک مصرف نشد. این خطای فیلترشکن نیست." % (shop["label"], detail, n))
+        elif detail == "سایت مشغول بود":
+            activity.appendLog("⏳ %s: سایت مشغول بود (تلاش %d)؛ پیامک نگه داشته شد تا دوباره ارسال شود." % (shop["label"], n))
+        else:
+            activity.appendLog("⚠️ %s: سایت جواب نداد (تلاش %d)؛ پیامک نگه داشته شد تا دوباره ارسال شود." % (shop["label"], n))
+        _stat(shop, ST_FAILED, rial, sms_id, stat_card, sender_name, "%s (تلاش %d)" % (detail, n))
+        return False
+
+    async def _shared_or_send(dep, owners, pick, sender_name):
+        """('handled', None) when sent or recorded, else ('single', shop_id) or ('review', None)."""
+        sms_id = dep.get("sms_id")
+        async with shared_lock:
+            if sms_id in _used_sms_ids:
+                return ("handled", None)
+            waiting = [info for (sid, mid), info in vitrin_pending.items() if mid == sms_id]
+            if waiting and min(info.get("next") or 0 for info in waiting) > time.time():
+                return ("retry", None)
+            if sms_id in shared_done:
+                return ("handled", None)
+            vitrins = [shops_by_id[sid] for sid in owners if sid in shops_by_id and shops_by_id[sid]["kind"] == "vitrin"]
+            local = _click_ids(owners)
+            if vitrins:
+                answers = await _ask_vitrins(vitrins, dep, pick, sender_name)
+                if sms_id in shared_done or sms_id in _used_sms_ids:
+                    return ("handled", None)
+                # Open bot orders can arrive while the sites are answering. Read them after the inquiry.
+                pending = _pending_ids(owners, dep.get("rial") or 0)
+                action, winner = resolve_shared_inquiry(
+                    owners, [site["id"] for site in vitrins], answers, local, pending,
+                )
+            else:
+                pending = _pending_ids(owners, dep.get("rial") or 0)
+                action, winner = shared_decision(owners, local, pending)
+            if action == "retry":
+                _note_inquiry_wait(dep, owners, sender_name, pick)
+                return ("retry", None)
+            _drop_inquiry_wait(sms_id)
+            if action == "review":
+                _shared_review(dep, owners, pick, sender_name)
+                return ("review", None)
+            if action != "send":
+                return (action, winner)
+            if _pending_ids(owners, dep.get("rial") or 0):
+                _shared_review(dep, owners, pick, sender_name)
+                return ("review", None)
+            site = shops_by_id.get(winner)
+            shared_done.add(sms_id)
+        if site is None:
+            shared_done.discard(sms_id)
+            _shared_review(dep, owners, pick, sender_name)
+            return ("review", None)
+        if _pending_ids(owners, dep.get("rial") or 0):
+            shared_done.discard(sms_id)
+            _shared_review(dep, owners, pick, sender_name)
+            return ("review", None)
+        sent = await _post_vitrin(site, dep, pick, sender_name)
+        if not sent:
+            shared_done.discard(sms_id)
+            return ("retry", None)
+        return ("handled", None)
+
+    def _drop_inquiry_wait(sms_id):
+        vitrin_pending.pop(("inquiry", sms_id), None)
+
+    def _note_inquiry_wait(dep, owners, sender_name, pick):
+        """Remember a transient inquiry so the next pass waits, and the 30-minute sweep can review it."""
+        sms_id = dep.get("sms_id")
+        now = time.time()
+        row = vitrin_pending.setdefault(("inquiry", sms_id), {
+            "kind": "inquiry",
+            "at": int(dep.get("occurred_at") or dep.get("ts") or 0) or int(now),
+            "rial": int(dep.get("rial") or 0),
+            "card": (pick.get("card") or {}).get("number") or pick.get("card_last4") or "",
+            "bank": sender_name or "",
+            "owners": list(owners),
+        })
+        row["next"] = now + VITRIN_SMS_SECONDS
+        row["owners"] = list(owners)
+
+    def _expire_vitrin_pending():
+        """Drop a vitrin send that is still failing after 30 minutes, including a pipeline (VP1) shop."""
+        now = time.time()
+        for tkey, info in list(vitrin_pending.items()):
+            if now - info["at"] <= dr.MAX_AGE_SECONDS:
+                continue
+            vitrin_pending.pop(tkey, None)
+            vitrin_tries.pop(tkey, None)
+            consume_sms(work_dir, tkey[1])
+            if info.get("kind") == "inquiry":
+                activity.appendLog("🟡 واریز %s ریال بعد از استعلام ناموفق در بررسی ماند" % f"{info['rial']:,}")
+                for sid in info.get("owners") or []:
+                    shop = shops_by_id.get(sid)
+                    if shop:
+                        _stat(shop, ST_REVIEW, info["rial"], tkey[1], info.get("card") or "", info.get("bank") or "", "استعلام سایت تا ۳۰ دقیقه جواب قطعی نداد")
+                continue
+            shop = shops_by_id.get(tkey[0])
+            label = shop["label"] if shop else tkey[0]
+            activity.appendLog("⌛ %s: واریز %s ریال تا ۳۰ دقیقه به سایت نرسید و دیگر ارسال نمی‌شود" % (label, f"{info['rial']:,}"))
+            if shop:
+                _stat(shop, ST_EXPIRED, info["rial"], tkey[1], info.get("card") or "", info.get("bank") or "", "پیامک بیش از ۳۰ دقیقه مانده بود")
+
     async def _vitrin_sms():
         """Push a matched deposit as soon as the SMS arrives. Do not wait 3 minutes."""
-        tries = {}
-        pending = {}  # (shop id, sms id) -> what to show if the SMS gets too old before delivery
+        tries = vitrin_tries
+        pending = vitrin_pending  # (shop id, sms id) -> what to show if the SMS gets too old before delivery
         while not _stop_requested:
+            _expire_vitrin_pending()
             for shop in shops:
                 if shop.get("kind") != "vitrin" or _stop_requested or _uses_pipeline(shop):
                     continue
@@ -2916,6 +3229,9 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
                         if shop["id"] not in owners:
                             continue
                         if len(owners) > 1:
+                            action, _winner = await _shared_or_send(dep, owners, pick, sender_name)
+                            if action in ("handled", "review", "retry"):
+                                continue
                             _shared_review(dep, owners, pick, sender_name)
                             continue
                         card = pick["card"] or {}
@@ -2963,21 +3279,13 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
                             "at": int(dep.get("occurred_at") or 0) or int(time.time()),
                         })
                         if action == "auth":
-                            activity.appendLog("❌ %s: توکن رد شد (تلاش %d)؛ پیامک مصرف نشد. این خطای فیلترشکن نیست." % (shop["label"], n))
+                            activity.appendLog("❌ %s: %s (تلاش %d)؛ پیامک مصرف نشد. این خطای فیلترشکن نیست." % (shop["label"], detail, n))
                         elif detail == "سایت مشغول بود":
                             activity.appendLog("⏳ %s: سایت مشغول بود (تلاش %d)؛ پیامک نگه داشته شد تا دوباره ارسال شود." % (shop["label"], n))
                         else:
                             activity.appendLog("⚠️ %s: سایت جواب نداد (تلاش %d)؛ پیامک نگه داشته شد تا دوباره ارسال شود." % (shop["label"], n))
                         _stat(shop, ST_FAILED, rial, sms_id, stat_card, sender_name, "%s (تلاش %d)" % (detail, n))
                         break
-                # An SMS older than 30 minutes is no longer sent (the same rule as the SMS reader): say so once.
-                for tkey, info in list(pending.items()):
-                    if tkey[0] == shop["id"] and time.time() - info["at"] > dr.MAX_AGE_SECONDS:
-                        pending.pop(tkey, None)
-                        tries.pop(tkey, None)
-                        consume_sms(work_dir, tkey[1])
-                        activity.appendLog("⌛ %s: واریز %s ریال تا ۳۰ دقیقه به سایت نرسید و دیگر ارسال نمی‌شود" % (shop["label"], f"{info['rial']:,}"))
-                        _stat(shop, ST_EXPIRED, info["rial"], tkey[1], info["card"], info["bank"], "پیامک بیش از ۳۰ دقیقه مانده بود")
             await wait_for_work(VITRIN_SMS_SECONDS)
 
     async def _api_watch():
@@ -2996,13 +3304,17 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
                 )
                 health = classify_http_health(status, error)
                 states.append(health)
-                if last.get(shop["id"]) == health:
+                signature = (health, "clock" if error == "clock_skew" else "")
+                if last.get(shop["id"]) == signature:
                     continue
-                last[shop["id"]] = health
+                last[shop["id"]] = signature
                 if health == "connected":
                     activity.appendLog("🟢 %s: سایت پاسخ داد" % shop["label"])
                 elif health == "auth":
-                    activity.appendLog("❌ %s: توکن رد شد. توکن را در فروشگاه درست کنید؛ این خطای فیلترشکن نیست." % shop["label"])
+                    if error == "clock_skew":
+                        activity.appendLog("❌ %s: اختلاف ساعت گوشی با سرور بیشتر از ۵ دقیقه است. ساعت را درست کنید؛ این خطای فیلترشکن نیست." % shop["label"])
+                    else:
+                        activity.appendLog("❌ %s: توکن رد شد. توکن را در فروشگاه درست کنید؛ این خطای فیلترشکن نیست." % shop["label"])
                 else:
                     activity.appendLog("⚠️ %s: سایت در دسترس نیست. سه دقیقهٔ دیگر دوباره چک می‌شود." % shop["label"])
             if any(item == "connected" for item in states):
@@ -3033,6 +3345,8 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
                 )
                 prev = _mode_of(shop)
                 mode, info = dr.decide_mode(prev, status, body, error, dest["store"])
+                if error == "clock_skew":
+                    activity.appendLog("❌ %s: اختلاف ساعت گوشی با سرور بیشتر از ۵ دقیقه است. ساعت را درست کنید؛ این خطای فیلترشکن نیست." % shop["label"])
                 row = {"mode": mode, "store": dest["store"], "at": int(time.time())}
                 if info.get("capabilities") is not None:
                     row["capabilities"] = info.get("capabilities")
@@ -3043,8 +3357,15 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
                 row["unknown"] = bool(info.get("unknown"))
                 dest_modes[shop["id"]] = row
                 _save_modes()
-                states.append("error" if info.get("unknown") else ("auth" if status == 401 else "connected"))
-                if mode != prev or info.get("unknown"):
+                if error == "clock_skew":
+                    states.append("auth")
+                elif info.get("unknown"):
+                    states.append("error")
+                elif status == 401:
+                    states.append("auth")
+                else:
+                    states.append("connected")
+                if error != "clock_skew" and (mode != prev or info.get("unknown")):
                     if info.get("unknown"):
                         activity.appendLog("⚠️ %s: سرور ربات پاسخ نداد؛ حالت قبلی (%s) نگه داشته شد" % (
                             shop["label"], "تأیید خودکار" if prev == "deposit" else "زدن دکمه"))
@@ -3069,7 +3390,7 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
         order_hints[shop["id"]] = [h for h in hints if h is not same[0]]
         return same[0]["id_order"]
 
-    def _collect_deposits(shop, now):
+    async def _collect_deposits(shop, now):
         dest = shop["dest"]
         for sender_key, cards_same in _by_sender(shop).items():
             card = cards_same[0]
@@ -3084,8 +3405,13 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
                 if shop["id"] not in owners:
                     continue
                 if len(owners) > 1:
-                    _shared_review(dep, owners, pick, card.get("sender") or "")
-                    continue
+                    action, winner = await _shared_or_send(dep, owners, pick, card.get("sender") or "")
+                    if action == "single" and winner == shop["id"]:
+                        pass
+                    else:
+                        if action not in ("handled", "review", "retry"):
+                            _shared_review(dep, owners, pick, card.get("sender") or "")
+                        continue
                 dep["dest_last4"] = pick["dest_last4"]
                 dep["payer_last4"] = pick["payer_last4"]
                 dep["bank"] = dr.bank_code(card.get("sender"), numbers[0] if numbers else "", card.get("bank_override") or "")
@@ -3156,7 +3482,7 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
                     else:
                         if act == "auth":
                             row["next_https"] = now + 180
-                            activity.appendLog("❌ %s: توکن رد شد (تلاش %d)؛ پیامک مصرف نشد. این خطای فیلترشکن نیست." % (shop["label"], row["https_tries"]))
+                            activity.appendLog("❌ %s: %s (تلاش %d)؛ پیامک مصرف نشد. این خطای فیلترشکن نیست." % (shop["label"], detail, row["https_tries"]))
                         else:
                             row["next_https"] = now + dr.backoff(row["https_tries"])
                             activity.appendLog("⚠️ %s: %s (تلاش %d)؛ پیامک نگه داشته شد تا دوباره ارسال شود." % (
@@ -3187,7 +3513,10 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
                         activity.appendLog("ℹ️ %s: سرور گفت تأیید خودکار خاموش است؛ به حالت زدن دکمه برگشت" % shop["label"])
                     elif outcome == "auth":
                         row["next_https"] = now + wait
-                        activity.appendLog("❌ %s: توکن رد شد (تلاش %d)؛ پیامک مصرف نشد." % (shop["label"], row["https_tries"]))
+                        if error == "clock_skew":
+                            activity.appendLog("❌ %s: اختلاف ساعت گوشی با سرور بیشتر از ۵ دقیقه است (تلاش %d)؛ پیامک مصرف نشد." % (shop["label"], row["https_tries"]))
+                        else:
+                            activity.appendLog("❌ %s: توکن رد شد (تلاش %d)؛ پیامک مصرف نشد." % (shop["label"], row["https_tries"]))
                     elif outcome == "poison":
                         row["state"] = "poison"
                         consume_sms(work_dir, row.get("sms_id"))
@@ -3247,7 +3576,7 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
                     if _stop_requested:
                         return
                     if _uses_pipeline(shop):
-                        _collect_deposits(shop, now)
+                        await _collect_deposits(shop, now)
                 await _drain(now)
                 outbox.prune(now)
                 outbox.save()

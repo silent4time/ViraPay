@@ -200,7 +200,7 @@
     <string name="card_number_hint">شماره کارت (۱۶ رقم)</string>
     <string name="card_holder_hint">نام دارنده کارت</string>
     <string name="card_sender_hint">سرشماره پیامک بانک</string>
-    <string name="card_sender_helper">همان نامی که در برنامه پیامک می‌بینید؛ مثلاً 3000xxxx یا Resalat</string>
+    <string name="card_sender_helper">شماره یا شناسهٔ فرستندهٔ پیامک، همان‌طور که در برنامهٔ پیامک دیده می‌شود؛ مثلاً 3000xxxx یا +98912…. نام بانک هم پذیرفته می‌شود</string>
     <string name="card_sample_hint">نمونه پیامک واریز بانک</string>
     <string name="card_sample_helper">یک پیامک واقعی واریز را عیناً کپی کنید</string>
     <string name="card_bot_label">فروشگاه مربوط به این کارت</string>
