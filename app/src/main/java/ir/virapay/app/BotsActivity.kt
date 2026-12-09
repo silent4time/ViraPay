@@ -17,6 +17,8 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
+import androidx.core.text.BidiFormatter
+import androidx.core.text.TextDirectionHeuristicsCompat
 import com.chaquo.python.Python
 import com.chaquo.python.android.AndroidPlatform
 import com.google.android.material.switchmaterial.SwitchMaterial
@@ -92,7 +94,9 @@ class BotsActivity : BaseActivity() {
                 val shopCards = Store.cardsOf(this, bot.id)
                 v.findViewById<TextView>(R.id.tvLine2).text = when {
                     shopCards.isNotEmpty() ->
-                        "کارت‌ها:\n" + shopCards.joinToString("\n") { BankCardHelper.forCard(it).name + " · " + it.grouped() }
+                        "کارت‌ها:\n" + shopCards.joinToString("\n") {
+                            BankCardHelper.forCard(it).name + " · " + formatCardNumber(it)
+                        }
                     bot.hasLegacySms() -> "سرشمارهٔ قدیمی: " + bot.smsSender
                     else -> "کارت‌ها: انتخاب نشده"
                 }
@@ -140,6 +144,10 @@ class BotsActivity : BaseActivity() {
         }
         Fonts.apply(llList)
     }
+
+    private fun formatCardNumber(card: Card): String =
+        BidiFormatter.getInstance(true)
+            .unicodeWrap(card.grouped(), TextDirectionHeuristicsCompat.LTR)
 
     private fun confirmDelete(bot: Bot) {
         val n = Store.cardsOf(this, bot.id).size
@@ -253,7 +261,7 @@ class BotsActivity : BaseActivity() {
         } else {
             for (card in allCards) {
                 val check = CheckBox(this)
-                check.text = BankCardHelper.forCard(card).name + " · " + card.grouped()
+                check.text = BankCardHelper.forCard(card).name + " · " + formatCardNumber(card)
                 check.isChecked = card.id in selected
                 check.setOnCheckedChangeListener { _, checked ->
                     if (check.tag == "sync") return@setOnCheckedChangeListener

@@ -61,7 +61,11 @@ class CardsActivity : BaseActivity() {
                 setColor(bank.color)
                 cornerRadius = 18f * resources.displayMetrics.density
             }
-            v.findViewById<TextView>(R.id.tvCardNumber).text = card.grouped()
+            v.findViewById<TextView>(R.id.tvCardNumber).apply {
+                text = card.grouped()
+                textDirection = View.TEXT_DIRECTION_LTR
+                layoutDirection = View.LAYOUT_DIRECTION_LTR
+            }
             v.findViewById<TextView>(R.id.tvHolder).text = card.holder
             v.findViewById<TextView>(R.id.tvBank).text = bank.name
             val shops = Links.shopsOf(card.id, bots)
