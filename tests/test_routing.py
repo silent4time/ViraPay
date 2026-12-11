@@ -1,14 +1,8 @@
-"""Shared-card routing added with 2.2.0 (beta8 behaviour) plus Jalali display dates."""
+"""Shared-card routing (sites and bots use the same inquiry) plus Jalali display dates."""
 import os
 import sys
-import types
 import unittest
 
-for name in ("telethon", "telethon.errors"):
-    sys.modules.setdefault(name, types.ModuleType(name))
-sys.modules["telethon"].TelegramClient = object
-sys.modules["telethon"].events = object
-sys.modules["telethon.errors"].SessionPasswordNeededError = Exception
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "app", "src", "main", "python"))
 
 import deposit_route as dr  # noqa: E402
@@ -38,22 +32,6 @@ class PrintedGroups(unittest.TestCase):
     def test_account_digits_prefer_full_number(self):
         self.assertEqual(e._account_digits({"account_number": "12-3456.7890", "account_last4": "0000"}), "1234567890")
         self.assertEqual(e.card_identifiers({"number": "6037990000001111", "account_number": "9999888877772001"}), ["1111", "2001"])
-
-
-class SharedDecision(unittest.TestCase):
-    def test_one_owner_is_sent(self):
-        self.assertEqual(e.shared_decision(["a"], [], []), ("single", "a"))
-
-    def test_site_owner_stays_in_review(self):
-        # A shop that is not a local click-bot (a site, or a server-confirmed bot) is not in local_click_ids.
-        self.assertEqual(e.shared_decision(["bot", "site"], ["bot"], ["bot"]), ("review", None))
-
-    def test_exactly_one_open_order_is_sent(self):
-        self.assertEqual(e.shared_decision(["a", "b"], ["a", "b"], ["b"]), ("single", "b"))
-
-    def test_zero_or_two_open_orders_stay_in_review(self):
-        self.assertEqual(e.shared_decision(["a", "b"], ["a", "b"], []), ("review", None))
-        self.assertEqual(e.shared_decision(["a", "b"], ["a", "b"], ["a", "b"]), ("review", None))
 
 
 class RouteSms(unittest.TestCase):
@@ -130,41 +108,20 @@ class Inquiry(unittest.TestCase):
         self.assertEqual(e.classify_inquiry(429, {"ok": False, "error": "limited"}, None), "error")
         self.assertEqual(e.classify_inquiry(None, None, "timed out"), "error")
 
-    def test_one_yes_sends_when_no_bot_matches(self):
-        self.assertEqual(
-            e.resolve_shared_inquiry(["site-a", "site-b"], ["site-a", "site-b"], {"site-a": "yes", "site-b": "no"}, [], []),
-            ("send", "site-a"),
-        )
+    def test_one_yes_sends_for_any_mix_of_sites_and_bots(self):
+        self.assertEqual(e.resolve_shared_inquiry(["site-a", "site-b"], {"site-a": "yes", "site-b": "no"}), ("send", "site-a"))
+        self.assertEqual(e.resolve_shared_inquiry(["site", "bot"], {"site": "no", "bot": "yes"}), ("send", "bot"))
+        self.assertEqual(e.resolve_shared_inquiry(["bot-a", "bot-b"], {"bot-a": "yes", "bot-b": "no"}), ("send", "bot-a"))
 
-    def test_unknown_or_two_yes_or_a_bot_stays_in_review(self):
+    def test_unknown_or_two_yes_stays_in_review_and_error_retries(self):
         owners = ["site-a", "site-b", "bot"]
-        vitrins = ["site-a", "site-b"]
-        self.assertEqual(
-            e.resolve_shared_inquiry(owners, vitrins, {"site-a": "yes", "site-b": "unknown"}, ["bot"], []),
-            ("review", None),
-        )
-        self.assertEqual(
-            e.resolve_shared_inquiry(owners, vitrins, {"site-a": "yes", "site-b": "error"}, ["bot"], []),
-            ("retry", None),
-        )
-        self.assertEqual(
-            e.resolve_shared_inquiry(owners, vitrins, {"site-a": "yes", "site-b": "yes"}, ["bot"], []),
-            ("review", None),
-        )
-        self.assertEqual(
-            e.resolve_shared_inquiry(owners, vitrins, {"site-a": "yes", "site-b": "no"}, ["bot"], ["bot"]),
-            ("review", None),
-        )
-        self.assertEqual(
-            e.resolve_shared_inquiry(["site", "pipe"], ["site"], {"site": "yes"}, [], []),
-            ("review", None),
-        )
-
-    def test_no_vitrin_keeps_the_click_bot_rule(self):
-        self.assertEqual(
-            e.resolve_shared_inquiry(["a", "b"], [], {}, ["a", "b"], ["b"]),
-            ("single", "b"),
-        )
+        self.assertEqual(e.resolve_shared_inquiry(owners, {"site-a": "yes", "site-b": "unknown", "bot": "no"}), ("review", None))
+        self.assertEqual(e.resolve_shared_inquiry(owners, {"site-a": "yes", "site-b": "error", "bot": "no"}), ("retry", None))
+        self.assertEqual(e.resolve_shared_inquiry(owners, {"site-a": "yes", "site-b": "no", "bot": "yes"}), ("review", None))
+        self.assertEqual(e.resolve_shared_inquiry(owners, {"site-a": "no", "site-b": "no", "bot": "no"}), ("review", None))
+        # an owner that was never asked is never guessed
+        self.assertEqual(e.resolve_shared_inquiry(["site", "bot"], {"site": "yes"}), ("review", None))
+        self.assertEqual(e.resolve_shared_inquiry([], {}), ("review", None))
 
 
 class JalaliDates(unittest.TestCase):

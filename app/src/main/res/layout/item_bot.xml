@@ -59,14 +59,14 @@
             android:layout_height="1dp"
             android:background="@color/vp_stroke" />
 
-        <!-- محتوای کارت: ربات تلگرام، ربات بله، تنظیمات اختصاصی تشخیص پرداخت -->
+        <!-- محتوای کارت: نشانی وب‌هوک، کارت‌ها، وضعیت اتصال -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="vertical"
             android:padding="16dp">
 
-            <!-- ربات تلگرام -->
+            <!-- نشانی وب‌هوک -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -77,7 +77,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginEnd="8dp"
-                    android:text="✈️"
+                    android:text="🔗"
                     android:textSize="15sp" />
 
                 <TextView
@@ -88,7 +88,7 @@
                     android:textSize="13sp" />
             </LinearLayout>
 
-            <!-- ربات بله -->
+            <!-- کارت‌های متصل -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -100,7 +100,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginEnd="8dp"
-                    android:text="💬"
+                    android:text="💳"
                     android:textSize="15sp" />
 
                 <TextView
@@ -111,7 +111,7 @@
                     android:textSize="13sp" />
             </LinearLayout>
 
-            <!-- تنظیمات اختصاصی تشخیص پرداخت این فروشگاه -->
+            <!-- وضعیت وب‌هوک این فروشگاه -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -124,7 +124,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginBottom="4dp"
-                    android:text="⚙️ تنظیمات اختصاصی پرداخت این فروشگاه:"
+                    android:text="@string/webhook_status_title"
                     android:textColor="@color/vp_primary"
                     android:textSize="12sp"
                     android:textStyle="bold" />

@@ -11,11 +11,9 @@
     <string name="start_service">روشن کردن درگاه</string>
     <string name="stop_service">خاموش کردن</string>
     <string name="section_connection">📡 وضعیت اتصال</string>
-    <string name="conn_telegram">تلگرام</string>
-    <string name="conn_bale">بله</string>
-    <string name="conn_api">ویترین (API)</string>
+    <string name="conn_api">وب‌هوک فروشگاه‌ها</string>
     <string name="conn_sms">دسترسی پیامک</string>
-    <string name="conn_bots">ربات‌های تعریف‌شده</string>
+    <string name="conn_bots">فروشگاه‌های تعریف‌شده</string>
     <string name="conn_cards">کارت‌های تعریف‌شده</string>
     <string name="conn_license">لایسنس</string>
     <string name="conn_connected">متصل</string>
@@ -32,19 +30,15 @@
     <string name="stat_total">کل</string>
     <string name="stat_ok">تایید شده</string>
     <string name="stat_fail">ناموفق</string>
-    <string name="stats_empty">هنوز ربات یا کارتی تعریف نشده است.</string>
+    <string name="stats_empty">هنوز فروشگاه یا کارتی تعریف نشده است.</string>
     <string name="stat_counts">%1$d تأییدشده · %2$d ناموفق</string>
     <string name="stat_card_count">%1$d تراکنش</string>
     <string name="section_logs">📋 گزارش زنده</string>
     <string name="clear_logs">پاک کردن</string>
     <string name="logs_empty">سیستم آماده راه‌اندازی است…</string>
     <string name="gateway_running">درگاه در حال اجراست</string>
-    <string name="need_telegram">ابتدا وارد تلگرام شوید</string>
-    <string name="need_bale">اول با اکانت ادمین بله وارد شوید</string>
-    <string name="need_channel">تلگرام یا بله را فعال و تنظیم کنید</string>
-    <string name="need_bot">ابتدا یک ربات تعریف کنید</string>
-    <string name="need_card">ابتدا برای ربات یک کارت تعریف کنید</string>
-    <string name="need_vitrin">برای ویترین، آدرس https، توکن، سرشماره و نمونه پیامک لازم است</string>
+    <string name="need_bot">ابتدا یک فروشگاه (سایت یا ربات) تعریف کنید</string>
+    <string name="need_card">ابتدا یک کارت تعریف کنید و آن را به فروشگاه وصل کنید</string>
     <string name="already_running">درگاه از قبل روشن است</string>
     <string name="sms_permission_needed">برای تایید پرداخت، دسترسی خواندن پیامک لازم است</string>
     <string name="log_starting">🚀 در حال روشن کردن درگاه…</string>
@@ -94,100 +88,26 @@
     <string name="no_app_found">برنامه‌ی مناسبی پیدا نشد</string>
 
     <!-- Settings list -->
-    <string name="settings_telegram_sub">ورود به حساب تلگرام</string>
-    <string name="settings_bale_sub">ورود اکانت ادمین بله</string>
-    <string name="channel_disabled">غیرفعال</string>
-    <string name="channel_connected">متصل</string>
-    <string name="bale_need_token">اکانت ادمین وارد نشده</string>
-    <string name="bale_ready">اکانت ذخیره شده</string>
-    <string name="bale_ready_user">ادمین @%1$s</string>
-    <string name="settings_count_bots">%1$d ربات تعریف شده</string>
+    <string name="settings_count_bots">%1$d فروشگاه تعریف شده</string>
     <string name="settings_count_cards">%1$d کارت تعریف شده</string>
     <string name="settings_pin_sub">رمز ۴ تا ۶ رقمی ورود به برنامه</string>
-    <string name="detect_title">عبارت تشخیص پرداخت</string>
-    <string name="detect_sub">دکمه تأیید: %1$s</string>
-    <string name="detect_help">هر خط یک عبارت است. مبلغ فقط از «مبلغ پرداختی» خوانده می‌شود، نه از موجودی یا نام محصول. دکمه باید دقیقاً همین برچسب را داشته باشد.</string>
-    <string name="detect_triggers_hint">عبارت‌های تشخیص (هر خط یکی)</string>
-    <string name="detect_approve_hint">برچسب دکمه تأیید</string>
-    <string name="detect_saved">عبارت‌های تشخیص ذخیره شد</string>
-    <string name="detect_default_triggers">یک پرداخت جدید انجام شده است\nخرید سرویس جدید</string>
-    <string name="detect_default_approve">تایید پرداخت</string>
     <string name="settings_about_sub">سازنده، گزارش خطا، پیام به سازنده</string>
 
-    <!-- Telegram -->
-    <string name="section_telegram">🔐 اتصال به تلگرام</string>
-    <string name="telegram_help">فقط شماره موبایل خود را وارد کرده و کد تایید ارسالی در تلگرام را وارد کنید (بدون نیاز به دریافت API ID و Hash).</string>
-    <string name="telegram_advanced_toggle">⚙️ تنظیمات API ID/Hash اختصاصی (اختیاری)</string>
-    <string name="api_id_hint">API ID تلگرام</string>
-    <string name="api_hash_hint">API Hash تلگرام</string>
-    <string name="phone_hint">شماره موبایل (+98…)</string>
-    <string name="send_code">ارسال کد ورود</string>
-    <string name="otp_hint">کد تایید ۵ رقمی تلگرام</string>
-    <string name="password_2fa_hint">رمز دوم تلگرام (2FA - در صورت فعال بودن)</string>
-    <string name="password_2fa_helper">اگر اکانت شما رمز تایید دو مرحله‌ای دارد، رمز را اینجا بنویسید</string>
-    <string name="verify_code">تایید و اتصال به تلگرام 🔐</string>
-    <string name="disconnect_account">قطع اتصال / خروج از حساب</string>
-    <string name="disconnect_confirm_title">قطع اتصال تلگرام</string>
-    <string name="disconnect_confirm_msg">آیا می‌خواهید اتصال این اکانت تلگرام قطع شود؟</string>
-    <string name="telegram_status_connected">✅ اکانت تلگرام متصل و فعال است</string>
-    <string name="telegram_status_disconnected">⚪ اکانت تلگرام متصل نیست (جهت فعال‌سازی وارد شوید)</string>
-    <string name="fill_telegram">لطفاً شماره موبایل را وارد کنید</string>
-    <string name="fill_otp">کد تایید ۵ رقمی تلگرام را وارد کنید</string>
-    <string name="telegram_enable">فعال‌سازی کانال تلگرام</string>
 
-    <!-- Bale -->
-    <string name="section_bale">💬 اتصال اکانت ادمین بله</string>
-    <string name="bale_enable">فعال‌سازی کانال بله</string>
-    <string name="bale_help">با شمارهٔ همان اکانت ادمینی وارد شوید که در بله دکمهٔ تأیید فیش را می‌بیند. این اتصال بازو نیست.</string>
-    <string name="bale_phone_hint">شماره موبایل ادمین بله</string>
-    <string name="bale_code_hint">کد تأیید بله</string>
-    <string name="bale_password_hint">رمز دوم بله (اگر دارید)</string>
-    <string name="bale_send_code">ارسال کد ورود بله</string>
-    <string name="bale_verify">تأیید و اتصال اکانت بله</string>
-    <string name="bale_disconnect">قطع اتصال بله</string>
-    <string name="bale_status_off">⚪ کانال بله خاموش است</string>
-    <string name="bale_status_need">⚪ اکانت ادمین بله وارد نشده</string>
-    <string name="bale_status_saved">✅ اکانت ادمین بله متصل است</string>
-    <string name="bale_fill">شماره موبایل را وارد کنید</string>
-    <string name="bale_fill_code">کد تأیید را وارد کنید</string>
-    <string name="bale_testing">در حال ارتباط با بله…</string>
-    <string name="bale_bot_id_hint">آیدی عددی ربات بله</string>
-    <string name="bale_bot_user_hint">نام کاربری ربات بله</string>
 
-    <!-- Bots -->
+    <!-- Shops (site or bot, same webhook) -->
     <string name="bots_title">🏪 فروشگاه‌ها</string>
     <string name="add_bot">افزودن فروشگاه</string>
     <string name="edit_bot">ویرایش فروشگاه</string>
-    <string name="bots_screen_help">هر فروشگاه یک ربات تلگرام و یک ربات بله دارد. کارت‌هایش برای هر دو سکو استفاده می‌شود.</string>
-    <string name="bots_empty">هنوز رباتی تعریف نشده است</string>
+    <string name="bots_screen_help">هر فروشگاه یک سایت یا یک ربات است و هر دو دقیقاً یکسان با نشانی وب‌هوک و توکن تأیید می‌شوند.</string>
+    <string name="bots_empty">هنوز فروشگاهی تعریف نشده است</string>
     <string name="store_kind_hint">نوع فروشگاه</string>
-    <string name="store_kind_helper">از فهرست یکی را انتخاب کنید. کیوسک همان ربات است و ویترین فروشگاه سایت.</string>
-    <string name="store_kind_kiosk">کیوسک (فروشگاه رباتی)</string>
-    <string name="store_kind_vitrin">ویترین (فروشگاه سایتی)</string>
-    <string name="detection_phrase_hint">عبارت تشخیص پرداخت</string>
-    <string name="detection_phrase_helper">عبارتی که برای تشخیص پیام تایید استفاده می‌شود (پیش‌فرض: آیا سند واریزی فوق مورد تایید است)</string>
-    <string name="confirm_button_hint">متن دکمه تایید</string>
-    <string name="confirm_button_helper">متن دکمه‌ای که برای تایید کلیک می‌شود (پیش‌فرض: تایید)</string>
-    <string name="bot_id_hint">آیدی عددی ربات</string>
-    <string name="bot_username_hint">نام کاربری ربات</string>
-    <string name="bot_username_helper">بدون @ ؛ باید به bot ختم شود</string>
-    <string name="bot_admin_hint">نام کاربری ادمین</string>
-    <string name="bot_line_id">آیدی ربات: %1$s</string>
-    <string name="bot_line_admin">ادمین: @%1$s</string>
+    <string name="store_kind_helper">سایت و ربات هر دو با وب‌هوک امضاشده تأیید می‌شوند؛ نوع فقط برای تشخیص آن‌هاست.</string>
+    <string name="store_kind_kiosk">ربات (ویرابات)</string>
+    <string name="store_kind_vitrin">سایت (ویراکارت)</string>
     <string name="bot_line_cards">%1$d کارت متصل</string>
-    <string name="bot_line_bale">بله: @%1$s</string>
-    <string name="bot_line_prefer">اولویت تأیید: %1$s</string>
-    <string name="prefer_first">هر کدام زودتر</string>
-    <string name="prefer_telegram">تلگرام</string>
-    <string name="prefer_bale">بله</string>
-    <string name="prefer_cycle">اولویت تأیید: %1$s</string>
-    <string name="shop_need_one">حداقل یوزرنیم ربات تلگرام یا بله را وارد کنید</string>
     <string name="delete_bot_title">حذف فروشگاه</string>
     <string name="delete_bot_message">فروشگاه %1$s و %2$d کارت متصل به آن حذف شود؟</string>
-    <string name="err_bot_id">آیدی عددی ربات را وارد کنید</string>
-    <string name="err_bot_username">نام کاربری معتبر نیست (۵ تا ۳۲ حرف انگلیسی و باید به bot ختم شود)</string>
-    <string name="err_bot_duplicate">این ربات قبلاً اضافه شده است</string>
-    <string name="err_admin_username">نام کاربری ادمین معتبر نیست</string>
     <string name="err_store_name">نام فروشگاه را وارد کنید</string>
     <string name="limit_bots">در نسخه رایگان فقط یک ربات مجاز است</string>
 
@@ -195,7 +115,7 @@
     <string name="cards_title">💳 مدیریت کارت‌ها</string>
     <string name="add_card">افزودن کارت</string>
     <string name="edit_card">ویرایش کارت</string>
-    <string name="cards_screen_help">هر کارت به یک فروشگاه وصل است و همان شماره برای ربات تلگرام و ربات بلهٔ همان فروشگاه استفاده می‌شود.</string>
+    <string name="cards_screen_help">هر کارت می‌تواند به یک یا چند فروشگاه (سایت یا ربات) وصل شود.</string>
     <string name="cards_empty">هنوز کارتی تعریف نشده است</string>
     <string name="card_number_hint">شماره کارت (۱۶ رقم)</string>
     <string name="card_holder_hint">نام دارنده کارت</string>
@@ -203,10 +123,8 @@
     <string name="card_sender_helper">شماره یا شناسهٔ فرستندهٔ پیامک، همان‌طور که در برنامهٔ پیامک دیده می‌شود؛ مثلاً 3000xxxx یا +98912…. نام بانک هم پذیرفته می‌شود</string>
     <string name="card_sample_hint">نمونه پیامک واریز بانک</string>
     <string name="card_sample_helper">یک پیامک واقعی واریز را عیناً کپی کنید</string>
-    <string name="card_bot_label">فروشگاه مربوط به این کارت</string>
     <string name="card_line_holder">دارنده: %1$s</string>
     <string name="card_line_sender">سرشماره پیامک: %1$s</string>
-    <string name="card_line_bot">ربات: @%1$s</string>
     <string name="delete_card_title">حذف کارت</string>
     <string name="delete_card_message">کارت پایان %1$s حذف شود؟</string>
     <string name="err_card_number">شماره کارت باید ۱۶ رقم باشد</string>
@@ -242,14 +160,14 @@
     <string name="battery_oem_confirm_no">بعداً</string>
     <string name="err_card_account_dup">این چهار رقم برای کارت دیگری از همین بانک و فروشگاه هم ثبت شده است</string>
     <string name="err_card_sample">نمونه پیامک باید مبلغ واریز را شامل شود</string>
-    <string name="need_bot_first">ابتدا یک ربات تعریف کنید</string>
+    <string name="need_bot_first">ابتدا یک فروشگاه تعریف کنید</string>
     <string name="limit_cards">در نسخه رایگان فقط یک کارت مجاز است</string>
 
     <!-- About -->
     <string name="about_title">ℹ️ درباره نرم‌افزار</string>
     <string name="about_version">نسخه %1$s</string>
     <string name="about_builder">سازنده</string>
-    <string name="about_desc">ویراپِی پرداخت‌های کارت‌به‌کارت ربات‌های فروشگاهی تلگرام و بله را از روی پیامک بانک تایید می‌کند. تایید هر کدام از دو کانال کافی است. اطلاعات شما فقط روی همین گوشی ذخیره می‌شود.</string>
+    <string name="about_desc">ویراپِی پرداخت‌های کارت‌به‌کارت فروشگاه‌های سایتی و رباتی را از روی پیامک بانک تشخیص می‌دهد و واریز را با وب‌هوک امضاشده برای همان فروشگاه می‌فرستد. شمارهٔ کامل کارت‌ها فقط روی همین گوشی می‌ماند.</string>
     <string name="report_bug">گزارش خطا</string>
     <string name="report_via_apps">ارسال گزارش به‌همراه لاگ‌های اخیر</string>
     <string name="report_via_github">ثبت در گیت‌هاب</string>
@@ -303,9 +221,9 @@
     <string name="update_notif_title">نسخهٔ جدید ویراپِی (%1$s) آماده است</string>
     <string name="update_notif_text">برای دیدن تغییرات و به‌روزرسانی بزنید.</string>
 
-    <!-- Automatic confirmation by deposit (VP1 + virabot API) -->
+    <!-- ViraCard VP1 SMS destination (site only) -->
     <string name="dest_title">🔐 تأیید خودکار با واریز</string>
-    <string name="dest_none">مقصدی ثبت نشده است. کد QR را از تنظیمات ویراکارت یا پنل ربات اسکن کنید.</string>
+    <string name="dest_none">مقصدی ثبت نشده است. کد QR را از تنظیمات ویراکارت اسکن کنید.</string>
     <string name="dest_status">مقصد: %1$s · شناسه: %2$s · کلید پیامک: %3$s</string>
     <string name="dest_scan">📷 اسکن QR مقصد</string>
     <string name="dest_paste">📋 جای‌گذاری JSON</string>
@@ -338,8 +256,8 @@
     <string name="dest_rotate_message">این فروشگاه کلید دیگری برای همین مقصد دارد. با جایگزینی، کلید جدید ذخیره می‌شود؛ کلید قبلی در مقصد تا ۲۴ ساعت هم‌زمان معتبر می‌ماند.</string>
     <string name="dest_replace">جایگزین شود</string>
     <string name="dest_conflict">فروشگاه دیگری همین شناسهٔ مقصد را با کلید دیگری دارد؛ کد وارد نشد.</string>
-    <string name="dest_kind_mismatch_wc">این کد برای فروشگاه سایتی (ویترین) است؛ نوع فروشگاه را «ویترین» بگذارید.</string>
-    <string name="dest_kind_mismatch_bot">این کد برای فروشگاه رباتی (کیوسک) است؛ نوع فروشگاه را «کیوسک» بگذارید.</string>
+    <string name="dest_kind_mismatch_wc">این کد QR برای سایت ویراکارت است؛ نوع فروشگاه را «سایت» بگذارید.</string>
+    <string name="dest_kind_mismatch_bot">این کد QR مربوط به روش قدیمی ربات است و دیگر استفاده نمی‌شود؛ برای ربات فقط نشانی وب‌هوک و توکن کافی است.</string>
     <string name="dest_err_line">برای ارسال پیامک، شمارهٔ خط پنل را درست وارد کنید</string>
     <string name="dest_err_api">آدرس API ربات باید https باشد</string>
     <string name="dest_err_token">توکن API ربات را وارد کنید (دست‌کم ۱۶ نویسه)</string>
@@ -355,6 +273,30 @@
     <string name="dest_sms_failed">❌ پیامک آزمایشی فرستاده نشد: %1$s</string>
     <string name="dest_sms_seen">آخرین پیامک آزمایشی %1$s ثانیه پس از ارسال در مقصد دیده شد</string>
     <string name="dest_sent_today">پیامک‌های VP1 ارسالی امروز: %1$s</string>
-    <string name="dest_mode_deposit">تأیید خودکار سرور روشن است</string>
-    <string name="dest_mode_legacy">تأیید خودکار سرور خاموش است؛ دکمهٔ تأیید مثل قبل زده می‌شود</string>
+    <string name="need_webhook">دست‌کم یک فروشگاه (سایت یا ربات) به نشانی وب‌هوک، توکن و کارت نیاز دارد</string>
+    <string name="webhook_title">🔗 اتصال وب‌هوک فروشگاه</string>
+    <string name="webhook_help_site">سایت ویراکارت: نشانی مسیر وب‌هوک افزونه (‎/wp-json/viracard/v1/hook‎) و توکن آن را از تنظیمات افزونه وارد کنید.</string>
+    <string name="webhook_help_bot">ربات ویرابات: نشانی وب‌هوک https و توکن را از پنل ویرابات وارد کنید. ربات دقیقاً مثل سایت تأیید می‌شود و دیگر به ورود تلگرام یا بله نیازی نیست.</string>
+    <string name="webhook_url_hint">نشانی وب‌هوک (https)</string>
+    <string name="webhook_url_helper">فقط https. توکن را داخل نشانی ننویسید</string>
+    <string name="webhook_token_hint">توکن</string>
+    <string name="webhook_token_helper">هر درخواست با این توکن امضای HMAC می‌گیرد</string>
+    <string name="webhook_test">تست اتصال</string>
+    <string name="webhook_test_ok">✅ فروشگاه به پیام آزمایشی پاسخ داد و توکن پذیرفته شد.</string>
+    <string name="webhook_test_inquiry">استعلام کارت مشترک را هم پشتیبانی می‌کند.</string>
+    <string name="webhook_test_no_inquiry">این سرور پشتیبانی از استعلام کارت مشترک را اعلام نکرد؛ واریز کارتی که بین چند فروشگاه مشترک است در بررسی می‌ماند.</string>
+    <string name="webhook_test_fail">❌ اتصال برقرار نشد: %1$s</string>
+    <string name="webhook_test_no_answer">پاسخی نیامد</string>
+    <string name="webhook_err_url">نشانی باید https باشد و نام کاربری داخل آن نباشد</string>
+    <string name="webhook_err_token">توکن را وارد کنید</string>
+    <string name="shop_err_name">نام فروشگاه را وارد کنید</string>
+    <string name="webhook_status_title">🔐 وضعیت اتصال این فروشگاه:</string>
+    <string name="webhook_badge_needed">⛔ نیاز به ثبت وب‌هوک — غیرفعال</string>
+    <string name="webhook_badge_no_card">⚠️ کارتی انتخاب نشده — غیرفعال</string>
+    <string name="webhook_badge_ready">✅ آماده — تأیید با وب‌هوک</string>
+    <string name="webhook_token_set">توکن: ثبت شده</string>
+    <string name="webhook_token_unset">توکن: ثبت نشده</string>
+    <string name="webhook_line">وب‌هوک: %1$s</string>
+    <string name="webhook_not_set">ثبت نشده</string>
+    <string name="shop_kind_cards">%1$s · %2$d کارت</string>
 </resources>

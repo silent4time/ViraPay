@@ -4,90 +4,97 @@ import org.json.JSONObject
 import java.util.UUID
 
 /**
- * One shop: the Telegram store bot and the Bale store bot share the same cards.
- * Older saves only have the Telegram fields; Bale fields stay empty until edited.
+ * One shop: a site (vitrin, ViraCard) or a bot (kiosk, virabot). Since 2.3.0 both are confirmed the same way,
+ * through the signed HTTPS webhook at [apiUrl] with [apiToken]. Cards are linked by id ([cardIds]).
+ *
+ * The Telegram/Bale login and button-clicking method is gone. A bot shop saved by 2.2.x still loads: its name
+ * and cards are kept and it stays off until a webhook address and token are entered ([needsWebhook]).
+ * [legacyTelegram] / [legacyBale] are the old bot usernames, kept only so earlier statistics rows still match.
  */
 data class Bot(
     val id: String,
-    val botId: String,
-    val username: String,
-    val admin: String,
-    val baleBotId: String = "",
-    val baleUsername: String = "",
-    val prefer: String = "first",
-    val name: String = "",  // display name / store name
-    val detectionPhrase: String = "آیا سند واریزی فوق مورد تایید است", // per-store payment detection phrase
-    val confirmButton: String = "تایید", // preferred confirm button text
-    val kind: String = "kiosk", // kiosk = bot shop, vitrin = site shop
+    val name: String = "",
+    val kind: String = KIND_BOT,
     val apiUrl: String = "",
     val apiToken: String = "",
     val smsSender: String = "",
     val smsSample: String = "",
-    /** Automatic confirmation destination imported from the QR (SPEC §2.2, §6.2). null = old behaviour. */
+    /** Site only: VP1 SMS destination imported from ViraCard's QR (SPEC §2.2). null = webhook only. */
     val dest: Destination? = null,
     /** Card ids linked to this shop. A card may appear on several shops. */
-    val cardIds: List<String> = emptyList()
+    val cardIds: List<String> = emptyList(),
+    val legacyTelegram: String = "",
+    val legacyBale: String = ""
 ) {
-    fun isVitrin(): Boolean = kind == "vitrin"
+    fun isVitrin(): Boolean = kind == KIND_SITE
 
     /** Sender and sample saved on the shop before cards were picked inside the shop. */
     fun hasLegacySms(): Boolean = smsSender.isNotBlank() && smsSample.isNotBlank()
 
-    /** A site is ready with linked cards, or with the old sender+sample pair. */
-    fun isReadyVitrin(): Boolean {
-        if (!isVitrin() || apiToken.isBlank()) return false
-        if (cardIds.isEmpty() && !hasLegacySms()) return false
-        val uri = android.net.Uri.parse(apiUrl.trim())
-        val host = uri.host
-        if (uri.scheme != "https" || host.isNullOrBlank()) return false
-        return uri.userInfo.isNullOrBlank()
-    }
+    /** HTTPS address (no user name inside) and a token. */
+    fun hasWebhook(): Boolean = apiToken.isNotBlank() && DestinationQr.isSafeHttps(apiUrl)
+
+    /** An old Telegram/Bale bot shop (or any shop) without a webhook: kept, but off. */
+    fun needsWebhook(): Boolean = !hasWebhook()
+
+    /** A site or a bot is ready with a webhook and linked cards (a site also with the old sender+sample pair). */
+    fun isReady(): Boolean = hasWebhook() && (cardIds.isNotEmpty() || hasLegacySms())
+
+    fun kindLabel(): String = if (isVitrin()) "سایت" else "ربات (ویرابات)"
 
     fun displayLabel(): String {
         if (name.isNotBlank()) return name
-        if (isVitrin()) return "ویترین"
-        val parts = ArrayList<String>()
-        if (username.isNotBlank()) parts.add("تلگرام @$username")
-        if (baleUsername.isNotBlank()) parts.add("بله @$baleUsername")
-        return if (parts.isEmpty()) id else parts.joinToString(" · ")
+        if (legacyTelegram.isNotBlank()) return "@$legacyTelegram"
+        if (legacyBale.isNotBlank()) return "@$legacyBale"
+        return if (isVitrin()) "سایت" else "ربات"
     }
 
     fun toJson(): JSONObject = JSONObject()
-        .put("id", id).put("bot_id", botId).put("username", username).put("admin", admin)
-        .put("bale_bot_id", baleBotId).put("bale_username", baleUsername).put("prefer", prefer)
+        .put("id", id)
         .put("name", name)
-        .put("detection_phrase", detectionPhrase)
-        .put("confirm_button", confirmButton)
-        .put("kind", if (isVitrin()) "vitrin" else "kiosk")
+        .put("kind", if (isVitrin()) KIND_SITE else KIND_BOT)
         .put("api_url", apiUrl)
         .put("api_token", apiToken)
         .put("sms_sender", smsSender)
         .put("sms_sample", smsSample)
         .put("card_ids", org.json.JSONArray(cardIds))
-        .also { o -> dest?.let { o.put("dest", it.toJson()) } }
+        .also { o ->
+            dest?.let { o.put("dest", it.toJson()) }
+            if (legacyTelegram.isNotBlank()) o.put("username", legacyTelegram)
+            if (legacyBale.isNotBlank()) o.put("bale_username", legacyBale)
+        }
 
     companion object {
-        fun fromJson(o: JSONObject) = Bot(
-            o.getString("id"),
-            o.optString("bot_id"),
-            o.optString("username"),
-            o.optString("admin"),
-            o.optString("bale_bot_id"),
-            o.optString("bale_username"),
-            o.optString("prefer", "first").ifBlank { "first" },
-            o.optString("name"),
-            o.optString("detection_phrase", "آیا سند واریزی فوق مورد تایید است"),
-            o.optString("confirm_button", "تایید"),
-            o.optString("kind", "kiosk").ifBlank { "kiosk" }.let { if (it == "vitrin") "vitrin" else "kiosk" },
-            o.optString("api_url"),
-            o.optString("api_token"),
-            o.optString("sms_sender"),
-            o.optString("sms_sample"),
-            o.optJSONObject("dest")?.let { Destination.fromJson(it) },
-            o.optJSONArray("card_ids")?.let { arr ->
-                (0 until arr.length()).map { arr.optString(it) }.filter { it.isNotBlank() }.distinct()
-            } ?: emptyList()
-        )
+        const val KIND_SITE = "vitrin"
+        const val KIND_BOT = "kiosk"
+
+        /**
+         * Reads 2.3.0 saves and every older one. Old Telegram/Bale fields (bot_id, admin, bale_bot_id, prefer,
+         * detection_phrase, confirm_button) are ignored; a missing id gets a stable one instead of failing the list.
+         */
+        fun fromJson(o: JSONObject): Bot {
+            val kind = if (o.optString("kind") == KIND_SITE) KIND_SITE else KIND_BOT
+            val id = o.optString("id").ifBlank {
+                UUID.nameUUIDFromBytes(o.toString().toByteArray(Charsets.UTF_8)).toString()
+            }
+            val dest = o.optJSONObject("dest")?.let { Destination.fromJson(it) }
+            return Bot(
+                id = id,
+                name = o.optString("name"),
+                kind = kind,
+                apiUrl = o.optString("api_url"),
+                apiToken = o.optString("api_token"),
+                smsSender = o.optString("sms_sender"),
+                smsSample = o.optString("sms_sample"),
+                // The old bot QR (confirm_by_deposit) is not used any more; a site keeps its VP1 destination.
+                dest = if (kind == KIND_SITE && dest?.kind == "wc") dest else null,
+                cardIds = o.optJSONArray("card_ids")?.let { arr ->
+                    (0 until arr.length()).map { arr.optString(it) }.filter { it.isNotBlank() }.distinct()
+                } ?: emptyList(),
+                legacyTelegram = o.optString("username").trim().removePrefix("@"),
+                legacyBale = o.optString("bale_username").trim().removePrefix("@")
+            )
+        }
 
         fun newId(): String = UUID.randomUUID().toString()
     }
@@ -147,9 +154,9 @@ data class Tx(
     val card: String,
     val rial: Long,
     val ok: Boolean,
-    val source: String = "",      // telegram / bale / vitrin
+    val source: String = "",      // سایت / ربات (older rows: ویترین)
     val bank: String = "",        // bank sender name
-    val userId: String = "",      // telegram/bale id or site user if known
+    val userId: String = "",      // shop-side user if known
     val smsId: String = "",       // bank SMS id; one row per SMS, updated in place
     val status: String = "",      // TxStatus.*; "" for rows written by older builds
     val detail: String = ""       // short Persian reason shown under the row
@@ -174,7 +181,7 @@ object Digits {
 }
 
 /**
- * One confirming destination (a ViraCard site or a virabot install), SPEC §2.
+ * One VP1 destination of a ViraCard site, SPEC §2. (`bot` QR codes from 2.2.x are read but no longer used.)
  * Two independent credentials: [token] signs HTTPS, [secret] (sms_secret) signs VP1 SMS.
  * Stored only in the app's private SharedPreferences (allowBackup=false), like apiToken.
  */

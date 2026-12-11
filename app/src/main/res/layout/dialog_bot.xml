@@ -91,224 +91,29 @@
             android:layout_marginBottom="14dp"
             android:orientation="vertical" />
 
+        <!-- بخش ۲: اتصال وب‌هوک؛ سایت و ربات دقیقاً یکسان -->
         <LinearLayout
-            android:id="@+id/boxKiosk"
+            android:id="@+id/boxWebhook"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="vertical">
 
-        <!-- بخش ۲: ربات تلگرام این فروشگاه -->
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginBottom="6dp"
-            android:text="✈️ ربات تلگرام این فروشگاه"
-            android:textColor="@color/vp_text"
-            android:textSize="13sp"
-            android:textStyle="bold" />
-
-        <com.google.android.material.textfield.TextInputLayout
-            android:id="@+id/tilBotId"
-            style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginBottom="10dp"
-            android:hint="@string/bot_id_hint"
-            app:boxCornerRadiusBottomEnd="14dp"
-            app:boxCornerRadiusBottomStart="14dp"
-            app:boxCornerRadiusTopEnd="14dp"
-            app:boxCornerRadiusTopStart="14dp">
-
-            <com.google.android.material.textfield.TextInputEditText
-                android:id="@+id/etBotId"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:inputType="number"
-                android:maxLines="1"
-                android:textAlignment="viewStart"
-                android:textDirection="ltr" />
-        </com.google.android.material.textfield.TextInputLayout>
-
-        <com.google.android.material.textfield.TextInputLayout
-            android:id="@+id/tilBotUsername"
-            style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginBottom="10dp"
-            android:hint="@string/bot_username_hint"
-            app:helperText="@string/bot_username_helper"
-            app:boxCornerRadiusBottomEnd="14dp"
-            app:boxCornerRadiusBottomStart="14dp"
-            app:boxCornerRadiusTopEnd="14dp"
-            app:boxCornerRadiusTopStart="14dp">
-
-            <com.google.android.material.textfield.TextInputEditText
-                android:id="@+id/etBotUsername"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:inputType="text"
-                android:maxLines="1"
-                android:textAlignment="viewStart"
-                android:textDirection="ltr" />
-        </com.google.android.material.textfield.TextInputLayout>
-
-        <com.google.android.material.textfield.TextInputLayout
-            android:id="@+id/tilBotAdmin"
-            style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginBottom="16dp"
-            android:hint="@string/bot_admin_hint"
-            app:boxCornerRadiusBottomEnd="14dp"
-            app:boxCornerRadiusBottomStart="14dp"
-            app:boxCornerRadiusTopEnd="14dp"
-            app:boxCornerRadiusTopStart="14dp">
-
-            <com.google.android.material.textfield.TextInputEditText
-                android:id="@+id/etBotAdmin"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:inputType="text"
-                android:maxLines="1"
-                android:textAlignment="viewStart"
-                android:textDirection="ltr" />
-        </com.google.android.material.textfield.TextInputLayout>
-
-        <!-- بخش ۳: ربات بلهٔ همین فروشگاه -->
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginBottom="6dp"
-            android:text="💬 ربات بلهٔ همین فروشگاه"
-            android:textColor="@color/vp_text"
-            android:textSize="13sp"
-            android:textStyle="bold" />
-
-        <com.google.android.material.textfield.TextInputLayout
-            android:id="@+id/tilBaleBotId"
-            style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginBottom="10dp"
-            android:hint="@string/bale_bot_id_hint"
-            app:boxCornerRadiusBottomEnd="14dp"
-            app:boxCornerRadiusBottomStart="14dp"
-            app:boxCornerRadiusTopEnd="14dp"
-            app:boxCornerRadiusTopStart="14dp">
-
-            <com.google.android.material.textfield.TextInputEditText
-                android:id="@+id/etBaleBotId"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:inputType="number"
-                android:maxLines="1"
-                android:textAlignment="viewStart"
-                android:textDirection="ltr" />
-        </com.google.android.material.textfield.TextInputLayout>
-
-        <com.google.android.material.textfield.TextInputLayout
-            android:id="@+id/tilBaleBotUser"
-            style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginBottom="8dp"
-            android:hint="@string/bale_bot_user_hint"
-            app:boxCornerRadiusBottomEnd="14dp"
-            app:boxCornerRadiusBottomStart="14dp"
-            app:boxCornerRadiusTopEnd="14dp"
-            app:boxCornerRadiusTopStart="14dp">
-
-            <com.google.android.material.textfield.TextInputEditText
-                android:id="@+id/etBaleBotUser"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:inputType="text"
-                android:maxLines="1"
-                android:textAlignment="viewStart"
-                android:textDirection="ltr" />
-        </com.google.android.material.textfield.TextInputLayout>
-
-        <TextView
-            android:id="@+id/btnPrefer"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginBottom="16dp"
-            android:paddingTop="4dp"
-            android:paddingBottom="4dp"
-            android:textColor="@color/vp_primary"
-            android:textSize="13sp" />
-
-        <!-- بخش ۴: تنظیمات اختصاصی تشخیص پرداخت این فروشگاه -->
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginBottom="6dp"
-            android:text="⚙️ تنظیمات اختصاصی تشخیص پرداخت این فروشگاه"
-            android:textColor="@color/vp_primary"
-            android:textSize="13sp"
-            android:textStyle="bold" />
-
-        <com.google.android.material.textfield.TextInputLayout
-            android:id="@+id/tilDetectionPhrase"
-            style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginBottom="10dp"
-            android:hint="عبارت تشخیص پرداخت این فروشگاه"
-            app:helperText="پیام دریافتی ربات که مشخص‌کننده پرداخت مشتری است"
-            app:boxCornerRadiusBottomEnd="14dp"
-            app:boxCornerRadiusBottomStart="14dp"
-            app:boxCornerRadiusTopEnd="14dp"
-            app:boxCornerRadiusTopStart="14dp">
-
-            <com.google.android.material.textfield.TextInputEditText
-                android:id="@+id/etDetectionPhrase"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:inputType="text"
-                android:maxLines="2"
-                android:textAlignment="viewStart" />
-        </com.google.android.material.textfield.TextInputLayout>
-
-        <com.google.android.material.textfield.TextInputLayout
-            android:id="@+id/tilConfirmButton"
-            style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginBottom="8dp"
-            android:hint="نام دکمه تایید پرداخت این فروشگاه"
-            app:helperText="متن دکمه شیشه‌ای تایید ربات (مثلاً: تایید یا تایید پرداخت)"
-            app:boxCornerRadiusBottomEnd="14dp"
-            app:boxCornerRadiusBottomStart="14dp"
-            app:boxCornerRadiusTopEnd="14dp"
-            app:boxCornerRadiusTopStart="14dp">
-
-            <com.google.android.material.textfield.TextInputEditText
-                android:id="@+id/etConfirmButton"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:inputType="text"
-                android:maxLines="1"
-                android:textAlignment="viewStart" />
-        </com.google.android.material.textfield.TextInputLayout>
-
-        </LinearLayout>
-
-        <LinearLayout
-            android:id="@+id/boxVitrin"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="vertical"
-            android:visibility="gone">
-
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginBottom="6dp"
-                android:text="🌐 فروشگاه سایتی"
-                android:textColor="@color/vp_text"
-                android:textSize="13sp"
+                android:layout_marginBottom="4dp"
+                android:text="@string/webhook_title"
+                android:textColor="@color/vp_primary"
+                android:textSize="14sp"
                 android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tvWebhookHelp"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="8dp"
+                android:textColor="@color/vp_text_secondary"
+                android:textSize="12sp" />
 
             <com.google.android.material.textfield.TextInputLayout
                 android:id="@+id/tilApiUrl"
@@ -316,8 +121,8 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginBottom="10dp"
-                android:hint="آدرس API سایت (https)"
-                app:helperText="فقط https. برای ویراکارت مسیر /wp-json/viracard/v1/hook است. توکن را داخل نشانی ننویسید"
+                android:hint="@string/webhook_url_hint"
+                app:helperText="@string/webhook_url_helper"
                 app:boxCornerRadiusBottomEnd="14dp"
                 app:boxCornerRadiusBottomStart="14dp"
                 app:boxCornerRadiusTopEnd="14dp"
@@ -339,8 +144,8 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginBottom="10dp"
-                android:hint="توکن سایت"
-                app:helperText="همان توکن ویراکارت. درخواست با این توکن امضای HMAC هم می‌گیرد"
+                android:hint="@string/webhook_token_hint"
+                app:helperText="@string/webhook_token_helper"
                 app:endIconMode="password_toggle"
                 app:boxCornerRadiusBottomEnd="14dp"
                 app:boxCornerRadiusBottomStart="14dp"
@@ -356,6 +161,14 @@
                     android:textAlignment="viewStart"
                     android:textDirection="ltr" />
             </com.google.android.material.textfield.TextInputLayout>
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnTestPing"
+                style="@style/Widget.Material3.Button.TonalButton"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="10dp"
+                android:text="@string/webhook_test" />
 
             <com.google.android.material.textfield.TextInputLayout
                 android:id="@+id/tilSmsSender"
@@ -403,7 +216,13 @@
             </com.google.android.material.textfield.TextInputLayout>
         </LinearLayout>
 
-        <!-- بخش ۵: تأیید خودکار با واریز (SPEC VP1، مقصد از QR) -->
+        <!-- بخش ۳: پیامک VP1 ویراکارت (فقط سایت؛ مقصد از QR) -->
+        <LinearLayout
+            android:id="@+id/boxDestSection"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
+
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -624,6 +443,8 @@
                 android:layout_height="wrap_content"
                 android:text="@string/dest_remove"
                 android:textColor="@color/vp_error" />
+        </LinearLayout>
+
         </LinearLayout>
 
     </LinearLayout>

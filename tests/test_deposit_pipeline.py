@@ -3,13 +3,8 @@
 No network, no Android: post_signed_json(_body) are patched, sendVp1Sms is recorded.
 Run:  python3 -m unittest discover -s tests -v
 """
-import json, os, sys, tempfile, threading, time, types, unittest
+import json, os, sys, tempfile, threading, time, unittest
 
-for name in ("telethon", "telethon.errors"):
-    sys.modules.setdefault(name, types.ModuleType(name))
-sys.modules["telethon"].TelegramClient = object
-sys.modules["telethon"].events = object
-sys.modules["telethon.errors"].SessionPasswordNeededError = Exception
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "app", "src", "main", "python"))
 import virapay_engine as e  # noqa: E402
 import vp1  # noqa: E402
@@ -35,7 +30,7 @@ class FakeActivity:
 
 def run_loop(act, cfg, seconds=2.5):
     work = tempfile.mkdtemp()
-    t = threading.Thread(target=e.start_gateway_loop, args=(act, work, 0, "", json.dumps(cfg)), daemon=True)
+    t = threading.Thread(target=e.start_gateway_loop, args=(act, work, json.dumps(cfg)), daemon=True)
     t.start()
     time.sleep(seconds)
     e.stop_gateway()
@@ -76,38 +71,42 @@ class Pipeline(unittest.TestCase):
             {"id": "13", "sender": "BankMellat", "body": "برداشت -500,000 مانده 1,000", "date": now_ms - 3000},
         ]
 
-    def bot_cfg(self):
+    def bot_cfg(self, api_url="https://bot.example.com/virapay/hook", api_token=TOKEN):
+        # A bot shop saved by 2.2.x: old Telegram fields and the old bot QR (confirm_by_deposit) destination.
         return {"bots": [{
-            "id": "shopA", "kind": "kiosk", "name": "ربات", "username": "", "bale_username": "",
+            "id": "shopA", "kind": "kiosk", "name": "ربات", "username": "shop_bot", "bale_username": "shop_bale_bot",
+            "bot_id": "12345", "admin": "admin_user", "prefer": "first",
+            "detection_phrase": "آیا سند واریزی فوق مورد تایید است", "confirm_button": "تایید",
+            "api_url": api_url, "api_token": api_token,
             "cards": [{"number": "6104330000001111", "sender": "mellat", "sample": "واریز +1,000"}],
             "dest": {"kind": "bot", "store": "B9QX", "secret": SECRET, "mac_len": 8,
                      "api": "https://bot.example.com/deposit_api.php", "token": TOKEN, "deliver": "https"},
-        }], "app_version": "2.1.0-beta1", "channels": {"telegram": {"enabled": False}, "bale": {"enabled": False}}}
+        }], "app_version": "2.3.0-beta1"}
 
-    def test_bot_deposit_mode_posts_confirm_by_deposit_only_for_the_deposit(self):
-        self._patch(ping_active=True)
+    def test_bot_uses_the_site_payment_webhook_not_confirm_by_deposit(self):
+        self._patch()
         act = FakeActivity(self.inbox())
-        work = run_loop(act, self.bot_cfg())
-        confirms = [p for u, p in self.calls if u.endswith("action=confirm_by_deposit")]
-        self.assertEqual(len(confirms), 1, act.logs)
-        body = confirms[0]
-        self.assertEqual((body["store"], body["rial"], body["sms_id"], body["dest_last4"], body["bank"]),
-                         ("B9QX", 2000000, "11", "1111", "MEL"))
-        self.assertNotIn("body", json.dumps(body, ensure_ascii=False))
+        run_loop(act, self.bot_cfg())
+        self.assertEqual([u for u, _ in self.calls if "action=" in u], [], act.logs)
+        payments = [(u, p) for u, p in self.calls if p.get("event") == "payment"]
+        self.assertEqual(len(payments), 1, act.logs)
+        url, body = payments[0]
+        self.assertEqual(url, "https://bot.example.com/virapay/hook")
+        self.assertEqual((body["store"], body["rial"], body["sms_id"], body["card_last4"]), ("ربات", 2000000, "11", "1111"))
+        self.assertNotIn("6104330000001111", json.dumps([p for _, p in self.calls], ensure_ascii=False))
         self.assertNotIn("رمز", json.dumps([p for _, p in self.calls], ensure_ascii=False))
-        self.assertIn("11", e._used_sms_ids)           # consumed after 2xx
+        self.assertIn("11", e._used_sms_ids)           # consumed after the 2xx reply
         self.assertNotIn("12", e._used_sms_ids)
-        self.assertEqual(act.sms, [])                    # deliver=https ⇒ no SMS
-        with open(os.path.join(work, "dest_modes.json"), encoding="utf-8") as f:
-            modes = json.load(f)
-        self.assertEqual(modes["shopA"]["mode"], "deposit")
+        self.assertEqual(act.sms, [])                    # the old bot QR never sends VP1
+        self.assertTrue(any("مقصد QR قدیمی ربات" in m for m in act.logs), act.logs)
 
-    def test_bot_legacy_mode_sends_nothing(self):
-        self._patch(ping_active=False)
+    def test_bot_without_webhook_sends_nothing_and_says_why(self):
+        self._patch()
         act = FakeActivity(self.inbox())
-        run_loop(act, self.bot_cfg(), seconds=1.5)
-        self.assertEqual([u for u, _ in self.calls if "confirm_by_deposit" in u], [])
+        run_loop(act, self.bot_cfg(api_url="", api_token=""), seconds=1.0)
+        self.assertEqual(self.calls, [])
         self.assertNotIn("11", e._used_sms_ids)
+        self.assertTrue(any("غیرفعال" in m for m in act.logs), act.logs)
 
     def test_site_vp1_only_sends_one_signed_sms(self):
         self._patch()
@@ -118,7 +117,7 @@ class Pipeline(unittest.TestCase):
             "cards": [{"number": "6104330000001111", "sender": "mellat", "sample": "واریز +1,000"}],
             "dest": {"kind": "wc", "store": "W7K2", "secret": SECRET, "mac_len": 8, "line_primary": "500012345678",
                      "deliver": "vp1", "vp1_enabled": True},
-        }], "channels": {"telegram": {"enabled": False}, "bale": {"enabled": False}}}
+        }]}
         run_loop(act, cfg, seconds=2.0)
         self.assertEqual(len(act.sms), 1, act.logs)
         line, text = act.sms[0]

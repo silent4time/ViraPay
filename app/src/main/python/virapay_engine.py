@@ -9,48 +9,18 @@ import asyncio
 import urllib.error
 import urllib.parse
 import urllib.request
-from telethon import TelegramClient, events
-from telethon.errors import SessionPasswordNeededError
-import receipt_ocr
 
 import deposit_route as dr
 
-# Official Telegram public client credentials (Desktop) used as defaults
-# so users do not need to register an app on my.telegram.org.
-DEFAULT_API_ID = 2040
-DEFAULT_API_HASH = "b18441a1ff607e10a989891a5462e627"
-
-_phone_code_hash = None
 _used_sms_ids = set()
 _gw_loop = None
-_gw_client = None
-_bale_user = None
 _stop_requested = False
 _wake_event = None
 _wake_seq = 0
 
-# Official Bale bot API (Telegram-compatible). tapi.bale.ai is the current host
-# from https://docs.bale.ai ; the others are fallbacks if that host is unreachable.
-BALE_API_BASES = (
-    "https://tapi.bale.ai/bot",
-    "https://api.bale.ai/bot",
-    "https://tap33.me/bot",
-)
-
-_ORDER_WORDS = ["درخواست خرید", "سفارش جدید", "ثبت سفارش", "فاکتور خرید"]
-_CONFIRM_WORDS = [
-    "آیا سند واریزی فوق مورد تایید است",
-    "آیا سند واریزی مورد تایید است",
-    "سند واریزی فوق مورد تایید است",
-    "مورد تایید است",
-    "تایید واریز",
-    "تایید فیش",
-]
-_APPROVE_BUTTON_WORDS = ["تایید", "تأیید", "قبول", "مورد تایید", "ارسال سفارش"]
-
+LINK_CHECK_SECONDS = 180  # every shop webhook (site or bot) is pinged on this cadence
 SMS_MAX_AGE_MS = int(dr.CATCH_UP_SECONDS * 1000)  # A1: 1800 s, same as deposit_route
 _USED_FILE = "used_sms.json"
-LINK_CHECK_SECONDS = 180  # reconnect Telegram, Bale and site APIs on this cadence
 VITRIN_SMS_SECONDS = 15  # bank SMS must not wait for the 3-minute link check
 
 # Persian / Arabic-Indic digits -> ASCII, so "+۵٬۰۰۰" is read as "+5,000"
@@ -79,24 +49,6 @@ def sender_matches(hint, sender):
         return hint_digits[-10:] == who_digits[-10:]
     return hint.lower() in who.lower()
 
-
-def _resolve_credentials(api_id, api_hash):
-    """Fallback to built-in official Telegram credentials if not provided."""
-    try:
-        aid = int(api_id) if api_id else DEFAULT_API_ID
-        if aid <= 0:
-            aid = DEFAULT_API_ID
-    except Exception:
-        aid = DEFAULT_API_ID
-
-    ahash = str(api_hash).strip() if api_hash else DEFAULT_API_HASH
-    if not ahash:
-        ahash = DEFAULT_API_HASH
-
-    return aid, ahash
-
-
-# ---------------------------------------------------------------- used SMS ids
 
 def _load_used(work_dir):
     """Already-consumed SMS ids survive a service restart (prevents re-using one deposit twice)."""
@@ -249,219 +201,35 @@ def check_bank_sms(activity, expected_rial, sender_hint, rule=None, work_dir=Non
     return ok, body
 
 
-# ------------------------------------------------------- receipt text helpers
+# ------------------------------------------------------------- shop helpers
 
-def is_order_text(text):
-    t = text or ""
-    return any(w in t for w in _ORDER_WORDS) and ("تومان" in t or "ریال" in t)
-
-
-def is_confirm_text(text):
-    t = text or ""
-    return any(w in t for w in _CONFIRM_WORDS)
+SHOP_KINDS = ("vitrin", "kiosk")  # vitrin = site (ViraCard), kiosk = bot (virabot)
+BUSY_DETAIL = "فروشگاه مشغول بود"
 
 
-DEFAULT_TRIGGERS = (
-    "یک پرداخت جدید انجام شده است",
-    "خرید سرویس جدید",
-)
-DEFAULT_APPROVE_LABEL = "تایید پرداخت"
-PHOTO_WINDOW_SEC = 120
+def shop_kind(raw):
+    """vitrin (site) or kiosk (bot). Anything else is an old bot shop."""
+    kind = (raw or "kiosk").strip().lower()
+    return kind if kind in SHOP_KINDS else "kiosk"
 
 
-def parse_paid_rial(text):
-    """Rials from «مبلغ پرداختی» only. Ignores balance and the price inside the product name."""
-    norm = _normalize(text)
-    match = re.search(r"مبلغ\s*پرداختی\s*[:：]?\s*([\d,]+)\s*تومان", norm)
-    if not match:
-        return None
-    toman = int(match.group(1).replace(",", ""))
-    if toman <= 0:
-        return None
-    return toman * 10
+def shop_place(shop):
+    """Persian name of the receiving side for log lines: a site or a bot server."""
+    return "سایت" if (shop or {}).get("kind") == "vitrin" else "سرور ربات"
 
 
-def active_triggers(keywords):
-    cleaned = [str(item).strip() for item in (keywords or []) if str(item).strip()]
-    return cleaned or list(DEFAULT_TRIGGERS)
-
-
-def is_payment_notice(text, keywords=None):
-    body = text or ""
-    if any(phrase in body for phrase in active_triggers(keywords)):
-        return True
-    return parse_paid_rial(body) is not None and extract_tracking_code(body) is not None
-
-
-_DONE_MARKERS = ("تاییدشده", "تأییدشده", "تاییدشد", "تأییدشد", "پرداختشد", "انجامشد")
-
-
-def _button_text(label):
-    raw = _normalize(label or "")
-    for mark in ("✅", "❌", "⭕", "✔️", "✔", "☑", "🟢"):
-        raw = raw.replace(mark, " ")
-    return " ".join(raw.split())
-
-
-def label_already_confirmed(label):
-    """True when the button says the receipt was already approved."""
-    compact = "".join(_button_text(label).split())
-    return any(marker in compact for marker in _DONE_MARKERS)
-
-
-def button_is_approve(label, approve_label=None):
-    """True only for the configured approve button, never رد / بلاک / a random first button."""
-    raw = _button_text(label)
-    if any(bad in raw for bad in ("رد پرداخت", "بلاک")):
-        return False
-    if label_already_confirmed(raw):
-        return False
-    want = _button_text(approve_label or DEFAULT_APPROVE_LABEL) or DEFAULT_APPROVE_LABEL
-    return want in raw
-
-
-def approve_button_pending(labels, approve_label=None):
-    """False when the approve button is gone or the notice was already confirmed.
-
-    None means the buttons could not be read, so the notice is not skipped.
-    """
-    if labels is None:
-        return True
-    if any(label_already_confirmed(label) for label in labels):
-        return False
-    if not labels:
-        return False
-    return any(button_is_approve(label, approve_label) for label in labels)
-
-
-def message_button_labels(msg):
-    buttons = getattr(msg, "buttons", None)
-    if buttons is None:
-        return None
-    labels = []
-    for row in buttons:
-        for btn in row or []:
-            labels.append(getattr(btn, "text", "") or "")
-    return labels
-
-
-def message_has_image(msg):
-    if msg is None:
-        return False
-    if getattr(msg, "photo", None):
-        return True
-    mime = ""
-    doc = getattr(msg, "document", None)
-    if doc is not None:
-        mime = getattr(doc, "mime_type", "") or ""
-    if not mime:
-        mime = getattr(getattr(msg, "file", None), "mime_type", "") or ""
-    return str(mime).startswith("image/")
-
-
-def message_timestamp(msg, now=None):
-    if isinstance(msg, (int, float)):
-        return float(msg)
-    if msg is None:
-        return now if now is not None else time.time()
-    stamp = getattr(msg, "date", None)
-    if stamp is None:
-        return now if now is not None else time.time()
-    if isinstance(stamp, (int, float)):
-        return float(stamp)
-    try:
-        return float(stamp.timestamp())
-    except Exception:
-        return now if now is not None else time.time()
-
-
-def message_is_stale(ts, now=None, max_age=None):
-    """A notice older than the SMS window cannot be matched, so it is not retried."""
-    if ts is None:
-        return False
-    now = time.time() if now is None else now
-    max_age = (SMS_MAX_AGE_MS / 1000.0) if max_age is None else max_age
-    return (now - float(ts)) > max_age
-
-
-def scan_skip_reason(text, keywords, button_labels, approve_label, message_ts, now=None):
-    """Why a history message is ignored. None when it should still be handled."""
-    if not is_payment_notice(text, keywords):
-        return "not_payment"
-    if message_is_stale(message_ts, now=now):
-        return "stale"
-    if not approve_button_pending(button_labels, approve_label):
-        return "confirmed"
-    return None
+def shop_label(kind, name, shop_id=""):
+    """«سایت «نام»» or «ربات «نام»» for the live log."""
+    prefix = "سایت" if shop_kind(kind) == "vitrin" else "ربات"
+    name = (name or "").strip()
+    if name:
+        return "%s «%s»" % (prefix, name)
+    return "%s %s" % (prefix, shop_id or "")
 
 
 def shop_stats_key(shop):
-    """Value stored on a transaction. The shop row matches bot.username, not the display label."""
-    for field in ("tg", "bale"):
-        name = (shop.get(field) or "").strip().lstrip("@")
-        if name:
-            return name
-    return (shop.get("name") or "").strip()
-
-
-def shop_for_telegram(tg_index, shops, username, sender_id):
-    """The configured shop. Display name and @username are the same bot, never two shops."""
-    uname = (username or "").strip().lstrip("@").lower()
-    if uname and uname in (tg_index or {}):
-        return tg_index[uname]
-    sid = str(sender_id or "").strip()
-    if not sid:
-        return None
-    for shop in shops or []:
-        if str(shop.get("tg_id") or "") == sid:
-            return shop
-    return None
-
-
-def notice_key(text, rial=None, message_id=None, shop_id=None, message_ts=None):
-    """Stable id for one payment. Tracking code wins; otherwise the Telegram message id."""
-    code = extract_tracking_code(text or "")
-    if code:
-        return "track:" + code
-    if message_id:
-        return "msg:%s:%s" % (shop_id or "", message_id)
-    return dedupe_key(text, rial, now=message_ts)
-
-
-def pick_receipt_photo(rows, notice_ts, window=PHOTO_WINDOW_SEC):
-    """Nearest receipt photo in the window, preferring one that arrived before the notice."""
-    before = []
-    after = []
-    for row in rows or []:
-        if not row.get("photo"):
-            continue
-        ts = row.get("ts")
-        if ts is None or notice_ts is None:
-            continue
-        dist = float(notice_ts) - float(ts)
-        if abs(dist) > window:
-            continue
-        (before if dist >= -2 else after).append((abs(dist), row))
-    pool = before or after
-    if not pool:
-        return None
-    pool.sort(key=lambda item: item[0])
-    return pool[0][1]
-
-
-def context_text_for(rows, notice_ts, notice_id=None, window=PHOTO_WINDOW_SEC):
-    """Nearby bot text, used only to cross-check the amount read from the photo."""
-    parts = []
-    for row in rows or []:
-        if notice_id is not None and row.get("id") == notice_id:
-            continue
-        ts = row.get("ts")
-        if ts is None or notice_ts is None or abs(float(notice_ts) - float(ts)) > window:
-            continue
-        text = (row.get("text") or "").strip()
-        if text:
-            parts.append(text)
-    return "\n".join(parts)
+    """Value stored on a transaction: the shop name (the app matches it to the shop row)."""
+    return (shop.get("name") or "").strip() or str(shop.get("id") or "")
 
 
 def exc_text(exc):
@@ -470,536 +238,6 @@ def exc_text(exc):
         return text
     return type(exc).__name__ or "خطای نامشخص"
 
-
-def release_session(client):
-    close = getattr(getattr(client, "session", None), "close", None)
-    if not close:
-        return
-    try:
-        close()
-    except Exception:
-        pass
-
-
-async def wait_bounded(awaitable, timeout):
-    """Wait, but do not sit forever if the inner task ignores cancellation."""
-    task = asyncio.ensure_future(awaitable)
-    try:
-        done, _pending = await asyncio.wait({task}, timeout=timeout)
-    except asyncio.CancelledError:
-        task.cancel()
-        raise
-    if task not in done:
-        task.cancel()
-        raise TimeoutError("TimeoutError")
-    return task.result()
-
-
-async def abandon_telegram(client, waiter=None, scan_task=None, timeout=8):
-    """Close a dead Telegram client. False means disconnect did not finish."""
-    if client is None:
-        return True
-    tasks = [task for task in (scan_task, waiter) if task is not None and not task.done()]
-    for task in tasks:
-        task.cancel()
-    disconnect = getattr(client, "disconnect", None)
-    disconnect_ok = True
-    if disconnect is not None:
-        try:
-            await wait_bounded(disconnect(), timeout)
-        except Exception:
-            disconnect_ok = False
-    for task in tasks:
-        if not task.done():
-            task.cancel()
-            try:
-                await wait_bounded(task, min(2, timeout))
-            except Exception:
-                pass
-    try:
-        connected = bool(client.is_connected())
-    except Exception:
-        connected = True
-    if connected or not disconnect_ok:
-        release_session(client)
-        return False
-    return True
-
-
-def bind_receipt_photo(photo_at, payment_at, window=PHOTO_WINDOW_SEC):
-    """How a receipt photo relates to the payment message. None if missing or too far apart."""
-    if photo_at is None or payment_at is None:
-        return None
-    if abs(payment_at - photo_at) > window:
-        return None
-    return "before" if photo_at <= payment_at else "after"
-
-
-def diagnose_sms(activity, rial, cards):
-    """Persian reason the bank SMS did not match. None when a match exists."""
-    try:
-        sms_list = json.loads(activity.getSmsInboxJson())
-    except Exception as exc:
-        return "خواندن پیامک ممکن نشد: %s" % exc
-    if not sms_list:
-        return "هیچ پیامکی در صندوق نیست"
-    now_ms = int(time.time() * 1000)
-    hints = [c.get("sender") or "" for c in cards if c.get("sender")]
-    fresh = old = used = 0
-    wrong_amount = None
-    for sms in sms_list:
-        sms_id = str(sms.get("id", ""))
-        sender = sms.get("sender") or ""
-        body = sms.get("body") or ""
-        date_ms = sms.get("date") or 0
-        if sms_id in _used_sms_ids:
-            used += 1
-            continue
-        if date_ms and now_ms - date_ms > SMS_MAX_AGE_MS:
-            old += 1
-            continue
-        fresh += 1
-        for card in cards:
-            hint = card.get("sender") or ""
-            if hint and sender_matches(hint, sender) and not amount_matches(body, rial, card.get("rule")):
-                wrong_amount = sender
-    if wrong_amount:
-        return "پیامک از %s آمد ولی مبلغ دقیقاً %s ریال نبود" % (wrong_amount, f"{rial:,}")
-    if fresh == 0 and old:
-        return "پیامک تازه نیست (قدیمی‌تر از ۳۰ دقیقه: %d)" % old
-    if fresh == 0 and used:
-        return "پیامک‌های موجود قبلاً برای پرداخت دیگری مصرف شده‌اند"
-    return "پیامک تازه‌ای از سرشماره %s پیدا نشد" % ("، ".join(hints) or "کارت‌ها")
-
-
-def approve_button_label(rows):
-    """First inline/reply button whose label means 'approve', or None."""
-    for row in rows or []:
-        for btn in row:
-            label = btn.get("text") if isinstance(btn, dict) else str(btn or "")
-            if label_already_confirmed(label):
-                continue
-            if any(w in label for w in _APPROVE_BUTTON_WORDS):
-                return label
-    return None
-
-
-def combine_channel_approvals(results):
-    """
-    OR across messenger channels.
-
-    Each result is {channel, configured, reachable, approved}.
-    - Unconfigured channels are ignored.
-    - Unreachable channels are ignored and must not veto the other channel.
-    - The receipt is approved when at least one configured, reachable channel approved.
-    """
-    for r in results or []:
-        if not r.get("configured"):
-            continue
-        if r.get("reachable") is False:
-            continue
-        if r.get("approved"):
-            return True
-    return False
-
-
-def channel_still_pending(results):
-    """True when a configured channel has not been asked yet (no prompt) and nobody approved."""
-    if combine_channel_approvals(results):
-        return False
-    return any(r.get("configured") and r.get("pending") and r.get("reachable") is not False for r in results or [])
-
-
-def same_chat(got, want):
-    if want is None or str(want).strip() == "":
-        return True
-    a = str(got).strip().lstrip("@").lower()
-    b = str(want).strip().lstrip("@").lower()
-    return a == b
-
-
-def match_bot(bots, username, sender_id, text):
-    uname = (username or "").strip().lstrip("@").lower()
-    if uname and uname in bots:
-        return bots[uname]
-    sid = str(sender_id or "")
-    if sid:
-        for bot in bots.values():
-            if bot.get("bot_id") and bot["bot_id"] == sid:
-                return bot
-    low = (text or "").lower()
-    for name, bot in bots.items():
-        if ("@" + name) in low:
-            return bot
-    if len(bots) == 1:
-        return next(iter(bots.values()))
-    return None
-
-
-def bale_approve_label(message):
-    markup = (message or {}).get("reply_markup") or {}
-    rows = markup.get("inline_keyboard") or markup.get("keyboard") or []
-    return approve_button_label(rows)
-
-
-def parse_bale_update(update):
-    """Normalize a Bale Update (Telegram-shaped) into the fields the gateway needs."""
-    update = update or {}
-    cb = update.get("callback_query") or {}
-    msg = update.get("message") or update.get("edited_message") or cb.get("message") or {}
-    text = msg.get("text") or msg.get("caption") or ""
-    if cb.get("data"):
-        text = (text + "\n" + str(cb.get("data"))).strip()
-    chat = msg.get("chat") or {}
-    sender = msg.get("from") or cb.get("from") or {}
-    chat_id = chat.get("id")
-    if chat_id is None:
-        chat_id = chat.get("username") or ""
-    label = bale_approve_label(msg) or ""
-    return {
-        "text": text,
-        "chat_id": "" if chat_id is None else str(chat_id),
-        "message_id": msg.get("message_id"),
-        "username": sender.get("username") or "",
-        "sender_id": "" if sender.get("id") is None else str(sender.get("id")),
-        "has_photo": bool(msg.get("photo")),
-        "has_document": bool(msg.get("document")),
-        "callback_id": cb.get("id") or "",
-        "approve_label": label,
-    }
-
-
-# ------------------------------------------------------------------- Bale API
-
-class BaleApiError(Exception):
-    pass
-
-
-def bale_method_url(base, token, method):
-    """Bale's bot API is https://tapi.bale.ai/bot<token>/method — no slash after bot."""
-    root = (base or "").rstrip("/")
-    tok = (token or "").strip()
-    if tok.lower().startswith("bot") and len(tok) > 3 and tok[3].isdigit():
-        tok = tok[3:]
-    if root.endswith("/bot"):
-        return root + tok + "/" + method
-    return root + "/" + tok + "/" + method
-
-
-class BaleClient:
-    """Minimal Telegram-compatible client for the Bale bot API."""
-
-    def __init__(self, token, bases=None, urlopen=None):
-        self.token = (token or "").strip()
-        self.bases = list(bases or BALE_API_BASES)
-        self._pinned = None
-        self._urlopen = urlopen or urllib.request.urlopen
-
-    @property
-    def configured(self):
-        return bool(self.token)
-
-    def call(self, method, params=None, timeout=20):
-        if not self.configured:
-            raise BaleApiError("unconfigured")
-        payload = json.dumps(params or {}).encode("utf-8")
-        order = []
-        if self._pinned:
-            order.append(self._pinned)
-        for base in self.bases:
-            if base not in order:
-                order.append(base)
-        last = None
-        for base in order:
-            url = bale_method_url(base, self.token, method)
-            req = urllib.request.Request(
-                url,
-                data=payload,
-                headers={"Content-Type": "application/json", "Accept": "application/json"},
-            )
-            try:
-                with self._urlopen(req, timeout=timeout) as resp:
-                    raw = resp.read().decode("utf-8")
-                parsed = json.loads(raw)
-            except urllib.error.HTTPError as e:
-                raw = e.read().decode("utf-8", "replace")
-                try:
-                    parsed = json.loads(raw)
-                except Exception:
-                    last = e
-                    continue
-                if isinstance(parsed, dict) and parsed.get("ok") is False:
-                    raise BaleApiError(parsed.get("description") or "bale error")
-                last = e
-                continue
-            except BaleApiError:
-                raise
-            except Exception as e:
-                last = e
-                continue
-            if isinstance(parsed, dict) and parsed.get("ok"):
-                self._pinned = base
-                return parsed.get("result")
-            if isinstance(parsed, dict) and parsed.get("ok") is False:
-                raise BaleApiError(parsed.get("description") or "bale error")
-            last = BaleApiError("bad response")
-        raise BaleApiError("unreachable: %s" % last)
-
-
-def bale_check_token(token):
-    """Used by the settings screen. Never raises; returns a JSON string."""
-    try:
-        me = BaleClient(token).call("getMe", timeout=15)
-        me = me or {}
-        name = ((me.get("first_name") or "") + (" " + me.get("last_name") if me.get("last_name") else "")).strip()
-        return json.dumps({
-            "ok": True,
-            "id": "" if me.get("id") is None else str(me.get("id")),
-            "username": me.get("username") or "",
-            "name": name or "بازوی بله",
-        })
-    except BaleApiError as e:
-        return json.dumps({"ok": False, "message": str(e)})
-    except Exception as e:
-        return json.dumps({"ok": False, "message": str(e)})
-
-
-def _as_chat_id(raw):
-    s = str(raw).strip()
-    if re.fullmatch(r"-?\d+", s):
-        return int(s)
-    return s
-
-
-def _bale_send_approval(client, prompt):
-    """Confirm a receipt on Bale. Either answering the callback or replying counts."""
-    prompt = prompt or {}
-    ok = False
-    errors = []
-    if prompt.get("callback_id"):
-        try:
-            client.call("answerCallbackQuery", {
-                "callback_query_id": prompt["callback_id"],
-                "text": "تایید شد",
-            })
-            ok = True
-        except BaleApiError as e:
-            errors.append(str(e))
-    label = (prompt.get("approve_label") or "").strip() or "تایید"
-    payload = {"chat_id": _as_chat_id(prompt.get("chat_id")), "text": label}
-    if prompt.get("message_id"):
-        payload["reply_to_message_id"] = prompt["message_id"]
-    try:
-        client.call("sendMessage", payload)
-        ok = True
-    except BaleApiError as e:
-        errors.append(str(e))
-    if not ok:
-        raise BaleApiError("; ".join(errors) or "bale approve failed")
-
-
-# ------------------------------------------------------------- Telegram login
-
-def _get_hash_file(work_dir):
-    return os.path.join(work_dir, "virapay_phone_code_hash.txt")
-
-
-def check_session_status(work_dir, api_id=None, api_hash=None):
-    """Checks if the session is currently authorized and returns user info."""
-    session_path = os.path.join(work_dir, "virapay_session")
-    if not os.path.exists(session_path + ".session"):
-        return json.dumps({"connected": False, "message": "no_session"})
-
-    aid, ahash = _resolve_credentials(api_id, api_hash)
-    loop = asyncio.new_event_loop()
-    asyncio.set_event_loop(loop)
-    client = TelegramClient(session_path, aid, ahash, loop=loop)
-
-    async def _check():
-        await client.connect()
-        auth = await client.is_user_authorized()
-        user_info = None
-        if auth:
-            me = await client.get_me()
-            name = (me.first_name or "") + (" " + me.last_name if me.last_name else "")
-            user_info = {
-                "id": str(me.id),
-                "name": name.strip() or "کاربر تلگرام",
-                "username": me.username or "",
-                "phone": me.phone or ""
-            }
-        await client.disconnect()
-        return json.dumps({"connected": auth, "user": user_info})
-
-    try:
-        return loop.run_until_complete(_check())
-    except Exception as e:
-        return json.dumps({"connected": False, "error": str(e)})
-
-
-def logout_session(work_dir):
-    """Removes session database to allow clean re-login or switching accounts."""
-    session_path = os.path.join(work_dir, "virapay_session")
-    for ext in [".session", ".session-journal"]:
-        p = session_path + ext
-        if os.path.exists(p):
-            try:
-                os.remove(p)
-            except Exception:
-                pass
-    hash_p = _get_hash_file(work_dir)
-    if os.path.exists(hash_p):
-        try:
-            os.remove(hash_p)
-        except Exception:
-            pass
-    return json.dumps({"status": "logged_out", "message": "اتصال تلگرام با موفقیت قطع شد."})
-
-
-def send_login_code(work_dir, api_id=None, api_hash=None, phone=None):
-    global _phone_code_hash
-    aid, ahash = _resolve_credentials(api_id, api_hash)
-    phone = (phone or "").strip()
-    if not phone:
-        return json.dumps({"status": "error", "message": "لطفاً شماره موبایل را وارد نمایید."})
-
-    loop = asyncio.new_event_loop()
-    asyncio.set_event_loop(loop)
-    _wake_event = asyncio.Event()
-    session_path = os.path.join(work_dir, "virapay_session")
-    client = TelegramClient(session_path, aid, ahash, loop=loop)
-
-    async def _send():
-        global _phone_code_hash
-        await client.connect()
-        if await client.is_user_authorized():
-            me = await client.get_me()
-            name = (me.first_name or "") + (" " + me.last_name if me.last_name else "")
-            await client.disconnect()
-            return json.dumps({
-                "status": "already_authorized",
-                "message": f"اکانت تلگرام از قبل متصل است: {name.strip()}",
-                "user": {
-                    "id": str(me.id),
-                    "name": name.strip(),
-                    "username": me.username or ""
-                }
-            })
-
-        sent = await client.send_code_request(phone)
-        _phone_code_hash = sent.phone_code_hash
-        try:
-            with open(_get_hash_file(work_dir), "w", encoding="utf-8") as f:
-                f.write(_phone_code_hash)
-        except Exception:
-            pass
-        await client.disconnect()
-        return json.dumps({
-            "status": "code_sent",
-            "message": "کد ورود به تلگرام شما ارسال شد. لطفاً آن را وارد نمایید."
-        })
-
-    try:
-        return loop.run_until_complete(_send())
-    except Exception as e:
-        return json.dumps({"status": "error", "message": f"خطا در ارسال کد: {str(e)}"})
-
-
-def verify_login_code(work_dir, api_id=None, api_hash=None, phone=None, code_input=None, password_input=None):
-    global _phone_code_hash
-    aid, ahash = _resolve_credentials(api_id, api_hash)
-    phone = (phone or "").strip()
-    raw_code = (code_input or "").strip()
-    password = (password_input or "").strip() if password_input else None
-
-    # Support legacy space-separated syntax "CODE PASSWORD" if password_input was empty
-    if " " in raw_code and not password:
-        parts = raw_code.split(None, 1)
-        code = parts[0].strip()
-        password = parts[1].strip()
-    else:
-        code = raw_code
-
-    if not code:
-        return json.dumps({"status": "error", "message": "لطفاً کد ورود را وارد نمایید."})
-
-    if not _phone_code_hash:
-        try:
-            hash_file = _get_hash_file(work_dir)
-            if os.path.exists(hash_file):
-                with open(hash_file, "r", encoding="utf-8") as f:
-                    _phone_code_hash = f.read().strip()
-        except Exception:
-            pass
-
-    loop = asyncio.new_event_loop()
-    asyncio.set_event_loop(loop)
-    session_path = os.path.join(work_dir, "virapay_session")
-    client = TelegramClient(session_path, aid, ahash, loop=loop)
-
-    async def _verify():
-        await client.connect()
-
-        # Check if already authorized
-        if await client.is_user_authorized():
-            me = await client.get_me()
-            name = (me.first_name or "") + (" " + me.last_name if me.last_name else "")
-            await client.disconnect()
-            return json.dumps({
-                "status": "success",
-                "message": f"اکانت تلگرام از قبل متصل است ({name.strip()})",
-                "user": {"id": str(me.id), "name": name.strip(), "username": me.username or ""}
-            })
-
-        # Try sign in with code
-        try:
-            await client.sign_in(phone=phone, code=code, phone_code_hash=_phone_code_hash)
-        except SessionPasswordNeededError:
-            # Two-Step Verification is active on this Telegram account
-            if not password:
-                await client.disconnect()
-                return json.dumps({
-                    "status": "2fa_needed",
-                    "message": "اکانت شما دارای تایید دو مرحله‌ای (رمز دوم) است. لطفاً رمز دوم تلگرام خود را وارد کرده و مجدداً دکمه تایید را بزنید."
-                })
-            try:
-                await client.sign_in(password=password)
-            except Exception as pe:
-                await client.disconnect()
-                return json.dumps({
-                    "status": "2fa_failed",
-                    "message": f"رمز دوم وارد شده اشتباه است: {str(pe)}"
-                })
-
-        # Check if authorization succeeded
-        if await client.is_user_authorized():
-            me = await client.get_me()
-            name = (me.first_name or "") + (" " + me.last_name if me.last_name else "")
-            try:
-                hash_file = _get_hash_file(work_dir)
-                if os.path.exists(hash_file):
-                    os.remove(hash_file)
-            except Exception:
-                pass
-            await client.disconnect()
-            return json.dumps({
-                "status": "success",
-                "message": f"اکانت تلگرام با موفقیت متصل شد! ({name.strip()})",
-                "user": {"id": str(me.id), "name": name.strip(), "username": me.username or ""}
-            })
-        else:
-            await client.disconnect()
-            return json.dumps({
-                "status": "error",
-                "message": "کد ورود نامعتبر است یا منقضی شده است."
-            })
-
-    try:
-        return loop.run_until_complete(_verify())
-    except Exception as e:
-        return json.dumps({"status": "error", "message": f"خطا در تایید: {str(e)}"})
-
-# -------------------------------------------------------------------- gateway
 
 def notify_inbox_changed():
     """Called from Android when an SMS arrives or the inbox changes. Wakes the 15 s loops."""
@@ -1050,130 +288,14 @@ async def wait_for_work(seconds):
 
 
 def stop_gateway():
-    """Called by the Android service on stop: ends both the Telegram and Bale user sessions."""
+    """Called by the Android service on stop: every loop sees the flag and the wake ends any wait."""
     global _stop_requested
     _stop_requested = True
     _signal_wake()
-    loop, client, bale_user = _gw_loop, _gw_client, _bale_user
-
-    async def _stop():
-        if client is not None:
-            await client.disconnect()
-        if bale_user is not None:
-            await bale_user.stop()
-
-    if loop is None:
-        return
-    try:
-        asyncio.run_coroutine_threadsafe(_stop(), loop)
-    except Exception:
-        pass
-
-
-def _extract_order_rial(text):
-    """Extracts deposit amount in Rial from order text."""
-    norm = _normalize(text)
-    # 1. Match "به مبلغ «12,000 تومان»" or "مبلغ: 12,000 تومان"
-    m = re.search(r"(?:مبلغ|قیمت)?\s*[«:]?\s*([\d,]+)\s*تومان", norm)
-    if m:
-        toman = int(m.group(1).replace(",", ""))
-        return toman * 10
-    # 2. Match Rial
-    m_rial = re.search(r"(?:مبلغ|قیمت)?\s*[«:]?\s*([\d,]+)\s*ریال", norm)
-    if m_rial:
-        return int(m_rial.group(1).replace(",", ""))
-    # 3. Fallback to any number preceding تومان
-    m_fallback = re.search(r"([\d,]+)\s*تومان", norm)
-    if m_fallback:
-        return int(m_fallback.group(1).replace(",", "")) * 10
-    return None
-
-
-def _fresh_order(rial):
-    return {
-        "rial": rial,
-        "has_receipt": False,
-        "prompts": {},
-        "checking": False,
-        "done": False,
-    }
-
-
-def _remember_order(orders_state, bot, text, activity, channel_label):
-    if not is_order_text(text):
-        return False
-    rial = _extract_order_rial(text)
-    if not rial:
-        return False
-    key = bot["id"]
-    existing = orders_state.get(key)
-    if existing and not existing.get("done") and existing.get("rial") == rial:
-        return True
-    orders_state[key] = _fresh_order(rial)
-    toman = rial // 10
-    activity.appendLog("🔔 @%s: سفارش جدید (%s) / new order %s Tomans" % (bot["username"], channel_label, f"{toman:,}"))
-    return True
-
-
-def _remember_receipt(orders_state, bot, activity, channel_label):
-    order = orders_state.get(bot["id"])
-    if not order or order.get("done"):
-        return
-    order["has_receipt"] = True
-    activity.appendLog("📸 @%s: فیش از %s / receipt photo received" % (bot["username"], channel_label))
-
-
-async def _click_approve(event, approve_label=None):
-    """Press only the configured approve button. Never the first button, رد, or بلاک."""
-    seen = []
-    for r_idx, row in enumerate(event.buttons or []):
-        for c_idx, btn in enumerate(row):
-            btext = getattr(btn, "text", "") or ""
-            seen.append(btext)
-            if button_is_approve(btext, approve_label):
-                await event.click(r_idx, c_idx)
-                return True, btext
-    return False, " | ".join(seen) if seen else "بدون دکمه"
-
-
-async def _confirm_telegram(event):
-    if event is None:
-        return {"channel": "telegram", "configured": True, "reachable": True, "approved": False, "pending": True}
-    try:
-        if getattr(event, "buttons", None):
-            await _click_approve(event)
-        # A matched SMS counts as approved on Telegram even when the bot has no buttons
-        # (same behaviour as before). A thrown click is "unreachable", not a veto.
-        return {"channel": "telegram", "configured": True, "reachable": True, "approved": True}
-    except Exception as e:
-        return {"channel": "telegram", "configured": True, "reachable": False, "approved": False, "error": str(e)}
-
-
-async def _confirm_bale(client, prompt):
-    if client is None or not getattr(client, "configured", False):
-        return {"channel": "bale", "configured": False, "reachable": False, "approved": False}
-    if not prompt:
-        return {"channel": "bale", "configured": True, "reachable": True, "approved": False, "pending": True}
-    try:
-        await asyncio.to_thread(_bale_send_approval, client, prompt)
-        return {"channel": "bale", "configured": True, "reachable": True, "approved": True}
-    except Exception as e:
-        return {"channel": "bale", "configured": True, "reachable": False, "approved": False, "error": str(e)}
-
-
-async def _approve_both(order, tg_enabled, bale_client):
-    """Ask every configured channel. One failure must not skip the other."""
-    results = []
-    if not tg_enabled:
-        results.append({"channel": "telegram", "configured": False, "reachable": False, "approved": False})
-    else:
-        results.append(await _confirm_telegram(order.get("prompts", {}).get("telegram")))
-    results.append(await _confirm_bale(bale_client, order.get("prompts", {}).get("bale")))
-    return results
 
 
 def _set_channel(activity, name, state):
-    """Push one channel's state. Android folds telegram, bale and api into one lamp."""
+    """Push one channel's state. Only `api` (the shop webhooks) is left."""
     try:
         activity.setChannelConnection(name, state)
     except Exception:
@@ -1291,29 +413,24 @@ def classify_inquiry(status, body, error):
     return "unknown"
 
 
-def resolve_shared_inquiry(owner_ids, vitrin_ids, answers, local_click_ids, pending_ids):
-    """Where a shared-card SMS goes after each vitrin site has been asked.
+def resolve_shared_inquiry(owner_ids, answers):
+    """Where a shared-card SMS goes after every owner shop (site or bot, same webhook) was asked.
 
-    No vitrin owner: the beta8 click-bot rule (`shared_decision`).
-    Otherwise ("send", shop_id) only when exactly one site said yes, every other site said no,
-    and no click-bot has an open order of this amount. A server-confirmed bot among the owners,
-    an `ambiguous` answer, or any error/404/timeout stays ("review", None).
+    ("send", shop_id) only when exactly one shop said yes and every other shop said no.
+    Any error/timeout/429/5xx is ("retry", None): the customer may enter the payment a few seconds later.
+    A missing answer, an old server without /inquiry (404), `ambiguous`, or two yeses is ("review", None),
+    so one deposit is never confirmed twice.
     """
     owners = list(dict.fromkeys(owner_ids or []))
-    vitrins = [sid for sid in owners if sid in set(vitrin_ids or [])]
-    if not vitrins:
-        return shared_decision(owners, local_click_ids, pending_ids)
-    local = set(local_click_ids or [])
-    asked = set(vitrins)
-    if any(sid not in local and sid not in asked for sid in owners):
+    if not owners:
         return ("review", None)
-    if any(answers.get(sid) == "error" for sid in vitrins):
+    answers = answers or {}
+    if any(answers.get(sid) == "error" for sid in owners):
         return ("retry", None)
-    if any(answers.get(sid) not in ("yes", "no") for sid in vitrins):
+    if any(answers.get(sid) not in ("yes", "no") for sid in owners):
         return ("review", None)
-    yeses = [sid for sid in vitrins if answers.get(sid) == "yes"]
-    bot_hits = [sid for sid in owners if sid in local and sid in set(pending_ids or [])]
-    if len(yeses) == 1 and not bot_hits:
+    yeses = [sid for sid in owners if answers.get(sid) == "yes"]
+    if len(yeses) == 1:
         return ("send", yeses[0])
     return ("review", None)
 
@@ -1344,10 +461,10 @@ def site_result_detail(status, body):
     if status == ST_CONFIRMED:
         return "سفارش %s با این واریز تأیید شد" % order if order else "سفارش با این واریز تأیید شد"
     if status == ST_NO_MATCH:
-        return "سایت واریز را نگه داشت؛ سفارش منطبقی پیدا نشد"
+        return "فروشگاه واریز را نگه داشت؛ سفارش منطبقی پیدا نشد"
     if status == ST_REVIEW:
-        return "برای بررسی دستی در سایت ثبت شد"
-    return "برای سایت ارسال شد"
+        return "برای بررسی دستی در فروشگاه ثبت شد"
+    return "برای فروشگاه ارسال شد"
 
 
 def clock_is_skewed(date_header, now=None):
@@ -1374,7 +491,7 @@ def _header_date(resp):
 
 
 def vitrin_outcome(status, body, error, tries):
-    """What to do with a vitrin deposit after the signed POST.
+    """What to do with a deposit after the signed `payment` POST (site or bot, same rules).
 
     Returns (action, stats_status, detail): action is done | retry | auth | poison.
     A `busy` reply is a retry (the site did not store it); a 2xx reply is final even when no order matched.
@@ -1384,20 +501,20 @@ def vitrin_outcome(status, body, error, tries):
             return "auth", ST_FAILED, "اختلاف ساعت"
         return "auth", ST_FAILED, "توکن رد شد"
     if error or status is None:
-        return "retry", ST_FAILED, "سایت جواب نداد"
+        return "retry", ST_FAILED, "فروشگاه جواب نداد"
     if 200 <= status < 300:
         result = str((body or {}).get("result") or "").strip().lower() if isinstance(body, dict) else ""
         if result == "busy":
-            return "retry", ST_FAILED, "سایت مشغول بود"
+            return "retry", ST_FAILED, BUSY_DETAIL
         st = site_result_status(result)
         return "done", st, site_result_detail(st, body)
     if status == 400:
         if tries >= 3:
-            return "poison", ST_FAILED, "سایت واریز را نپذیرفت (۴۰۰)"
-        return "retry", ST_FAILED, "سایت واریز را نپذیرفت (۴۰۰)"
+            return "poison", ST_FAILED, "فروشگاه واریز را نپذیرفت (۴۰۰)"
+        return "retry", ST_FAILED, "فروشگاه واریز را نپذیرفت (۴۰۰)"
     if status == 429:
-        return "retry", ST_FAILED, "سایت درخواست را محدود کرد"
-    return "retry", ST_FAILED, "خطای سایت (%s)" % status
+        return "retry", ST_FAILED, "فروشگاه درخواست را محدود کرد"
+    return "retry", ST_FAILED, "خطای سرور فروشگاه (%s)" % status
 
 
 def virapay_sign(token, timestamp, event_id, body):
@@ -1572,32 +689,34 @@ def post_signed_json_body(url, token, payload, timeout=15, urlopen=None, now=Non
         return None, None, str(exc)
 
 
-def probe_destination(dest_json, app_version="", api_url="", api_token="", shop_name=""):
-    """UI «تست HTTPS». bot: signed `ping` to deposit_api.php; wc: the existing vitrin ping to /hook.
+def probe_shop(api_url, api_token, shop_name=""):
+    """UI «تست اتصال»: the signed `ping` a running gateway sends to a shop webhook (site or bot).
 
-    Returns a JSON string {ok, status, mode, error, last_vp1_ping, server_time}. Never returns a secret."""
-    try:
-        raw = json.loads(dest_json)
-    except Exception:
-        return json.dumps({"ok": False, "error": "config"})
-    if (raw.get("kind") or "") == "wc":
-        status, error = post_signed_json(api_url, api_token, vitrin_ping_payload(shop_name))
-        shown = "اختلاف ساعت" if error == "clock_skew" else (error or "")
-        return json.dumps({"ok": classify_http_health(status, error) == "connected", "status": status,
-                           "error": shown, "mode": "deposit"})
-    store = (raw.get("store") or "").upper()
-    status, body, error = post_signed_json_body(
-        dr.api_action_url(raw.get("api") or "", "ping"), raw.get("token") or "", dr.ping_body(store, app_version))
-    mode, info = dr.decide_mode("legacy", status, body, error, store)
+    Returns a JSON string {ok, status, error, inquiry}. `inquiry` is True when the server lists it
+    in `features`. Never returns the token."""
+    url = safe_vitrin_url(api_url)
+    token = (api_token or "").strip()
+    if not url:
+        return json.dumps({"ok": False, "status": None, "error": "نشانی باید https باشد", "inquiry": False}, ensure_ascii=False)
+    if not token:
+        return json.dumps({"ok": False, "status": None, "error": "توکن ثبت نشده", "inquiry": False}, ensure_ascii=False)
+    status, body, error = post_signed_json_body(url, token, vitrin_ping_payload(shop_name))
+    health = classify_http_health(status, error)
     if error == "clock_skew":
         shown = "اختلاف ساعت"
+    elif health == "auth":
+        shown = "توکن رد شد"
     else:
-        shown = error or ((body or {}).get("error") if isinstance(body, dict) else "") or ""
-    return json.dumps({
-        "ok": status == 200 and isinstance(body, dict) and body.get("ok") is True,
-        "status": status, "error": shown,
-        "mode": mode, "last_vp1_ping": info.get("last_vp1_ping"), "server_time": info.get("server_time"),
-    })
+        shown = error or ""
+    features = (body or {}).get("features") if isinstance(body, dict) else None
+    has_inquiry = isinstance(features, list) and "inquiry" in [str(x).strip().lower() for x in features]
+    return json.dumps({"ok": health == "connected", "status": status, "error": shown, "inquiry": has_inquiry},
+                      ensure_ascii=False)
+
+
+def probe_destination(dest_json, app_version="", api_url="", api_token="", shop_name=""):
+    """UI «تست HTTPS» of a site's QR destination: the same webhook ping as «تست اتصال»."""
+    return probe_shop(api_url, api_token, shop_name)
 
 
 def extract_deposit_rial(body, rule=None):
@@ -1863,56 +982,6 @@ def route_sms(printed, sender_cards, links):
     return pick, owners
 
 
-def shared_decision(owner_ids, local_click_ids, pending_ids):
-    """Safety rule for one SMS whose card is linked to several shops (never guesses, never confirms twice).
-
-    owner_ids        shops the SMS may belong to
-    local_click_ids  owners that confirm by clicking in their bot chat (their open orders are known here)
-    pending_ids      owners that have an open order of exactly this amount
-    Returns ("single", shop_id) or ("review", None).
-    A site or a server-confirmed bot decides on its own the moment it receives a payment, and it has no
-    dry-run, so a shared SMS is never sent to any of them automatically. Only when every owner is a
-    click-mode bot and exactly one has an open order of this amount is that one confirmed."""
-    owners = list(dict.fromkeys(owner_ids or []))
-    if len(owners) == 1:
-        return ("single", owners[0])
-    if not owners:
-        return ("review", None)
-    if any(sid not in set(local_click_ids or []) for sid in owners):
-        return ("review", None)
-    hits = [sid for sid in owners if sid in set(pending_ids or [])]
-    if len(hits) == 1:
-        return ("single", hits[0])
-    return ("review", None)
-
-
-def match_bank_sms_all(activity, expected_rial, sender_hint, rule=None):
-    """Every unconsumed deposit SMS of this sender and exact amount: [(body, sms_id), ...]."""
-    out = []
-    try:
-        sms_list = json.loads(activity.getSmsInboxJson())
-    except Exception:
-        return out
-    now_ms = int(time.time() * 1000)
-    for sms in sms_list:
-        sms_id = str(sms.get("id", ""))
-        sender = sms.get("sender", "")
-        body = sms.get("body", "")
-        date_ms = sms.get("date", 0)
-        if sms_id in _used_sms_ids:
-            continue
-        if date_ms and now_ms - date_ms > SMS_MAX_AGE_MS:
-            continue
-        if (
-            sender_hint
-            and sender_matches(sender_hint, sender)
-            and not dr.is_sensitive_sms(body)
-            and amount_matches(body, expected_rial, rule)
-        ):
-            out.append((body, sms_id))
-    return out
-
-
 def fresh_deposits(activity, sender, rule, now_ms=None):
     """Unconsumed deposit SMS from this sender. Each item is a dict, never the raw body."""
     hint = (sender or "").strip().lower()
@@ -1984,183 +1053,25 @@ def safe_fresh_deposits(activity, sender, rule, now_ms=None):
                 "sender": who,
             })
     return found
-_TRACK_PATTERNS = (
-    r"کد\s*پیگیری\s*پرداخت\s*[:：\-]?\s*([0-9A-Za-z][0-9A-Za-z\-]{3,})",
-    r"کد\s*پیگیری\s*[:：\-]?\s*([0-9A-Za-z][0-9A-Za-z\-]{3,})",
-)
-
-
-def extract_tracking_code(text):
-    """Shared payment tracking code (کد پیگیری پرداخت) present on both platforms."""
-    norm = _normalize(text)
-    for pat in _TRACK_PATTERNS:
-        m = re.search(pat, norm)
-        if m:
-            return m.group(1)
-    return None
-
-
-def dedupe_key(text, rial=None, now=None):
-    """Prefer the tracking code. Fall back to amount plus a 10-minute bucket."""
-    code = extract_tracking_code(text)
-    if code:
-        return "track:" + code
-    if not rial:
-        return None
-    bucket = int((now if now is not None else time.time()) // 600)
-    return "amt:%s:%s" % (int(rial), bucket)
-
-
-class ApprovalLedger:
-    """Persistent lock so one receipt is approved, and its SMS consumed, only once."""
-
-    def __init__(self, work_dir):
-        self.path = os.path.join(work_dir, "approved_keys.json")
-        self._data = {}
-        self._load()
-
-    def _load(self):
-        try:
-            with open(self.path, encoding="utf-8") as f:
-                raw = json.load(f)
-            if isinstance(raw, dict):
-                self._data = {
-                    k: v for k, v in raw.items()
-                    if isinstance(v, dict) and v.get("status") == "done"
-                }
-        except Exception:
-            self._data = {}
-
-    def _save(self):
-        try:
-            done = {k: v for k, v in self._data.items() if v.get("status") == "done"}
-            pending = {k: v for k, v in self._data.items() if v.get("status") == "pending"}
-            dr.atomic_write_json(self.path, {**done, **pending})
-        except Exception:
-            pass
-
-    def status(self, key):
-        row = self._data.get(key) or {}
-        return row.get("status")
-
-    def begin(self, key, side):
-        row = self._data.get(key)
-        if row and row.get("status") in ("pending", "done"):
-            return False
-        self._data[key] = {"status": "pending", "side": side}
-        self._save()
-        return True
-
-    def finish(self, key):
-        row = self._data.get(key)
-        if not row:
-            return
-        row["status"] = "done"
-        self._save()
-
-    def release(self, key):
-        row = self._data.get(key)
-        if row and row.get("status") == "pending":
-            self._data.pop(key, None)
-            self._save()
-
-
-def iter_inline_buttons(obj):
-    """Yield (label, callback_data) from a Bale message payload."""
-    if isinstance(obj, dict):
-        text = obj.get("text")
-        cb = obj.get("callback_data", obj.get("callbackData"))
-        if isinstance(text, str) and cb is not None:
-            data = cb.get("value") if isinstance(cb, dict) else cb
-            if isinstance(data, str) and data:
-                yield text, data
-        for value in obj.values():
-            yield from iter_inline_buttons(value)
-    elif isinstance(obj, list):
-        for value in obj:
-            yield from iter_inline_buttons(value)
-
-
-def bale_visible_text(message):
-    parts = []
-    content = getattr(message, "content", None) or getattr(message, "text", None) or ""
-    if content:
-        parts.append(str(content))
-    raw = getattr(message, "raw", None) or {}
-
-    def walk(obj):
-        if isinstance(obj, dict):
-            text = obj.get("text")
-            if isinstance(text, str) and len(text) > 40:
-                parts.append(text)
-            for value in obj.values():
-                walk(value)
-        elif isinstance(obj, list):
-            for value in obj:
-                walk(value)
-
-    walk(raw)
-    unique = []
-    for part in parts:
-        if part not in unique:
-            unique.append(part)
-    return "\n".join(unique)
-
-
-def bale_has_file(message):
-    raw = getattr(message, "raw", None) or {}
-    found = {"ok": False}
-
-    def walk(obj):
-        if found["ok"]:
-            return
-        if isinstance(obj, dict):
-            if "document_message" in obj or "documentMessage" in obj:
-                found["ok"] = True
-                return
-            for value in obj.values():
-                walk(value)
-        elif isinstance(obj, list):
-            for value in obj:
-                walk(value)
-
-    walk(raw)
-    return found["ok"]
-
-
-def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
+def start_gateway_loop(activity, work_dir, config_json):
     """
-    Telegram: Telethon user session of the admin.
-    Bale: balenova user session of the admin (phone OTP), not the bot API.
-    One shop links both bots and shares cards. A tracking code is approved once.
+    One delivery path for every shop: a site (vitrin, ViraCard) and a bot (kiosk, virabot)
+    both get the same signed HTTPS webhook — `ping` and `payment` on the shop's /hook URL,
+    and `inquiry` (/inquiry) when one card is linked to several shops.
+    No Telegram or Bale session is opened or needed.
     """
-    global _gw_loop, _gw_client, _bale_user, _stop_requested, _wake_event
+    global _gw_loop, _stop_requested, _wake_event
     _stop_requested = False
     cfg = json.loads(config_json)
-    channels = cfg.get("channels") or {}
-    tg_cfg = channels.get("telegram") or {}
-    bale_cfg = channels.get("bale") or {}
-    tg_enabled = bool(tg_cfg.get("enabled", True))
-    bale_enabled = bool(bale_cfg.get("enabled", False))
-    rule_cfg = cfg.get("rules") or {}
-    triggers = active_triggers(rule_cfg.get("triggers"))
-    approve_label = (rule_cfg.get("approve_label") or DEFAULT_APPROVE_LABEL).strip() or DEFAULT_APPROVE_LABEL
-    app_version = str(cfg.get("app_version") or "")
     vp1_per_day = int(cfg.get("vp1_per_day") or dr.VP1_MAX_PER_DAY)
 
-    aid, ahash = _resolve_credentials(api_id, api_hash)
     loop = asyncio.new_event_loop()
     asyncio.set_event_loop(loop)
-    session_path = os.path.join(work_dir, "virapay_session")
-    # Open Telegram only when a kiosk shop actually uses it. A vitrin-only
-    # gateway must not sit in a Telegram error just because the toggle is on.
-    client = None
-    _gw_loop, _gw_client = loop, None
+    _gw_loop = loop
+    _wake_event = asyncio.Event()
     _load_used(work_dir)
-    ledger = ApprovalLedger(work_dir)
 
     shops = []
-    tg_index = {}
     registry = {}
     for b in cfg.get("bots", []):
         cards = []
@@ -2189,79 +1100,47 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
                 }
                 registry[key] = item
                 cards.append(item)
-        kind = (b.get("kind") or "kiosk").strip().lower()
-        if kind not in ("kiosk", "vitrin"):
-            kind = "kiosk"
-        tg_name = (b.get("username") or "").strip().lstrip("@").lower()
-        bale_name = (b.get("bale_username") or "").strip().lstrip("@").lower()
+        kind = shop_kind(b.get("kind"))
+        shop_name = (b.get("name") or "").strip()
+        label = shop_label(kind, shop_name, b.get("id"))
         api_url = safe_vitrin_url(b.get("api_url") or "")
         api_token = (b.get("api_token") or "").strip()
         dest = dr.clean_destination(b.get("dest"))
-        if dest and dest["kind"] != ("wc" if kind == "vitrin" else "bot"):
-            activity.appendLog("⚠️ %s: نوع مقصد QR با نوع فروشگاه نمی‌خواند؛ تأیید خودکار برای آن خاموش ماند" % (b.get("name") or b.get("id")))
+        if dest and kind != "vitrin":
+            # The old bot QR (confirm_by_deposit) is gone: a bot uses the same webhook as a site.
+            activity.appendLog("ℹ️ %s: مقصد QR قدیمی ربات دیگر استفاده نمی‌شود؛ واریز فقط با وب‌هوک فرستاده می‌شود" % label)
             dest = None
-        if dest and kind == "vitrin":
+        elif dest and dest["kind"] != "wc":
+            activity.appendLog("⚠️ %s: نوع مقصد QR با نوع فروشگاه نمی‌خواند؛ پیامک VP1 برای آن خاموش ماند" % label)
+            dest = None
+        if dest:
             # A site destination posts to the same /hook with the shop's own token.
             dest["api"] = api_url or ""
             dest["token"] = api_token
-        if dest and kind == "kiosk" and not (safe_vitrin_url(dest.get("api")) and len(dest.get("token") or "") >= 16):
-            # A bot destination is only usable after a signed `ping` (§3.3), so it needs api + token.
-            activity.appendLog("⚠️ %s: آدرس API یا توکن مقصد ربات ثبت نشده؛ مثل قبل دکمهٔ تأیید زده می‌شود" % (b.get("name") or b.get("id")))
-            dest = None
-        if kind == "vitrin":
-            sender = (b.get("sms_sender") or "").strip()
-            if sender and not any((c.get("sender") or "").strip() == sender for c in cards):
-                cards.append({
-                    "key": "legacy:%s" % b.get("id"),
-                    "number": "",
-                    "sender": sender,
-                    "rule": build_rule(b.get("sms_sample") or ""),
-                })
-            if not cards or not api_url or not api_token:
-                continue
-        elif not cards or not (tg_name or bale_name or dest):
+        sender = (b.get("sms_sender") or "").strip()
+        if sender and not any((c.get("sender") or "").strip() == sender for c in cards):
+            cards.append({
+                "key": "legacy:%s" % b.get("id"),
+                "number": "",
+                "sender": sender,
+                "rule": build_rule(b.get("sms_sample") or ""),
+            })
+        if not api_url or not api_token:
+            activity.appendLog("⚠️ %s: نشانی وب‌هوک (https) یا توکن ثبت نشده؛ این فروشگاه تا ثبت آن‌ها غیرفعال است" % label)
             continue
-        label_bits = []
-        if tg_name:
-            label_bits.append("@" + tg_name)
-        if bale_name:
-            label_bits.append("بله @" + bale_name)
-        custom_phrase = (b.get("detection_phrase") or "").strip()
-        custom_btn = (b.get("confirm_button") or "").strip()
-        shop_name = (b.get("name") or "").strip()
-        shop_triggers = [custom_phrase] if custom_phrase else triggers
-        shop_approve = custom_btn if custom_btn else approve_label
-        if shop_name and label_bits:
-            display_label = "«%s» (%s)" % (shop_name, " / ".join(label_bits))
-        elif shop_name:
-            display_label = "«%s»" % shop_name
-        else:
-            display_label = " / ".join(label_bits) or str(b.get("id"))
-        if kind == "vitrin":
-            display_label = "ویترین " + display_label
-        shop = {
+        if not cards:
+            activity.appendLog("⚠️ %s: هیچ کارتی به این فروشگاه وصل نیست" % label)
+            continue
+        shops.append({
             "id": b.get("id"),
             "name": shop_name,
-            "tg": tg_name,
-            "tg_id": str(b.get("bot_id") or ""),
-            "bale": bale_name,
-            "bale_id": str(b.get("bale_bot_id") or ""),
-            "admin": (b.get("admin") or "").lstrip("@"),
-            "prefer": (b.get("prefer") or "first").lower(),
             "cards": cards,
-            "label": display_label,
-            "detection_phrase": custom_phrase,
-            "confirm_button": custom_btn,
-            "triggers": shop_triggers,
-            "approve_label": shop_approve,
+            "label": label,
             "kind": kind,
-            "api_url": api_url or "",
+            "api_url": api_url,
             "api_token": api_token,
             "dest": dest,
-        }
-        shops.append(shop)
-        if tg_name:
-            tg_index[tg_name] = shop
+        })
 
     shops_by_id = {s["id"]: s for s in shops}
     links = {}
@@ -2280,438 +1159,14 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
     vitrin_tries = {}
     vitrin_pending = {}
 
-    orders = {}
-
-    # ---- automatic confirmation by deposit (SPEC §6): modes, hints, outbox
+    # SPEC §6: a site destination with VP1 SMS goes through the outbox pipeline.
     outbox = dr.Outbox(work_dir)
-    modes_path = os.path.join(work_dir, "dest_modes.json")
-    try:
-        with open(modes_path, encoding="utf-8") as f:
-            dest_modes = json.load(f)
-        if not isinstance(dest_modes, dict):
-            dest_modes = {}
-    except Exception:
-        dest_modes = {}
-    order_hints = {}
-
-    def _save_modes():
-        try:
-            dr.atomic_write_json(modes_path, dest_modes)
-        except Exception:
-            pass
-
-    def _mode_of(shop):
-        dest = shop.get("dest")
-        if not dest or not dest.get("enabled"):
-            return "legacy"
-        if shop["kind"] == "vitrin":
-            return "deposit"
-        row = dest_modes.get(shop["id"]) or {}
-        if row.get("store") != dest["store"]:
-            return "legacy"
-        return row.get("mode") if row.get("mode") in ("deposit", "legacy") else "legacy"
-
-    def _caps_of(shop):
-        row = dest_modes.get(shop["id"]) or {}
-        return row.get("capabilities") or []
 
     def _uses_pipeline(shop):
         dest = shop.get("dest")
         if not dest or not dest.get("enabled"):
             return False
-        if shop["kind"] == "vitrin":
-            return dest["deliver"] != "https"  # https-only sites stay on the unchanged _vitrin_sms loop
-        return _mode_of(shop) == "deposit"
-
-    def _open_for(shop):
-        return [o for o in orders.values() if o["shop"]["id"] == shop["id"] and not o.get("done")]
-
-    recent_photo = {}
-    pending_payment = {}
-    inflight = set()
-    history = {}
-    photo_cache = []
-    unresolved_notice = {}
-    tg_holder = {"client": None}
-
-    def _touch(shop, text, side, prompt, rial, message_id=None, message_ts=None):
-        key = notice_key(
-            text, rial, message_id=message_id, shop_id=shop.get("id"), message_ts=message_ts)
-        if not key:
-            return None
-        if ledger.status(key) == "done":
-            activity.appendLog("ℹ️ %s: این درخواست قبلاً تأیید شده و دوباره زده نمی‌شود" % shop["label"])
-            return None
-        order = orders.get(key)
-        if order is None or order.get("done"):
-            order = {"key": key, "shop": shop, "rial": rial, "prompts": {}, "done": False, "photo": False}
-            orders[key] = order
-        if rial and not order.get("rial"):
-            order["rial"] = rial
-        if prompt is not None:
-            order["prompts"][side] = prompt
-        return order
-
-    def _note_photo(shop, side):
-        now = time.time()
-        recent_photo[(shop["id"], side)] = now
-        activity.appendLog("📸 %s: عکس رسید از %s آمد" % (shop["label"], side))
-        pend = pending_payment.get((shop["id"], side))
-        if not pend or now - pend["at"] > PHOTO_WINDOW_SEC:
-            activity.appendLog("📸 عکس رسید ذخیره شد؛ اگر پیام پرداخت تا دو دقیقه دیگر بیاید به آن وصل می‌شود")
-            return
-        order = orders.get(pend["key"])
-        if order is not None and not order.get("photo"):
-            order["photo"] = True
-            activity.appendLog("📸 عکس رسید کمی بعد از پیام پرداخت آمد و به %s وصل شد (تأیید همچنان با پیامک است)" % pend["key"])
-
-    def _take_photo(shop, side):
-        now = time.time()
-        seen = recent_photo.get((shop["id"], side))
-        if seen is None or now - seen > PHOTO_WINDOW_SEC:
-            return False
-        recent_photo.pop((shop["id"], side), None)
-        return True
-
-    async def _click_side(side, order):
-        shop_btn = order["shop"].get("approve_label") or approve_label
-        if side == "telegram":
-            event = order["prompts"].get("telegram")
-            if event is None:
-                return False, "پیام تلگرام در حافظه نیست"
-            return await _click_approve(event, shop_btn)
-        message = order["prompts"].get("bale")
-        if message is None:
-            return False, "پیام بله در حافظه نیست"
-        import bale_account
-        return await bale_account.click_approve(message, shop_btn)
-
-    async def _verify(shop, key, side):
-        if not key or key in inflight:
-            return
-        inflight.add(key)
-        try:
-            await _verify_locked(shop, key, side)
-        finally:
-            inflight.discard(key)
-
-    async def _verify_locked(shop, key, side):
-        order = orders.get(key)
-        if order is None or order.get("done") or ledger.status(key) == "done":
-            return
-        prefer = shop.get("prefer") or "first"
-        if prefer in ("telegram", "bale") and prefer != side:
-            await asyncio.sleep(3)
-            if _stop_requested or ledger.status(key) == "done":
-                activity.appendLog("ℹ️ %s: تأیید به سکوی ترجیحی سپرده شد" % shop["label"])
-                return
-        rial = order.get("rial")
-        if not rial:
-            activity.appendLog("⚠️ %s: مبلغ سفارش در پیام پیدا نشد" % shop["label"])
-            return
-        activity.appendLog("🔍 %s: بررسی پیامک %s ریال | %s" % (shop["label"], f"{rial:,}", key))
-        last_reason = None
-        for _attempt in range(6):
-            if _stop_requested or order.get("done") or ledger.status(key) == "done":
-                return
-            matched = None
-            review = None
-            for card in shop["cards"]:
-                skey = (card.get("sender") or "").strip().lower()
-                for body, sms_id in match_bank_sms_all(activity, rial, card["sender"], card["rule"]):
-                    pick, owners = route_sms(
-                        extract_printed_groups(body),
-                        sender_cards.get(skey) or [card],
-                        links,
-                    )
-                    if shop["id"] not in owners:
-                        continue
-                    if len(owners) > 1:
-                        action, winner = await _shared_or_send(
-                            {"sms_id": sms_id, "rial": rial, "occurred_at": 0, "tracking": ""},
-                            owners, pick, card.get("sender") or "",
-                        )
-                        if action in ("handled", "review", "retry"):
-                            continue
-                        if action != "single" or winner != shop["id"]:
-                            continue
-                    matched = (pick.get("card") or card, sms_id)
-                    break
-                if matched:
-                    break
-            if not matched and review:
-                sms_id, owners, pick = review
-                if sms_id not in shared_done:
-                    shared_done.add(sms_id)
-                    detail = SHARED_REVIEW_DETAIL % _owner_names(owners)
-                    activity.appendLog(
-                        f"🟡 {shop['label']!s}: واریز {f'{rial:,}'!s} ریال روی کارت مشترک ({_owner_names(owners)!s}) با چند سفارش باز یا فروشگاه سایتی جور است؛ دکمه زده نشد"
-                    )
-                    for sid in owners:
-                        if sid in shops_by_id:
-                            _stat(
-                                shops_by_id[sid], ST_REVIEW, rial, sms_id,
-                                (pick.get("card") or {}).get("number") or "",
-                                (pick.get("card") or card).get("sender") or "",
-                                detail,
-                            )
-                return
-            if not matched:
-                reason = diagnose_sms(activity, rial, shop["cards"])
-                if reason != last_reason:
-                    activity.appendLog("❌ پیامک جور نشد: %s" % reason)
-                    last_reason = reason
-                await asyncio.sleep(10)
-                continue
-            card, sms_id = matched
-            activity.appendLog("✅ پیامک کارت ••••%s با مبلغ جور شد" % (card.get("number") or "")[-4:])
-            if not ledger.begin(key, side):
-                activity.appendLog("ℹ️ %s: این رسید فقط یک بار تأیید می‌شود؛ دکمهٔ دوم زده نشد" % shop["label"])
-                return
-            try:
-                clicked, detail = await _click_side(side, order)
-            except Exception as exc:
-                ledger.release(key)
-                activity.appendLog("❌ زدن دکمه در %s خطا داد: %s" % (side, exc))
-                return
-            if not clicked:
-                ledger.release(key)
-                shop_btn = shop.get("approve_label") or approve_label
-                activity.appendLog("❌ دکمه «%s» پیدا نشد. دکمه‌های پیام: %s" % (shop_btn, detail))
-                return
-            consume_sms(work_dir, sms_id)
-            ledger.finish(key)
-            order["done"] = True
-            activity.appendLog("🟢 دکمه «%s» در %s زده شد؛ پیامک مصرف شد" % (detail, side))
-            activity.recordTransaction(shop_stats_key(shop), card.get("number") or "", int(rial), True)
-            return
-        activity.appendLog("⏳ %s: تا یک دقیقه پیامک منطبق نیامد؛ آخرین دلیل: %s" % (shop["label"], last_reason or "نامشخص"))
-
-    def _push_history(shop, side, msg, text, is_photo):
-        key = (shop["id"], side)
-        rows = history.setdefault(key, [])
-        mid = getattr(msg, "id", None)
-        ts = message_timestamp(msg)
-        if mid is not None:
-            for row in rows:
-                if row.get("id") == mid:
-                    if text and not row.get("text"):
-                        row["text"] = text
-                    if is_photo:
-                        row["photo"] = True
-                    row["msg"] = msg
-                    row["ts"] = ts
-                    return
-        rows.append({"id": mid, "ts": ts, "text": text or "", "msg": msg, "photo": bool(is_photo)})
-        rows.sort(key=lambda row: row["ts"])
-        cutoff = time.time() - (SMS_MAX_AGE_MS / 1000.0) - PHOTO_WINDOW_SEC
-        history[key] = [row for row in rows if row["ts"] >= cutoff][-40:]
-
-    async def _load_photo_bytes(msg):
-        key = (getattr(msg, "chat_id", None), getattr(msg, "id", None))
-        for cached_key, blob in photo_cache:
-            if cached_key == key and blob:
-                return blob, None
-        download = getattr(msg, "download_media", None)
-        if download is None:
-            return None, "عکس رسید دانلود نشد"
-        try:
-            data = await wait_bounded(download(file=bytes), 20)
-        except Exception as exc:
-            return None, "عکس رسید دانلود نشد: %s" % exc_text(exc)
-        if not isinstance(data, (bytes, bytearray)) or len(data) < 4000:
-            return None, "عکس رسید خیلی کوچک یا خراب است و مبلغ خوانده نشد"
-        data = bytes(data)
-        photo_cache.append((key, data))
-        del photo_cache[:-6]
-        return data, None
-
-    async def _ocr_image(data):
-        fn = getattr(activity, "ocrReceipt", None)
-        if fn is None:
-            return None, "موتور خواندن رسید روی گوشی آماده نیست"
-        try:
-            text = await wait_bounded(asyncio.to_thread(fn, data), 40)
-        except Exception as exc:
-            return None, "خواندن عکس رسید خطا داد: %s" % exc_text(exc)
-        if text is None:
-            return None, "موتور خواندن رسید روی گوشی آماده نیست"
-        text = str(text)
-        if text.startswith("ENGINE:"):
-            reason = text[7:].strip() or "موتور خواندن رسید روی گوشی آماده نیست"
-            return None, reason
-        return text, None
-
-    async def _amount_from_photo(shop, side, prompt, text, forced_photo=None):
-        ts = message_timestamp(prompt)
-        mid = getattr(prompt, "id", None)
-        rows = history.get((shop["id"], side), [])
-        photo = forced_photo
-        if photo is None and message_has_image(prompt):
-            photo = prompt
-        if photo is None:
-            picked = pick_receipt_photo(rows, ts, PHOTO_WINDOW_SEC)
-            photo = picked.get("msg") if picked else None
-        if photo is None:
-            return False, None, ""
-        context = context_text_for(rows, ts, mid, PHOTO_WINDOW_SEC)
-        if text:
-            context = (context + "\n" + text).strip()
-        data, err = await _load_photo_bytes(photo)
-        if err:
-            return True, None, err
-        ocr_text, ocr_err = await _ocr_image(data)
-        if ocr_err:
-            return True, None, ocr_err
-        rial, note = receipt_ocr.resolve_receipt_amount(ocr_text, context)
-        if not rial:
-            return True, None, note
-        return True, rial, note
-
-    async def _open_and_verify(shop, side, text, prompt, rial, photo):
-        if shop["kind"] == "kiosk" and _mode_of(shop) == "deposit":
-            # §6.2 deposit mode: virabot confirms by itself; never press the admin button here.
-            code = extract_tracking_code(text) or ""
-            hints = order_hints.setdefault(shop["id"], [])
-            now_hint = time.time()
-            hints[:] = [h for h in hints if now_hint - h["at"] < dr.HINT_SECONDS and h["id_order"] != code]
-            hints.append({"rial": int(rial), "id_order": code, "at": now_hint})
-            activity.appendLog("🤖 %s: تأیید خودکار سرور روشن است؛ دکمه زده نمی‌شود و واریز به سرور فرستاده می‌شود" % shop["label"])
-            return
-        order = _touch(
-            shop, text, side, prompt, rial,
-            message_id=getattr(prompt, "id", None),
-            message_ts=message_timestamp(prompt),
-        )
-        if order is None:
-            return
-        order["photo"] = bool(order.get("photo") or photo)
-        pending_payment[(shop["id"], side)] = {"key": order["key"], "at": time.time()}
-        await _verify(shop, order["key"], side)
-
-    async def _expire_unresolved(shop, side, token):
-        await asyncio.sleep(PHOTO_WINDOW_SEC)
-        if _stop_requested:
-            return
-        slot = (shop["id"], side)
-        pend = unresolved_notice.get(slot)
-        if not pend or pend.get("token") != token:
-            return
-        unresolved_notice.pop(slot, None)
-        activity.appendLog("❌ %s: عکس رسید نیامد و مبلغ از روی عکس خوانده نشد" % shop["label"])
-
-    async def _try_late_photo(shop, side, photo_msg):
-        slot = (shop["id"], side)
-        pend = unresolved_notice.get(slot)
-        if not pend or time.time() - pend["at"] > PHOTO_WINDOW_SEC:
-            return
-        looked, rial, note = await _amount_from_photo(shop, side, pend["prompt"], pend["text"], photo_msg)
-        if not rial:
-            if looked and note:
-                activity.appendLog("❌ %s" % note)
-            unresolved_notice.pop(slot, None)
-            return
-        unresolved_notice.pop(slot, None)
-        activity.appendLog("🧾 %s" % note)
-        await _open_and_verify(shop, side, pend["text"], pend["prompt"], rial, True)
-
-    async def _handle_shop_message(shop, side, text, prompt, is_media):
-        shop_triggers = shop.get("triggers") or triggers
-        payment = is_payment_notice(text, shop_triggers)
-        if is_media and not payment:
-            _note_photo(shop, side)
-            await _try_late_photo(shop, side, prompt)
-            return
-        if not payment:
-            if "پیگیری" in (text or "") or "مبلغ" in (text or ""):
-                activity.appendLog("ℹ️ %s: پیام %s عبارت تشخیص پرداخت را نداشت" % (shop["label"], side))
-            return
-        ts = message_timestamp(prompt)
-        if message_is_stale(ts):
-            return
-        shop_btn = shop.get("approve_label") or approve_label
-        if not approve_button_pending(message_button_labels(prompt), shop_btn):
-            activity.appendLog("ℹ️ %s: درخواست قبلاً تأیید شده یا دکمهٔ تأیید ندارد و دوباره زده نمی‌شود" % shop["label"])
-            return
-        early = notice_key(
-            text, message_id=getattr(prompt, "id", None), shop_id=shop.get("id"), message_ts=ts)
-        if early and (ledger.status(early) == "done" or early in inflight):
-            return
-        activity.appendLog("📩 %s: پیام پرداخت از %s دیده شد" % (shop["label"], side))
-        rial = parse_paid_rial(text)
-        if rial is not None:
-            code = extract_tracking_code(text)
-            if not code:
-                activity.appendLog("⚠️ کد پیگیری پرداخت پیدا نشد؛ کلید جایگزین مبلغ+زمان است")
-            activity.appendLog("🧾 مبلغ پرداختی: %s تومان (%s ریال) | کد پیگیری: %s" % (
-                f"{rial // 10:,}", f"{rial:,}", code or "—"))
-            photo = bool(is_media or _take_photo(shop, side))
-            if photo:
-                activity.appendLog("📸 عکس رسید همین چت به این پرداخت وصل شد (تأیید فقط با پیامک)")
-            else:
-                activity.appendLog("📸 عکس رسید هنوز نیامده؛ تأیید با پیامک انجام می‌شود و اگر کمی بعد بیاید وصل می‌شود")
-            await _open_and_verify(shop, side, text, prompt, rial, photo)
-            return
-        looked, rial, note = await _amount_from_photo(shop, side, prompt, text)
-        if rial:
-            activity.appendLog("🧾 %s" % note)
-            if not extract_tracking_code(text):
-                activity.appendLog("⚠️ کد پیگیری در این پیام نیست؛ مبلغ از عکس رسید با پیامک سنجیده می‌شود")
-            await _open_and_verify(shop, side, text, prompt, rial, True)
-            return
-        if looked:
-            activity.appendLog("❌ %s" % (note or "مبلغ واریز در رسید پیدا نشد"))
-            return
-        token = uuid.uuid4().hex
-        unresolved_notice[(shop["id"], side)] = {
-            "ts": ts, "text": text, "prompt": prompt, "at": time.time(), "token": token,
-        }
-        activity.appendLog("📸 عکس رسید هنوز کنار این درخواست نیست؛ تا دو دقیقه برای خواندن مبلغ از عکس صبر می‌شود")
-        asyncio.create_task(_expire_unresolved(shop, side, token))
-
-    async def _on_telegram(event):
-        if getattr(event, "out", False):
-            return
-        try:
-            chat = await event.get_chat()
-            sender = await event.get_sender()
-            uname = getattr(chat, "username", None) or getattr(sender, "username", None) or ""
-            sender_id = getattr(event, "sender_id", None) or getattr(sender, "id", None)
-        except Exception as exc:
-            activity.appendLog("⚠️ telegram: %s" % exc_text(exc))
-            return
-        text = event.raw_text or ""
-        shop = shop_for_telegram(tg_index, shops, uname, sender_id)
-        if shop is None:
-            if is_payment_notice(text, triggers):
-                activity.appendLog("⚠️ پیام پرداخت تلگرام از @%s بود ولی این یوزرنیم در فروشگاه‌ها نیست" % (uname or "?"))
-            return
-        if shop["tg_id"] and sender_id and str(sender_id) != str(shop["tg_id"]):
-            activity.appendLog("⚠️ پیام تلگرام از آیدی %s بود نه ربات فروشگاه %s" % (sender_id, shop["tg_id"]))
-            return
-        photo = message_has_image(event)
-        _push_history(shop, "telegram", event, text, photo)
-        await _handle_shop_message(shop, "telegram", text, event, photo)
-
-    def _make_gateway_client():
-        # auto_reconnect is off: a dead socket must return to this loop, which
-        # marks the channel disconnected and opens a new session itself.
-        created = TelegramClient(
-            session_path, aid, ahash, loop=loop,
-            auto_reconnect=False,
-            sequential_updates=False,
-        )
-        created.add_event_handler(_on_telegram, events.NewMessage())
-        return created
-
-    need_tg = tg_enabled and any(s["kind"] == "kiosk" and s["tg"] for s in shops)
-    need_bale = bale_enabled and any(s["kind"] == "kiosk" and s["bale"] for s in shops)
-    has_vitrin = any(s["kind"] == "vitrin" for s in shops)
-    has_bot_dest = any(s["kind"] == "kiosk" and s.get("dest") for s in shops)
-    if need_tg:
-        client = _make_gateway_client()
-        tg_holder["client"] = client
-        _gw_client = client
+        return dest["deliver"] != "https"  # https-only shops stay on the direct webhook loop
 
     async def _sleep_chunk(seconds):
         left = float(seconds)
@@ -2720,248 +1175,6 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
             await asyncio.sleep(step)
             left -= step
 
-    async def _shop_entity(current, shop):
-        try:
-            return await wait_bounded(current.get_entity(shop["tg"]), 20)
-        except Exception:
-            raw_id = str(shop.get("tg_id") or "").strip()
-            if raw_id.lstrip("-").isdigit():
-                return await wait_bounded(current.get_entity(int(raw_id)), 20)
-            raise
-
-    async def _scan_recent_pending(side, client_or_none, shops_list):
-        """Recent unpaid notices only. Runs beside live messages, not in front of them."""
-        current = tg_holder.get("client")
-        if side != "telegram" or current is None:
-            return
-        activity.appendLog("🔍 بررسی پیام‌های اخیر تلگرام برای درخواست‌های در انتظار...")
-        for shop in shops_list:
-            if _stop_requested:
-                return
-            if shop.get("kind") != "kiosk" or not shop.get("tg"):
-                continue
-            stale = 0
-            try:
-                entity = await _shop_entity(current, shop)
-                batch = []
-                async for msg in current.iter_messages(entity, limit=30):
-                    if _stop_requested:
-                        return
-                    batch.append(msg)
-                batch.reverse()
-                for msg in batch:
-                    if _stop_requested:
-                        return
-                    text = msg.raw_text or ""
-                    photo = message_has_image(msg)
-                    _push_history(shop, "telegram", msg, text, photo)
-                    reason = scan_skip_reason(
-                        text,
-                        shop.get("triggers") or triggers,
-                        message_button_labels(msg),
-                        shop.get("approve_label") or approve_label,
-                        message_timestamp(msg),
-                    )
-                    if reason == "stale":
-                        stale += 1
-                        continue
-                    if reason == "confirmed":
-                        activity.appendLog(
-                            "ℹ️ %s: درخواست قبلاً تأیید شده یا دکمهٔ تأیید ندارد و دوباره بررسی نمی‌شود"
-                            % shop["label"])
-                        continue
-                    if reason:
-                        continue
-                    await _handle_shop_message(shop, "telegram", text, msg, photo)
-            except Exception as exc:
-                activity.appendLog("⚠️ اسکن اخیر تلگرام %s: %s" % (shop.get("label"), exc_text(exc)))
-            if stale:
-                activity.appendLog("ℹ️ %s: %d درخواست قدیمی‌تر از ۳۰ دقیقه رد شد" % (shop["label"], stale))
-        activity.appendLog("✅ اسکن پیام‌های اخیر تلگرام تمام شد")
-
-    async def _telegram_main():
-        global _gw_client
-        if tg_holder.get("client") is None:
-            _set_channel(activity, "telegram", "disabled")
-            return
-        announced = False
-        while not _stop_requested:
-            current = tg_holder.get("client")
-            if current is None:
-                return
-            _tg_state["v"] = "connecting"
-            _set_channel(activity, "telegram", "connecting")
-            waiter = None
-            scan_task = None
-            try:
-                if not current.is_connected():
-                    await wait_bounded(current.connect(), 40)
-                if not await wait_bounded(current.is_user_authorized(), 20):
-                    _tg_state["v"] = "error"
-                    _set_channel(activity, "telegram", "error")
-                    activity.appendLog("❌ نشست تلگرام معتبر نیست. سه دقیقهٔ دیگر دوباره بررسی می‌شود.")
-                    await _sleep_chunk(health_interval_seconds())
-                    continue
-                me = await wait_bounded(current.get_me(), 20)
-                my_name = (getattr(me, "username", None) or "").lower()
-                if not announced:
-                    for shop in shops:
-                        if shop["kind"] != "kiosk":
-                            continue
-                        if shop["admin"] and my_name and shop["admin"].lower() != my_name:
-                            activity.appendLog("⚠️ %s: ادمین تلگرام @%s با اکانت واردشده (@%s) یکی نیست" % (
-                                shop["label"], shop["admin"], my_name))
-                    announced = True
-                _tg_state["v"] = "connected"
-                _set_channel(activity, "telegram", "connected")
-                activity.appendLog("🟢 تلگرام متصل شد / Telegram connected")
-                scan_task = asyncio.create_task(_scan_recent_pending("telegram", current, shops))
-                waiter = asyncio.create_task(current.run_until_disconnected())
-                waited = 0
-                while not _stop_requested and not waiter.done():
-                    await asyncio.sleep(1)
-                    waited += 1
-                    if _stop_requested or waiter.done():
-                        break
-                    if waited < health_interval_seconds():
-                        continue
-                    waited = 0
-                    try:
-                        await wait_bounded(current.get_me(), 20)
-                    except Exception as exc:
-                        activity.appendLog("⚠️ تلگرام پاسخ نداد؛ اتصال از نو ساخته می‌شود: %s" % exc_text(exc))
-                        _tg_state["v"] = "error"
-                        _set_channel(activity, "telegram", "error")
-                        break
-            except Exception as exc:
-                _tg_state["v"] = "error"
-                _set_channel(activity, "telegram", "error")
-                activity.appendLog("⚠️ تلگرام در دسترس نیست و بله مسدود نشد: %s" % exc_text(exc))
-            if _stop_requested:
-                await abandon_telegram(current, waiter, scan_task)
-                return
-            wedged = not await abandon_telegram(current, waiter, scan_task)
-            if _stop_requested:
-                return
-            if wedged:
-                activity.appendLog("⚠️ نشست تلگرام گیر کرده بود و از نو ساخته شد")
-                try:
-                    current.remove_event_handler(_on_telegram)
-                except Exception:
-                    pass
-                release_session(current)
-                fresh = _make_gateway_client()
-                tg_holder["client"] = fresh
-                _gw_client = fresh
-            _tg_state["v"] = "error"
-            _set_channel(activity, "telegram", "error")
-            activity.appendLog("🔁 تلگرام قطع شد. سه دقیقهٔ دیگر دوباره وصل می‌شود.")
-            await _sleep_chunk(health_interval_seconds())
-
-    async def _on_bale(event):
-        message = event.message
-        if getattr(message, "is_outgoing", False):
-            return
-        author = getattr(message, "author", None)
-        chat = getattr(message, "chat", None)
-        uname = (getattr(author, "username", None) or getattr(chat, "username", None) or "").lower().lstrip("@")
-        sender_id = str(getattr(author, "id", "") or "")
-        shop = None
-        for item in shops:
-            if item["bale"] and uname == item["bale"]:
-                shop = item
-                break
-            if item["bale_id"] and sender_id == item["bale_id"]:
-                shop = item
-                break
-        text = bale_visible_text(message)
-        if shop is None:
-            if is_payment_notice(text, triggers):
-                activity.appendLog("⚠️ پیام پرداخت بله از @%s (آیدی %s) بود ولی این ربات در فروشگاه‌ها نیست" % (uname or "?", sender_id))
-            return
-        await _handle_shop_message(shop, "bale", text, message, bale_has_file(message))
-
-    async def _bale_main():
-        global _bale_user
-        if not bale_enabled:
-            _set_channel(activity, "bale", "disabled")
-            return
-        import bale_account
-        try:
-            from bale.events import NewMessage as BaleNewMessage
-        except Exception as exc:
-            _set_channel(activity, "bale", "error")
-            activity.appendLog("❌ کتابخانه کاربر بله بار نشد: %s" % exc)
-            return
-        warned_session = False
-        while not _stop_requested:
-            if not bale_account.has_session(work_dir):
-                _bale_state["v"] = "unconfigured"
-                _set_channel(activity, "bale", "unconfigured")
-                if not warned_session:
-                    activity.appendLog("⚠️ اکانت ادمین بله وارد نشده است. سه دقیقهٔ دیگر دوباره بررسی می‌شود.")
-                    warned_session = True
-                await _sleep_chunk(health_interval_seconds())
-                continue
-            warned_session = False
-            user_client = bale_account._client(work_dir)
-            _bale_user = user_client
-            user_client.on(BaleNewMessage)(_on_bale)
-
-            async def _on_connect(connected, *_args):
-                _bale_state["v"] = "connected"
-                _set_channel(activity, "bale", "connected")
-                user = getattr(connected, "user", None)
-                name = getattr(user, "username", None) or getattr(user, "name", None) or ""
-                activity.appendLog("🟢 بله متصل شد: %s" % (name or "ادمین"))
-
-            user_client.on_connect(_on_connect)
-            _bale_state["v"] = "connecting"
-            _set_channel(activity, "bale", "connecting")
-            runner = asyncio.create_task(user_client.run())
-            waited = 0
-            try:
-                while not _stop_requested and not runner.done():
-                    await asyncio.sleep(1)
-                    waited += 1
-                    if _stop_requested or runner.done():
-                        break
-                    if waited < health_interval_seconds():
-                        continue
-                    waited = 0
-                    try:
-                        await asyncio.wait_for(user_client.get_me(), timeout=20)
-                    except Exception as exc:
-                        activity.appendLog("⚠️ بله پاسخ نداد؛ اتصال از نو ساخته می‌شود: %s" % exc)
-                        try:
-                            await user_client.stop()
-                        except Exception:
-                            pass
-                        break
-                if not runner.done():
-                    try:
-                        await user_client.stop()
-                    except Exception:
-                        pass
-                    runner.cancel()
-                try:
-                    await runner
-                except Exception:
-                    pass
-            finally:
-                if _bale_user is user_client:
-                    _bale_user = None
-            if _stop_requested:
-                return
-            _bale_state["v"] = "error"
-            _set_channel(activity, "bale", "error")
-            activity.appendLog("🔁 بله قطع شد. سه دقیقهٔ دیگر دوباره وصل می‌شود.")
-            await _sleep_chunk(health_interval_seconds())
-
-    def _card_last4(number):
-        digits = "".join(ch for ch in (number or "") if ch.isdigit())
-        return digits[-4:] if len(digits) >= 4 else ""
-
     _stat_failed = []
 
     def _stat(shop, status, rial, sms_id, card="", bank="", detail=""):
@@ -2969,7 +1182,7 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
         try:
             activity.recordTransactionStatus(
                 shop_stats_key(shop), card or "", int(rial), str(sms_id or ""), status,
-                "ویترین" if shop.get("kind") == "vitrin" else "ربات", bank or "", "", detail or "",
+                "سایت" if shop.get("kind") == "vitrin" else "ربات", bank or "", "", detail or "",
             )
         except Exception as exc:
             if not _stat_failed:
@@ -3011,19 +1224,7 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
         pool = sender_cards.get(sender_key) or cards_same
         return route_sms(dep.get("printed") or dep.get("card_last4s"), pool, links)
 
-    def _click_ids(owner_ids):
-        return [
-            sid for sid in owner_ids
-            if sid in shops_by_id and shops_by_id[sid]["kind"] == "kiosk" and not _uses_pipeline(shops_by_id[sid])
-        ]
-
-    def _pending_ids(owner_ids, rial):
-        return [
-            sid for sid in owner_ids
-            if sid in shops_by_id and any(int(o.get("rial") or 0) == int(rial) for o in _open_for(shops_by_id[sid]))
-        ]
-
-    async def _ask_vitrins(vitrin_shops, dep, pick, sender_name):
+    async def _ask_shops(targets, dep, pick, sender_name):
         payload = inquiry_payload(
             "",
             dep.get("rial") or 0,
@@ -3037,23 +1238,43 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
             pick.get("sms_account_last4") or "",
         )
 
-        async def one(site):
-            payload_for_site = dict(payload)
-            payload_for_site["store"] = site.get("name") or ""
+        async def one(target):
+            payload_for_shop = dict(payload)
+            payload_for_shop["store"] = target.get("name") or ""
             status, body, error = await asyncio.to_thread(
                 post_signed_json_body,
-                inquiry_url(site.get("api_url") or ""),
-                site.get("api_token") or "",
-                payload_for_site,
+                inquiry_url(target.get("api_url") or ""),
+                target.get("api_token") or "",
+                payload_for_shop,
                 10,
             )
-            return site["id"], classify_inquiry(status, body, error)
+            return target["id"], classify_inquiry(status, body, error)
 
-        pairs = await asyncio.gather(*(one(site) for site in vitrin_shops))
+        pairs = await asyncio.gather(*(one(target) for target in targets))
         return dict(pairs)
 
-    async def _post_vitrin(shop, dep, pick, sender_name):
-        """Existing payment webhook. Unchanged body. Retries and the 30-minute expiry use the same maps as a single-shop send."""
+    def _log_delivered(shop, st, rial):
+        amount = f"{int(rial):,}"
+        where = shop_place(shop)
+        if st == ST_CONFIRMED:
+            activity.appendLog("✅ %s: واریز %s ریال به %s رسید و سفارش تأیید شد" % (shop["label"], amount, where))
+        elif st == ST_NO_MATCH:
+            activity.appendLog("ℹ️ %s: واریز %s ریال به %s رسید ولی سفارش منطبقی نبود؛ فروشگاه آن را نگه داشت" % (shop["label"], amount, where))
+        elif st == ST_REVIEW:
+            activity.appendLog("🟡 %s: واریز %s ریال به %s رسید و برای بررسی دستی ثبت شد" % (shop["label"], amount, where))
+        else:
+            activity.appendLog("🟢 %s: واریز %s ریال به %s ارسال شد" % (shop["label"], amount, where))
+
+    def _log_retry(shop, action, detail, n):
+        if action == "auth":
+            activity.appendLog("❌ %s: %s (تلاش %d)؛ پیامک مصرف نشد. این خطای فیلترشکن نیست." % (shop["label"], detail, n))
+        elif detail == BUSY_DETAIL:
+            activity.appendLog("⏳ %s: %s (تلاش %d)؛ پیامک نگه داشته شد تا دوباره ارسال شود." % (shop["label"], BUSY_DETAIL, n))
+        else:
+            activity.appendLog("⚠️ %s: %s جواب نداد (تلاش %d)؛ پیامک نگه داشته شد تا دوباره ارسال شود." % (shop["label"], shop_place(shop), n))
+
+    async def _post_payment(shop, dep, pick, sender_name):
+        """The signed `payment` webhook. Retries and the 30-minute expiry use the same maps for every shop."""
         rial = dep.get("rial")
         sms_id = dep.get("sms_id")
         payload = vitrin_payment_payload(
@@ -3080,15 +1301,9 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
             vitrin_tries.pop(tkey, None)
             vitrin_pending.pop(tkey, None)
             if action == "poison":
-                activity.appendLog("⚠️ %s: سایت واریز %s ریال را سه بار نپذیرفت؛ کنار گذاشته شد" % (shop["label"], f"{int(rial):,}"))
-            elif st == ST_CONFIRMED:
-                activity.appendLog("✅ %s: واریز %s ریال به سایت رسید و سفارش تأیید شد" % (shop["label"], f"{int(rial):,}"))
-            elif st == ST_NO_MATCH:
-                activity.appendLog("ℹ️ %s: واریز %s ریال به سایت رسید ولی سفارش منطبقی نبود؛ سایت آن را نگه داشت" % (shop["label"], f"{int(rial):,}"))
-            elif st == ST_REVIEW:
-                activity.appendLog("🟡 %s: واریز %s ریال به سایت رسید و برای بررسی دستی ثبت شد" % (shop["label"], f"{int(rial):,}"))
+                activity.appendLog("⚠️ %s: %s واریز %s ریال را سه بار نپذیرفت؛ کنار گذاشته شد" % (shop["label"], shop_place(shop), f"{int(rial):,}"))
             else:
-                activity.appendLog("🟢 %s: واریز %s ریال به سایت ارسال شد" % (shop["label"], f"{int(rial):,}"))
+                _log_delivered(shop, st, rial)
             _stat(shop, st if action == "done" else ST_FAILED, rial, sms_id, stat_card, sender_name, detail)
             return True
         vitrin_tries[tkey] = n
@@ -3097,67 +1312,39 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
             "at": int(dep.get("occurred_at") or dep.get("ts") or 0) or int(time.time()),
         })
         row["next"] = time.time() + VITRIN_SMS_SECONDS
-        if action == "auth":
-            activity.appendLog("❌ %s: %s (تلاش %d)؛ پیامک مصرف نشد. این خطای فیلترشکن نیست." % (shop["label"], detail, n))
-        elif detail == "سایت مشغول بود":
-            activity.appendLog("⏳ %s: سایت مشغول بود (تلاش %d)؛ پیامک نگه داشته شد تا دوباره ارسال شود." % (shop["label"], n))
-        else:
-            activity.appendLog("⚠️ %s: سایت جواب نداد (تلاش %d)؛ پیامک نگه داشته شد تا دوباره ارسال شود." % (shop["label"], n))
+        _log_retry(shop, action, detail, n)
         _stat(shop, ST_FAILED, rial, sms_id, stat_card, sender_name, "%s (تلاش %d)" % (detail, n))
         return False
 
     async def _shared_or_send(dep, owners, pick, sender_name):
-        """('handled', None) when sent or recorded, else ('single', shop_id) or ('review', None)."""
+        """A card linked to several shops (any mix of sites and bots): ask every shop with `inquiry`,
+        send `payment` only to the single shop that said yes. Returns 'handled', 'review' or 'retry'."""
         sms_id = dep.get("sms_id")
         async with shared_lock:
-            if sms_id in _used_sms_ids:
-                return ("handled", None)
+            if sms_id in _used_sms_ids or sms_id in shared_done:
+                return "handled"
             waiting = [info for (sid, mid), info in vitrin_pending.items() if mid == sms_id]
             if waiting and min(info.get("next") or 0 for info in waiting) > time.time():
-                return ("retry", None)
-            if sms_id in shared_done:
-                return ("handled", None)
-            vitrins = [shops_by_id[sid] for sid in owners if sid in shops_by_id and shops_by_id[sid]["kind"] == "vitrin"]
-            local = _click_ids(owners)
-            if vitrins:
-                answers = await _ask_vitrins(vitrins, dep, pick, sender_name)
-                if sms_id in shared_done or sms_id in _used_sms_ids:
-                    return ("handled", None)
-                # Open bot orders can arrive while the sites are answering. Read them after the inquiry.
-                pending = _pending_ids(owners, dep.get("rial") or 0)
-                action, winner = resolve_shared_inquiry(
-                    owners, [site["id"] for site in vitrins], answers, local, pending,
-                )
-            else:
-                pending = _pending_ids(owners, dep.get("rial") or 0)
-                action, winner = shared_decision(owners, local, pending)
+                return "retry"
+            targets = [shops_by_id[sid] for sid in owners if sid in shops_by_id]
+            answers = await _ask_shops(targets, dep, pick, sender_name)
+            if sms_id in shared_done or sms_id in _used_sms_ids:
+                return "handled"
+            action, winner = resolve_shared_inquiry(owners, answers)
             if action == "retry":
                 _note_inquiry_wait(dep, owners, sender_name, pick)
-                return ("retry", None)
+                return "retry"
             _drop_inquiry_wait(sms_id)
-            if action == "review":
+            target = shops_by_id.get(winner) if action == "send" else None
+            if target is None:
                 _shared_review(dep, owners, pick, sender_name)
-                return ("review", None)
-            if action != "send":
-                return (action, winner)
-            if _pending_ids(owners, dep.get("rial") or 0):
-                _shared_review(dep, owners, pick, sender_name)
-                return ("review", None)
-            site = shops_by_id.get(winner)
+                return "review"
             shared_done.add(sms_id)
-        if site is None:
-            shared_done.discard(sms_id)
-            _shared_review(dep, owners, pick, sender_name)
-            return ("review", None)
-        if _pending_ids(owners, dep.get("rial") or 0):
-            shared_done.discard(sms_id)
-            _shared_review(dep, owners, pick, sender_name)
-            return ("review", None)
-        sent = await _post_vitrin(site, dep, pick, sender_name)
+        sent = await _post_payment(target, dep, pick, sender_name)
         if not sent:
             shared_done.discard(sms_id)
-            return ("retry", None)
-        return ("handled", None)
+            return "retry"
+        return "handled"
 
     def _drop_inquiry_wait(sms_id):
         vitrin_pending.pop(("inquiry", sms_id), None)
@@ -3178,7 +1365,7 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
         row["owners"] = list(owners)
 
     def _expire_vitrin_pending():
-        """Drop a vitrin send that is still failing after 30 minutes, including a pipeline (VP1) shop."""
+        """Drop a webhook send that is still failing after 30 minutes, including a pipeline (VP1) shop."""
         now = time.time()
         for tkey, info in list(vitrin_pending.items()):
             if now - info["at"] <= dr.MAX_AGE_SECONDS:
@@ -3191,111 +1378,62 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
                 for sid in info.get("owners") or []:
                     shop = shops_by_id.get(sid)
                     if shop:
-                        _stat(shop, ST_REVIEW, info["rial"], tkey[1], info.get("card") or "", info.get("bank") or "", "استعلام سایت تا ۳۰ دقیقه جواب قطعی نداد")
+                        _stat(shop, ST_REVIEW, info["rial"], tkey[1], info.get("card") or "", info.get("bank") or "", "استعلام فروشگاه‌ها تا ۳۰ دقیقه جواب قطعی نداد")
                 continue
             shop = shops_by_id.get(tkey[0])
             label = shop["label"] if shop else tkey[0]
-            activity.appendLog("⌛ %s: واریز %s ریال تا ۳۰ دقیقه به سایت نرسید و دیگر ارسال نمی‌شود" % (label, f"{info['rial']:,}"))
+            where = shop_place(shop) if shop else "فروشگاه"
+            activity.appendLog("⌛ %s: واریز %s ریال تا ۳۰ دقیقه به %s نرسید و دیگر ارسال نمی‌شود" % (label, f"{info['rial']:,}", where))
             if shop:
                 _stat(shop, ST_EXPIRED, info["rial"], tkey[1], info.get("card") or "", info.get("bank") or "", "پیامک بیش از ۳۰ دقیقه مانده بود")
 
-    async def _vitrin_sms():
-        """Push a matched deposit as soon as the SMS arrives. Do not wait 3 minutes."""
-        tries = vitrin_tries
-        pending = vitrin_pending  # (shop id, sms id) -> what to show if the SMS gets too old before delivery
+    async def _webhook_sms():
+        """Push a matched deposit as soon as the SMS arrives, to a site or a bot alike."""
         while not _stop_requested:
-            _expire_vitrin_pending()
-            for shop in shops:
-                if shop.get("kind") != "vitrin" or _stop_requested or _uses_pipeline(shop):
-                    continue
-                # Cards of one bank share the SMS sender: read each SMS once per sender, then pick the card by digits.
-                for _sender_key, cards_same in _by_sender(shop).items():
-                    seen = set()
-                    deposits = []
-                    for card in cards_same:
-                        for dep in fresh_deposits(activity, card.get("sender"), card.get("rule")):
-                            if dep.get("sms_id") not in seen:
-                                seen.add(dep.get("sms_id"))
-                                deposits.append(dep)
-                    for dep in deposits:
-                        if _stop_requested:
-                            return
-                        sms_id = dep.get("sms_id")
-                        if sms_id in _used_sms_ids:
-                            continue
-                        rial = dep.get("rial")
-                        sender_name = cards_same[0].get("sender") or ""
-                        pick, owners = _route(shop, dep, _sender_key, cards_same)
-                        if shop["id"] not in owners:
-                            continue
-                        if len(owners) > 1:
-                            action, _winner = await _shared_or_send(dep, owners, pick, sender_name)
-                            if action in ("handled", "review", "retry"):
-                                continue
-                            _shared_review(dep, owners, pick, sender_name)
-                            continue
-                        card = pick["card"] or {}
-                        stat_card = card.get("number") or pick["card_last4"] or pick["dest_last4"]
-                        payload = vitrin_payment_payload(
-                            shop.get("name") or "",
-                            rial,
-                            sms_id,
-                            sender_name,
-                            pick["card_last4"],
-                            dep.get("occurred_at") or 0,
-                            dep.get("tracking") or "",
-                            pick["sms_card_last4"],
-                            pick["payer_last4"],
-                            pick["sms_account_last4"],
-                        )
-                        status, resp, error = await asyncio.to_thread(
-                            post_signed_json_body,
-                            shop.get("api_url") or "",
-                            shop.get("api_token") or "",
-                            payload,
-                        )
-                        tkey = (shop["id"], sms_id)
-                        n = tries.get(tkey, 0) + 1
-                        action, st, detail = vitrin_outcome(status, resp, error, n)
-                        if action in ("done", "poison"):
-                            consume_sms(work_dir, sms_id)
-                            tries.pop(tkey, None)
-                            pending.pop(tkey, None)
-                            if action == "poison":
-                                activity.appendLog("⚠️ %s: سایت واریز %s ریال را سه بار نپذیرفت؛ کنار گذاشته شد" % (shop["label"], f"{int(rial):,}"))
-                            elif st == ST_CONFIRMED:
-                                activity.appendLog("✅ %s: واریز %s ریال به سایت رسید و سفارش تأیید شد" % (shop["label"], f"{int(rial):,}"))
-                            elif st == ST_NO_MATCH:
-                                activity.appendLog("ℹ️ %s: واریز %s ریال به سایت رسید ولی سفارش منطبقی نبود؛ سایت آن را نگه داشت" % (shop["label"], f"{int(rial):,}"))
-                            elif st == ST_REVIEW:
-                                activity.appendLog("🟡 %s: واریز %s ریال به سایت رسید و برای بررسی دستی ثبت شد" % (shop["label"], f"{int(rial):,}"))
-                            else:
-                                activity.appendLog("🟢 %s: واریز %s ریال به سایت ارسال شد" % (shop["label"], f"{int(rial):,}"))
-                            _stat(shop, st, rial, sms_id, stat_card, sender_name, detail)
-                            continue
-                        tries[tkey] = n
-                        pending.setdefault(tkey, {
-                            "rial": int(rial), "card": stat_card, "bank": sender_name,
-                            "at": int(dep.get("occurred_at") or 0) or int(time.time()),
-                        })
-                        if action == "auth":
-                            activity.appendLog("❌ %s: %s (تلاش %d)؛ پیامک مصرف نشد. این خطای فیلترشکن نیست." % (shop["label"], detail, n))
-                        elif detail == "سایت مشغول بود":
-                            activity.appendLog("⏳ %s: سایت مشغول بود (تلاش %d)؛ پیامک نگه داشته شد تا دوباره ارسال شود." % (shop["label"], n))
-                        else:
-                            activity.appendLog("⚠️ %s: سایت جواب نداد (تلاش %d)؛ پیامک نگه داشته شد تا دوباره ارسال شود." % (shop["label"], n))
-                        _stat(shop, ST_FAILED, rial, sms_id, stat_card, sender_name, "%s (تلاش %d)" % (detail, n))
-                        break
+            try:
+                await _webhook_pass()
+            except Exception as exc:
+                activity.appendLog("⚠️ ارسال واریز به فروشگاه: %s" % exc_text(exc))
             await wait_for_work(VITRIN_SMS_SECONDS)
 
+    async def _webhook_pass():
+        _expire_vitrin_pending()
+        for shop in shops:
+            if _stop_requested or _uses_pipeline(shop):
+                continue
+            # Cards of one bank share the SMS sender: read each SMS once per sender, then pick the card by digits.
+            for sender_key, cards_same in _by_sender(shop).items():
+                seen = set()
+                deposits = []
+                for card in cards_same:
+                    for dep in fresh_deposits(activity, card.get("sender"), card.get("rule")):
+                        if dep.get("sms_id") not in seen:
+                            seen.add(dep.get("sms_id"))
+                            deposits.append(dep)
+                for dep in deposits:
+                    if _stop_requested:
+                        return
+                    sms_id = dep.get("sms_id")
+                    if sms_id in _used_sms_ids:
+                        continue
+                    sender_name = cards_same[0].get("sender") or ""
+                    pick, owners = _route(shop, dep, sender_key, cards_same)
+                    if shop["id"] not in owners:
+                        continue
+                    if len(owners) > 1:
+                        await _shared_or_send(dep, owners, pick, sender_name)
+                        continue
+                    if not await _post_payment(shop, dep, pick, sender_name):
+                        break
+
     async def _api_watch():
-        """Ping each vitrin now, then every 3 minutes. Log only when the state changes."""
+        """Ping each shop's webhook now, then every 3 minutes. Log only when the state changes."""
         last = {}
         while not _stop_requested:
             states = []
             for shop in shops:
-                if shop.get("kind") != "vitrin":
-                    continue
+                if _stop_requested:
+                    return
                 status, error = await asyncio.to_thread(
                     post_signed_json,
                     shop.get("api_url") or "",
@@ -3309,14 +1447,14 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
                     continue
                 last[shop["id"]] = signature
                 if health == "connected":
-                    activity.appendLog("🟢 %s: سایت پاسخ داد" % shop["label"])
+                    activity.appendLog("🟢 %s: %s پاسخ داد" % (shop["label"], shop_place(shop)))
                 elif health == "auth":
                     if error == "clock_skew":
                         activity.appendLog("❌ %s: اختلاف ساعت گوشی با سرور بیشتر از ۵ دقیقه است. ساعت را درست کنید؛ این خطای فیلترشکن نیست." % shop["label"])
                     else:
                         activity.appendLog("❌ %s: توکن رد شد. توکن را در فروشگاه درست کنید؛ این خطای فیلترشکن نیست." % shop["label"])
                 else:
-                    activity.appendLog("⚠️ %s: سایت در دسترس نیست. سه دقیقهٔ دیگر دوباره چک می‌شود." % shop["label"])
+                    activity.appendLog("⚠️ %s: %s در دسترس نیست. سه دقیقهٔ دیگر دوباره چک می‌شود." % (shop["label"], shop_place(shop)))
             if any(item == "connected" for item in states):
                 _set_channel(activity, "api", "connected")
             elif any(item == "auth" for item in states):
@@ -3326,69 +1464,6 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
             else:
                 _set_channel(activity, "api", "disabled")
             await _sleep_chunk(health_interval_seconds())
-
-    async def _dest_watch():
-        """§6.2: ping each virabot destination on start and every 15 min; pick deposit or legacy click mode."""
-        while not _stop_requested:
-            states = []
-            for shop in shops:
-                dest = shop.get("dest")
-                if _stop_requested:
-                    return
-                if not dest or shop["kind"] != "kiosk" or not dest.get("enabled"):
-                    continue
-                status, body, error = await asyncio.to_thread(
-                    post_signed_json_body,
-                    dr.api_action_url(dest["api"], "ping"),
-                    dest["token"],
-                    dr.ping_body(dest["store"], app_version),
-                )
-                prev = _mode_of(shop)
-                mode, info = dr.decide_mode(prev, status, body, error, dest["store"])
-                if error == "clock_skew":
-                    activity.appendLog("❌ %s: اختلاف ساعت گوشی با سرور بیشتر از ۵ دقیقه است. ساعت را درست کنید؛ این خطای فیلترشکن نیست." % shop["label"])
-                row = {"mode": mode, "store": dest["store"], "at": int(time.time())}
-                if info.get("capabilities") is not None:
-                    row["capabilities"] = info.get("capabilities")
-                else:
-                    row["capabilities"] = _caps_of(shop)
-                if info.get("last_vp1_ping") is not None:
-                    row["last_vp1_ping"] = info.get("last_vp1_ping")
-                row["unknown"] = bool(info.get("unknown"))
-                dest_modes[shop["id"]] = row
-                _save_modes()
-                if error == "clock_skew":
-                    states.append("auth")
-                elif info.get("unknown"):
-                    states.append("error")
-                elif status == 401:
-                    states.append("auth")
-                else:
-                    states.append("connected")
-                if error != "clock_skew" and (mode != prev or info.get("unknown")):
-                    if info.get("unknown"):
-                        activity.appendLog("⚠️ %s: سرور ربات پاسخ نداد؛ حالت قبلی (%s) نگه داشته شد" % (
-                            shop["label"], "تأیید خودکار" if prev == "deposit" else "زدن دکمه"))
-                    elif mode == "deposit":
-                        activity.appendLog("🟢 %s: تأیید خودکار سرور روشن است؛ واریزها مستقیم به ربات فرستاده می‌شوند" % shop["label"])
-                    else:
-                        activity.appendLog("ℹ️ %s: تأیید خودکار سرور خاموش است؛ مثل قبل دکمهٔ تأیید زده می‌شود" % shop["label"])
-            if not has_vitrin and states:
-                if any(x == "connected" for x in states):
-                    _set_channel(activity, "api", "connected")
-                elif any(x == "auth" for x in states):
-                    _set_channel(activity, "api", "auth")
-                else:
-                    _set_channel(activity, "api", "error")
-            await _sleep_chunk(dr.PING_SECONDS)
-
-    def _pick_hint(shop, rial, now):
-        hints = [h for h in order_hints.get(shop["id"], []) if now - h["at"] < dr.HINT_SECONDS]
-        same = [h for h in hints if h["rial"] == int(rial) and h["id_order"]]
-        if len(same) != 1:
-            return ""
-        order_hints[shop["id"]] = [h for h in hints if h is not same[0]]
-        return same[0]["id_order"]
 
     async def _collect_deposits(shop, now):
         dest = shop["dest"]
@@ -3405,13 +1480,8 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
                 if shop["id"] not in owners:
                     continue
                 if len(owners) > 1:
-                    action, winner = await _shared_or_send(dep, owners, pick, card.get("sender") or "")
-                    if action == "single" and winner == shop["id"]:
-                        pass
-                    else:
-                        if action not in ("handled", "review", "retry"):
-                            _shared_review(dep, owners, pick, card.get("sender") or "")
-                        continue
+                    await _shared_or_send(dep, owners, pick, card.get("sender") or "")
+                    continue
                 dep["dest_last4"] = pick["dest_last4"]
                 dep["payer_last4"] = pick["payer_last4"]
                 dep["bank"] = dr.bank_code(card.get("sender"), numbers[0] if numbers else "", card.get("bank_override") or "")
@@ -3446,7 +1516,7 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
         for row in list(outbox.open_rows()):
             if _stop_requested:
                 return
-            shop = next((x for x in shops if x["id"] == row.get("dest_id")), None)
+            shop = shops_by_id.get(row.get("dest_id"))
             if shop is None or not shop.get("dest") or shop["dest"]["store"] != row.get("store"):
                 continue
             dest = shop["dest"]
@@ -3459,12 +1529,13 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
                 continue
             if not _uses_pipeline(shop):
                 continue
-            for action in dr.plan(row, dest, _caps_of(shop), now):
-                if action == "https" and shop["kind"] == "vitrin":
+            for action in dr.plan(row, dest, [], now):
+                if action == "https":
                     payload = vitrin_payment_payload(
                         shop.get("name") or "", row["rial"], row["sms_id"], row.get("sender") or "",
                         row.get("card_last4") or "", row["ts"], row.get("tracking") or "",
                         row.get("sms_card_last4") or "", row.get("payer_last4") or "",
+                        row.get("sms_account_last4") or "",
                     )
                     status, resp, error = await asyncio.to_thread(post_signed_json_body, dest["api"], dest["token"], payload)
                     row["https_tries"] = row.get("https_tries", 0) + 1
@@ -3477,58 +1548,16 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
                     elif act == "poison":
                         row["state"] = "poison"
                         consume_sms(work_dir, row.get("sms_id"))
-                        activity.appendLog("⚠️ %s: سایت این واریز را سه بار نپذیرفت؛ از صف خارج شد" % shop["label"])
+                        activity.appendLog("⚠️ %s: %s این واریز را سه بار نپذیرفت؛ از صف خارج شد" % (shop["label"], shop_place(shop)))
                         _stat(shop, ST_FAILED, row["rial"], row.get("sms_id"), stat_card, row.get("sender") or "", detail)
                     else:
                         if act == "auth":
                             row["next_https"] = now + 180
-                            activity.appendLog("❌ %s: %s (تلاش %d)؛ پیامک مصرف نشد. این خطای فیلترشکن نیست." % (shop["label"], detail, row["https_tries"]))
                         else:
                             row["next_https"] = now + dr.backoff(row["https_tries"])
-                            activity.appendLog("⚠️ %s: %s (تلاش %d)؛ پیامک نگه داشته شد تا دوباره ارسال شود." % (
-                                shop["label"], "سایت مشغول بود" if detail == "سایت مشغول بود" else "سایت جواب نداد", row["https_tries"]))
+                        _log_retry(shop, act, detail, row["https_tries"])
                         _stat(shop, ST_FAILED, row["rial"], row.get("sms_id"), stat_card, row.get("sender") or "",
                               "%s (تلاش %d)" % (detail, row["https_tries"]))
-                elif action == "https":
-                    hint = row.get("id_order") or _pick_hint(shop, row["rial"], now)
-                    if hint:
-                        row["id_order"] = hint
-                    body = dr.confirm_body(dest, row, hint)
-                    status, resp, error = await asyncio.to_thread(
-                        post_signed_json_body, dr.api_action_url(dest["api"], "confirm_by_deposit"), dest["token"], body)
-                    row["https_tries"] = row.get("https_tries", 0) + 1
-                    outcome, wait = dr.confirm_outcome(status, resp, error, row["https_tries"])
-                    if outcome == "done":
-                        row["https"] = "done"
-                        result = (resp or {}).get("result") or ""
-                        row["site_status"] = site_result_status(result)
-                        row["site_detail"] = site_result_detail(row["site_status"], resp)
-                        if result == "confirmed":
-                            activity.appendLog("✅ %s: سفارش %s با واریز %s ریال خودکار تأیید شد" % (
-                                shop["label"], (resp or {}).get("id_order") or "", f"{row['rial']:,}"))
-                    elif outcome == "legacy":
-                        dest_modes[shop["id"]] = {"mode": "legacy", "store": dest["store"], "at": int(now),
-                                                  "capabilities": _caps_of(shop)}
-                        _save_modes()
-                        activity.appendLog("ℹ️ %s: سرور گفت تأیید خودکار خاموش است؛ به حالت زدن دکمه برگشت" % shop["label"])
-                    elif outcome == "auth":
-                        row["next_https"] = now + wait
-                        if error == "clock_skew":
-                            activity.appendLog("❌ %s: اختلاف ساعت گوشی با سرور بیشتر از ۵ دقیقه است (تلاش %d)؛ پیامک مصرف نشد." % (shop["label"], row["https_tries"]))
-                        else:
-                            activity.appendLog("❌ %s: توکن رد شد (تلاش %d)؛ پیامک مصرف نشد." % (shop["label"], row["https_tries"]))
-                    elif outcome == "poison":
-                        row["state"] = "poison"
-                        consume_sms(work_dir, row.get("sms_id"))
-                        activity.appendLog("⚠️ %s: سرور این واریز را سه بار نپذیرفت (%s)؛ از صف خارج شد" % (
-                            shop["label"], (resp or {}).get("error") or status))
-                        _stat(shop, ST_FAILED, row["rial"], row.get("sms_id"), row.get("card_last4") or row.get("dest_last4") or "",
-                              row.get("sender") or "", "سرور واریز را نپذیرفت")
-                    else:
-                        row["next_https"] = now + wait
-                        activity.appendLog("⚠️ %s: ارسال تأیید واریز ناموفق بود (تلاش %d)؛ دوباره تلاش می‌شود." % (shop["label"], row["https_tries"]))
-                        _stat(shop, ST_FAILED, row["rial"], row.get("sms_id"), row.get("card_last4") or row.get("dest_last4") or "",
-                              row.get("sender") or "", "ارسال ناموفق بود (تلاش %d)" % row["https_tries"])
                 elif action == "vp1":
                     allowed, why = outbox.vp1_allowed(row["key"], now, vp1_per_day)
                     if not allowed:
@@ -3559,7 +1588,7 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
                     else:
                         row["next_vp1"] = now + dr.backoff(row["vp1_tries"])
                         activity.appendLog("⚠️ %s: ارسال پیامک VP1 ناموفق بود (%s)" % (shop["label"], result))
-            if dr.row_finished(row, dest, _caps_of(shop)):
+            if dr.row_finished(row, dest, []):
                 row["state"] = "done"
                 consume_sms(work_dir, row.get("sms_id"))
                 final = row.get("site_status") or ST_SENT
@@ -3584,50 +1613,28 @@ def start_gateway_loop(activity, work_dir, api_id, api_hash, config_json):
                 activity.appendLog("⚠️ صف واریز: %s" % exc)
             await wait_for_work(VITRIN_SMS_SECONDS)
 
-    _tg_state = {"v": "idle"}
-    _bale_state = {"v": "idle"}
-
     async def _main():
         if not shops:
             activity.setConnection("error")
-            activity.appendLog("❌ فروشگاه یا کارتی تعریف نشده است.")
-            return
-        tasks = []
-        if need_tg:
-            tasks.append(asyncio.create_task(_telegram_main()))
-        else:
-            _set_channel(activity, "telegram", "disabled")
-        if need_bale:
-            tasks.append(asyncio.create_task(_bale_main()))
-        else:
-            _set_channel(activity, "bale", "disabled")
-        if has_vitrin:
-            tasks.append(asyncio.create_task(_vitrin_sms()))
-            tasks.append(asyncio.create_task(_api_watch()))
-        elif not has_bot_dest:
             _set_channel(activity, "api", "disabled")
-        if has_bot_dest:
-            tasks.append(asyncio.create_task(_dest_watch()))
-        if has_vitrin or has_bot_dest:
-            tasks.append(asyncio.create_task(_deposit_pipeline()))
-        if not tasks:
-            activity.setConnection("error")
-            activity.appendLog("❌ هیچ کانالی برای این فروشگاه‌ها روشن نیست.")
+            activity.appendLog("❌ فروشگاه آماده‌ای نیست. هر فروشگاه (سایت یا ربات) به نشانی وب‌هوک، توکن و دست‌کم یک کارت نیاز دارد.")
             return
-        activity.appendLog("🟢 ViraPay active: %s" % ", ".join(s["label"] for s in shops))
-        activity.appendLog("🧭 عبارت تشخیص: %s | دکمه تأیید: %s" % (" ؛ ".join(triggers), approve_label))
-        activity.appendLog("🔁 اتصال هر ۳ دقیقه دوباره چک می‌شود.")
+        tasks = [
+            asyncio.create_task(_webhook_sms()),
+            asyncio.create_task(_api_watch()),
+        ]
+        if any(_uses_pipeline(s) for s in shops):
+            tasks.append(asyncio.create_task(_deposit_pipeline()))
+        activity.appendLog("🟢 ویراپی فعال شد: %s" % "، ".join(s["label"] for s in shops))
+        activity.appendLog("🔁 اتصال وب‌هوک فروشگاه‌ها هر ۳ دقیقه دوباره چک می‌شود.")
         await asyncio.gather(*tasks, return_exceptions=True)
 
     try:
         loop.run_until_complete(_main())
     except Exception as exc:
         activity.setConnection("error")
-        activity.appendLog("❌ Gateway Error: %s" % exc)
+        activity.appendLog("❌ خطای درگاه: %s" % exc)
     finally:
         _gw_loop = None
-        _gw_client = None
-        _bale_user = None
         _wake_event = None
         _stop_requested = False
-

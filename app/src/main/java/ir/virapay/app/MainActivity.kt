@@ -42,8 +42,6 @@ class MainActivity : BaseActivity() {
     private lateinit var svLogs: NestedScrollView
     private lateinit var tvStatus: TextView
     private lateinit var statusDot: View
-    private lateinit var tvConnTelegram: TextView
-    private lateinit var tvConnBale: TextView
     private lateinit var tvConnApi: TextView
     private lateinit var tvConnSms: TextView
     private lateinit var tvConnBots: TextView
@@ -119,8 +117,6 @@ class MainActivity : BaseActivity() {
         svLogs = findViewById(R.id.svLogs)
         tvStatus = findViewById(R.id.tvStatus)
         statusDot = findViewById(R.id.statusDot)
-        tvConnTelegram = findViewById(R.id.tvConnTelegram)
-        tvConnBale = findViewById(R.id.tvConnBale)
         tvConnApi = findViewById(R.id.tvConnApi)
         tvConnSms = findViewById(R.id.tvConnSms)
         tvConnBots = findViewById(R.id.tvConnBots)
@@ -262,46 +258,17 @@ class MainActivity : BaseActivity() {
     // --------------------------------------------------------------- service
 
     private fun startGateway() {
-        val prefs = getSharedPreferences("ViraPayPrefs", Context.MODE_PRIVATE)
-        val tgEnabled = prefs.getBoolean("telegram_enabled", true)
-        val baleEnabled = prefs.getBoolean("bale_enabled", false)
-        val sessionFile = java.io.File(filesDir, "virapay_session.session")
-        val isAuth = prefs.getBoolean("telegram_authorized", false)
-        val hasSession = sessionFile.exists() && sessionFile.length() > 0 && isAuth
-        val tgReady = tgEnabled && hasSession
-        val baleReady = baleEnabled && java.io.File(filesDir, "bale_admin.session").let { it.exists() && it.length() > 0 }
         val bots = Store.bots(this)
-        val cards = Store.cards(this)
-        val readyVitrin = bots.any { it.isReadyVitrin() }
-        val onlyVitrin = bots.isNotEmpty() && bots.all { it.isVitrin() }
-        if (!readyVitrin && !tgReady && !baleReady) {
-            if (onlyVitrin) {
-                toast(R.string.need_vitrin)
-                startActivity(Intent(this, BotsActivity::class.java))
-            } else when {
-                baleEnabled && !tgEnabled -> {
-                    toast(R.string.need_bale)
-                    startActivity(Intent(this, BaleActivity::class.java))
-                }
-                tgEnabled && !baleReady -> {
-                    toast(R.string.need_telegram)
-                    startActivity(Intent(this, TelegramActivity::class.java))
-                }
-                else -> {
-                    toast(R.string.need_channel)
-                    startActivity(Intent(this, SettingsActivity::class.java))
-                }
-            }
-            return
-        }
         if (bots.isEmpty()) {
             toast(R.string.need_bot)
             startActivity(Intent(this, BotsActivity::class.java))
             return
         }
-        if (!readyVitrin && cards.isEmpty()) {
-            toast(if (onlyVitrin) R.string.need_vitrin else R.string.need_card)
-            startActivity(Intent(this, if (onlyVitrin) BotsActivity::class.java else CardsActivity::class.java))
+        val cards = Store.cards(this)
+        // Sites and bots both need only a webhook address, a token and at least one card.
+        if (bots.none { it.isReady() }) {
+            toast(if (cards.isEmpty()) R.string.need_card else R.string.need_webhook)
+            startActivity(Intent(this, if (cards.isEmpty()) CardsActivity::class.java else BotsActivity::class.java))
             return
         }
         if (GatewayService.running) {
@@ -366,16 +333,7 @@ class MainActivity : BaseActivity() {
     }
 
     private fun renderConnection() {
-        val prefs = getSharedPreferences("ViraPayPrefs", Context.MODE_PRIVATE)
         val running = GatewayService.running
-        paintChannel(
-            tvConnTelegram,
-            if (running) GatewayService.telegramConnection else stoppedTelegram(prefs)
-        )
-        paintChannel(
-            tvConnBale,
-            if (running) GatewayService.baleConnection else stoppedBale(prefs)
-        )
         paintChannel(
             tvConnApi,
             if (running) GatewayService.apiConnection else stoppedApi()
@@ -400,28 +358,11 @@ class MainActivity : BaseActivity() {
         )
     }
 
-    private fun stoppedTelegram(prefs: android.content.SharedPreferences): String {
-        if (!prefs.getBoolean("telegram_enabled", true)) return "disabled"
-        val bots = Store.bots(this)
-        if (bots.isNotEmpty() && bots.none { !it.isVitrin() && it.username.isNotBlank() }) return "disabled"
-        val session = java.io.File(filesDir, "virapay_session.session")
-        val ready = prefs.getBoolean("telegram_authorized", false) && session.exists() && session.length() > 0
-        return if (ready) "ready" else "off"
-    }
-
-    private fun stoppedBale(prefs: android.content.SharedPreferences): String {
-        if (!prefs.getBoolean("bale_enabled", false)) return "disabled"
-        val bots = Store.bots(this)
-        if (bots.isNotEmpty() && bots.none { !it.isVitrin() && it.baleUsername.isNotBlank() }) return "disabled"
-        val session = java.io.File(filesDir, "bale_admin.session")
-        return if (session.exists() && session.length() > 0) "ready" else "unconfigured"
-    }
-
     private fun stoppedApi(): String {
         val bots = Store.bots(this)
         return when {
-            bots.none { it.isVitrin() } -> "disabled"
-            bots.any { it.isReadyVitrin() } -> "ready"
+            bots.isEmpty() -> "disabled"
+            bots.any { it.isReady() } -> "ready"
             else -> "unconfigured"
         }
     }
@@ -460,7 +401,7 @@ class MainActivity : BaseActivity() {
         llStats.removeAllViews()
         tvStatsEmpty.visibility = if (bots.isEmpty()) View.VISIBLE else View.GONE
         for (bot in bots) {
-            val botTx = tx.filter { Stats.belongsTo(it.bot, bot.username, bot.baleUsername, bot.name) }
+            val botTx = tx.filter { Stats.belongsTo(it.bot, bot.legacyTelegram, bot.legacyBale, bot.name) }
             val botOk = botTx.count { TxStatus.isSuccess(it, now) }
             val botFailed = botTx.count { TxStatus.isFailure(it, now) }
             llStats.addView(

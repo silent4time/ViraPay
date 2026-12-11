@@ -81,6 +81,9 @@ object Store {
         saveCards(ctx, cards(ctx).filter { it.id != cardId })
     }
 
+    /** Shops that can run now: a webhook (site or bot) and at least one card. */
+    fun readyShops(ctx: Context): List<Bot> = bots(ctx).filter { it.isReady() }
+
     /**
      * JSON handed to the Python engine. Respects the license limits
      * (pass Int.MAX_VALUE for "unlimited").
@@ -91,7 +94,8 @@ object Store {
         val botsArr = JSONArray()
         for (bot in bots(ctx).take(maxBots)) {
             val mine = Links.cardsOf(bot, allCards).filter { it.id in allowed }.take(Links.MAX_PER_SHOP)
-            if (mine.isEmpty() && !bot.isReadyVitrin()) continue
+            // A shop without cards (and without the old site sender pair) has nothing to confirm.
+            if (mine.isEmpty() && !bot.hasLegacySms()) continue
             val cardsArr = JSONArray()
             mine.forEach {
                 cardsArr.put(
@@ -101,16 +105,12 @@ object Store {
                         .put("bank_override", it.bankOverride)
                 )
             }
+            // Site and bot: the same webhook fields. A shop without a webhook is sent too, so the engine
+            // can say in the live log that it stays off until an address and token are entered.
             botsArr.put(
-                JSONObject().put("id", bot.id).put("bot_id", bot.botId)
-                    .put("username", bot.username).put("admin", bot.admin)
+                JSONObject().put("id", bot.id)
                     .put("name", bot.name)
-                    .put("detection_phrase", bot.detectionPhrase)
-                    .put("confirm_button", bot.confirmButton)
-                    .put("bale_bot_id", bot.baleBotId)
-                    .put("bale_username", bot.baleUsername)
-                    .put("prefer", bot.prefer)
-                    .put("kind", if (bot.isVitrin()) "vitrin" else "kiosk")
+                    .put("kind", if (bot.isVitrin()) Bot.KIND_SITE else Bot.KIND_BOT)
                     .put("api_url", bot.apiUrl)
                     .put("api_token", bot.apiToken)
                     .put("sms_sender", bot.smsSender)

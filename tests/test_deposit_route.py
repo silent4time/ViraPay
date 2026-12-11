@@ -2,13 +2,8 @@
 
 Run:  python3 -m unittest discover -s tests -v
 """
-import json, os, sys, tempfile, threading, time, types, unittest
+import json, os, sys, tempfile, threading, time, unittest
 
-for name in ("telethon", "telethon.errors"):
-    sys.modules.setdefault(name, types.ModuleType(name))
-sys.modules["telethon"].TelegramClient = object
-sys.modules["telethon"].events = object
-sys.modules["telethon.errors"].SessionPasswordNeededError = Exception
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "app", "src", "main", "python"))
 import deposit_route as dr  # noqa: E402
 import virapay_engine as e  # noqa: E402
@@ -160,68 +155,41 @@ class UiHelpers(unittest.TestCase):
         self.assertEqual(dr.test_ping_text("{bad"), "")
         self.assertEqual(dr.test_ping_text(json.dumps(dict(d, secret="short"))), "")
 
-    def test_probe_destination_never_returns_secrets(self):
+    def test_probe_shop_is_the_signed_webhook_ping_and_never_returns_secrets(self):
         orig = e.post_signed_json_body
+        sent = []
         try:
-            e.post_signed_json_body = lambda url, token, payload, **kw: (
-                200, {"ok": True, "store": "B9QX", "auto_confirm_active": True,
-                      "capabilities": ["confirm_by_deposit"], "last_vp1_ping": 1796450000, "server_time": 1796450042}, None)
-            out = e.probe_destination(json.dumps({"kind": "bot", "store": "B9QX", "secret": S1,
-                                                  "api": "https://b/deposit_api.php", "token": "vbdep_" + "1" * 32}), "2.1.0")
+            def fake(url, token, payload, **kw):
+                sent.append((url, payload))
+                return 200, {"ok": True, "event": "ping", "features": ["inquiry"]}, None
+            e.post_signed_json_body = fake
+            token = "vbdep_" + "1" * 32
+            out = e.probe_shop("https://bot.example.com/virapay/hook", token, "ربات من")
+            legacy = e.probe_destination(json.dumps({"kind": "wc", "store": "B9QX", "secret": S1}), "2.3.0",
+                                         "https://bot.example.com/virapay/hook", token, "ربات من")
         finally:
             e.post_signed_json_body = orig
         o = json.loads(out)
-        self.assertEqual((o["ok"], o["mode"], o["server_time"] - o["last_vp1_ping"]), (True, "deposit", 42))
-        self.assertNotIn(S1, out)
-        self.assertNotIn("vbdep_", out)
+        self.assertEqual((o["ok"], o["status"], o["inquiry"]), (True, 200, True))
+        self.assertEqual(sent[0], ("https://bot.example.com/virapay/hook", {"event": "ping", "source": "virapay", "store": "ربات من"}))
+        self.assertEqual(json.loads(legacy)["ok"], True)
+        for text in (out, legacy):
+            self.assertNotIn(S1, text)
+            self.assertNotIn("vbdep_", text)
+
+    def test_probe_shop_rejects_plain_http_and_reports_a_bad_token(self):
+        self.assertFalse(json.loads(e.probe_shop("http://bot.example.com/hook", "t" * 20))["ok"])
+        self.assertFalse(json.loads(e.probe_shop("https://bot.example.com/hook", ""))["ok"])
+        orig = e.post_signed_json_body
+        try:
+            e.post_signed_json_body = lambda url, token, payload, **kw: (401, {"ok": False, "error": "unauthorized"}, None)
+            o = json.loads(e.probe_shop("https://bot.example.com/hook", "t" * 20))
+        finally:
+            e.post_signed_json_body = orig
+        self.assertEqual((o["ok"], o["error"], o["inquiry"]), (False, "توکن رد شد", False))
 
 
-class ApiPolicy(unittest.TestCase):
-    def test_urls(self):
-        self.assertEqual(dr.api_action_url("https://b/deposit_api.php", "ping"), "https://b/deposit_api.php?action=ping")
-        self.assertEqual(dr.api_action_url("https://b/x.php?k=1", "ping"), "https://b/x.php?k=1&action=ping")
-
-    def test_confirm_body(self):
-        d = dest()
-        row = {"sms_id": "4821", "rial": 2000000, "ts": 1796450000, "bank": "MEL", "sender": "Bank Mellat",
-               "dest_last4": "6037", "payer_last4": "12", "tracking": "ab-12 34"}
-        body = dr.confirm_body(d, row, "a1b2c3d4e5")
-        self.assertEqual(body, {"store": "B9QX", "transport": "https", "sms_id": "4821", "rial": 2000000,
-                                "occurred_at": 1796450000, "bank": "MEL", "sender": "Bank Mellat",
-                                "dest_last4": "6037", "tracking": "ab1234", "id_order": "a1b2c3d4e5"})
-        self.assertNotIn("id_order", dr.confirm_body(d, row, "NOTHEX!!"))
-
-    def test_decide_mode(self):
-        ok = {"ok": True, "api": 1, "store": "B9QX", "auto_confirm_active": True,
-              "capabilities": ["confirm_by_deposit", "list_pending"]}
-        self.assertEqual(dr.decide_mode("legacy", 200, ok, None, "B9QX")[0], "deposit")
-        self.assertEqual(dr.decide_mode("legacy", 200, dict(ok, auto_confirm_active=False), None, "B9QX")[0], "legacy")
-        self.assertEqual(dr.decide_mode("deposit", 200, dict(ok, store="B000"), None, "B9QX")[0], "legacy")
-        self.assertEqual(dr.decide_mode("deposit", 404, None, None, "B9QX")[0], "legacy")      # old virabot
-        self.assertEqual(dr.decide_mode("deposit", 403, {"ok": False, "error": "disabled"}, None, "B9QX")[0], "legacy")
-        # never switch to deposit on a failed probe, keep the last known mode
-        self.assertEqual(dr.decide_mode("legacy", None, None, "timeout", "B9QX"), ("legacy", {"unknown": True}))
-        self.assertEqual(dr.decide_mode("deposit", 503, None, None, "B9QX")[0], "deposit")
-        self.assertEqual(dr.decide_mode("legacy", 503, None, None, "B9QX")[0], "legacy")
-
-    def test_confirm_outcome(self):
-        self.assertEqual(dr.confirm_outcome(200, {"ok": True}, None, 1), ("done", 0))
-        self.assertEqual(dr.confirm_outcome(401, None, None, 1), ("auth", 180))
-        self.assertEqual(dr.confirm_outcome(401, None, "clock_skew", 1), ("auth", 180))
-        mode, info = dr.decide_mode("deposit", 401, None, "clock_skew", "B9QX")
-        self.assertEqual(mode, "deposit")
-        self.assertTrue(info.get("unknown"))
-        mode, info = dr.decide_mode("deposit", 403, None, "clock_skew", "B9QX")
-        self.assertEqual(mode, "deposit")
-        self.assertTrue(info.get("unknown"))
-        self.assertEqual(dr.confirm_outcome(403, {"error": "disabled"}, None, 1), ("legacy", 0))
-        self.assertEqual(dr.confirm_outcome(403, {"error": "store"}, None, 1)[0], "auth")
-        self.assertEqual(dr.confirm_outcome(404, None, None, 1), ("legacy", 0))
-        self.assertEqual(dr.confirm_outcome(400, None, None, 1)[0], "retry")
-        self.assertEqual(dr.confirm_outcome(400, None, None, 3), ("poison", 0))
-        self.assertEqual(dr.confirm_outcome(429, None, None, 1), ("retry", 15))
-        self.assertEqual(dr.confirm_outcome(None, None, "boom", 9), ("retry", 300))
-
+class TimePolicy(unittest.TestCase):
     def test_ts_problem(self):
         now = 1796450000
         self.assertEqual(dr.CATCH_UP_SECONDS, 1800)
@@ -245,11 +213,6 @@ class Plan(unittest.TestCase):
         self.assertEqual(dr.plan(row, dict(wc_both, vp1_always=True), [], now), ["https", "vp1"])
         self.assertEqual(dr.plan(row, dict(wc_both, deliver="vp1"), [], now), ["vp1"])
         self.assertEqual(dr.plan(row, dict(wc_both, deliver="https"), [], now + 999), ["https"])
-
-    def test_bot_degrades_to_https_without_panel_capability(self):
-        row = {"first_at": 0, "https": "", "vp1": ""}
-        self.assertEqual(dr.plan(row, dest(deliver="vp1"), ["confirm_by_deposit"], 100), ["https"])
-        self.assertEqual(dr.plan(row, dest(deliver="vp1"), ["confirm_by_deposit", "vp1_panel"], 100), ["vp1"])
 
     def test_backoff_respected_and_finished(self):
         row = {"first_at": 0, "https": "", "vp1": "", "next_https": 500}

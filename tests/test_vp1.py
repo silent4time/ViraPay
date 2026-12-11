@@ -2,13 +2,8 @@
 
 Run:  python3 -m unittest discover -s tests -v
 """
-import hashlib, json, os, re, sys, types, unittest
+import hashlib, json, os, sys, unittest
 
-for name in ("telethon", "telethon.errors"):
-    sys.modules.setdefault(name, types.ModuleType(name))
-sys.modules["telethon"].TelegramClient = object
-sys.modules["telethon"].events = object
-sys.modules["telethon.errors"].SessionPasswordNeededError = Exception
 HERE = os.path.dirname(__file__)
 PY = os.path.join(HERE, "..", "app", "src", "main", "python")
 sys.path.insert(0, PY)

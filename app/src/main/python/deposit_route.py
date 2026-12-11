@@ -1,11 +1,10 @@
-"""Deposit forwarding for automatic confirmation (SPEC «VP1 + virabot API», §1, §3, §6).
+"""Deposit forwarding for automatic confirmation (SPEC «VP1», §1, §3, §6).
 
 Pure logic only (no Android, no network) so every rule here is unit-tested on a PC:
   * which bank SMS may leave the phone (deposit-only, never OTP / password / code SMS),
   * the advisory bank code and the destination last-4 (§1.6, §1.8),
   * the VP1 text (built by the canonical vp1.py, then re-parsed as a self check),
-  * the signed `confirm_by_deposit` / `ping` bodies for virabot (§3.3),
-  * mode detection (deposit vs legacy click, §6.2) and the per-code retry policy (§3.3),
+  * the retry back-off and transport plan for the site (ViraCard) VP1 destination,
   * a small persistent outbox with VP1 send caps (§6.3).
 The SMS body itself is never put into any payload.
 """
@@ -274,92 +273,7 @@ def build_test_ping(dest, now=None):
     return build_vp1(dest, 1000, int(now if now is not None else time.time()), "TST", "")
 
 
-# -------------------------------------------------------------- virabot API
-
-def api_action_url(api, action):
-    base = (api or "").strip()
-    if not base:
-        return ""
-    return base + ("&" if "?" in base else "?") + "action=" + action
-
-
-def ping_body(store, app_version):
-    return {"source": "virapay", "store": store, "app": app_version or ""}
-
-
-def confirm_body(dest, dep, id_order=""):
-    body = {
-        "store": dest["store"],
-        "transport": "https",
-        "sms_id": str(dep["sms_id"]),
-        "rial": int(dep["rial"]),
-        "occurred_at": int(dep["ts"]),
-        "bank": dep.get("bank") or "GEN",
-        "sender": (dep.get("sender") or "")[:40],
-    }
-    if re.fullmatch(r"[0-9]{4}", dep.get("dest_last4") or ""):
-        body["dest_last4"] = dep["dest_last4"]
-    if re.fullmatch(r"[0-9]{4}", dep.get("payer_last4") or ""):
-        body["payer_last4"] = dep["payer_last4"]
-    tracking = clean_tracking(dep.get("tracking"))
-    if tracking:
-        body["tracking"] = tracking
-    if id_order and re.fullmatch(r"[a-f0-9]{10}", id_order):
-        body["id_order"] = id_order
-    return body
-
-
-def decide_mode(prev, status, body, error, store):
-    """(mode, info) after a `ping`. Never switches to deposit on a failed probe (§6.2)."""
-    prev = prev if prev in ("deposit", "legacy") else "legacy"
-    # A rejected ping caused only by the phone clock is not a mode decision.
-    # Keep the previous mode so automatic confirmation is not turned off.
-    if error == "clock_skew":
-        return prev, {"unknown": True, "reason": "clock_skew"}
-    if error or status is None:
-        return prev, {"unknown": True}
-    if status == 200 and isinstance(body, dict) and body.get("ok") is True:
-        if (body.get("store") or "") != store:
-            return "legacy", {"reason": "store"}
-        caps = body.get("capabilities") or []
-        info = {
-            "capabilities": [str(c) for c in caps] if isinstance(caps, list) else [],
-            "last_vp1_ping": body.get("last_vp1_ping"),
-            "server_time": body.get("server_time"),
-            "version": body.get("version"),
-        }
-        if body.get("auto_confirm_active") is True and "confirm_by_deposit" in info["capabilities"]:
-            return "deposit", info
-        return "legacy", info
-    if status in (401, 403, 404, 405) or (status and 200 <= status < 300):
-        return "legacy", {"reason": "http_%s" % status}
-    return prev, {"unknown": True, "reason": "http_%s" % status}
-
-
-def confirm_outcome(status, body, error, tries):
-    """What to do with an outbox row after a confirm_by_deposit POST (§3.3 «ViraPay behaviour»).
-
-    Returns (action, retry_after_seconds): done | auth | legacy | retry | poison.
-    """
-    if error == "clock_skew":
-        error = None
-    if error or status is None:
-        return "retry", backoff(tries)
-    if 200 <= status < 300:
-        return "done", 0
-    if status == 401:
-        return "auth", 180
-    if status == 403:
-        err = body.get("error") if isinstance(body, dict) else None
-        if err == "disabled":
-            return "legacy", 0
-        return "auth", 300
-    if status == 404:
-        return "legacy", 0
-    if status == 400:
-        return ("poison", 0) if tries >= 3 else ("retry", backoff(tries))
-    return "retry", backoff(tries)
-
+# -------------------------------------------------------------- retry policy
 
 def backoff(tries):
     """15 s → 30 s → … → 5 min."""
@@ -379,8 +293,6 @@ def ts_problem(ts, now):
 def plan(row, dest, capabilities, now):
     """Which transports to try now for one outbox row: subset of {"https", "vp1"}."""
     deliver = dest.get("deliver") or "https"
-    if dest.get("kind") == "bot" and "vp1_panel" not in (capabilities or []):
-        deliver = "https"  # §6.5: no bot polls the line yet (Phase B) ⇒ degrade to HTTPS
     if not dest.get("secret") or not dest.get("lines"):
         deliver = "https"
     out = []

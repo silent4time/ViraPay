@@ -17,6 +17,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
+import androidx.core.content.ContextCompat
 import androidx.core.text.BidiFormatter
 import androidx.core.text.TextDirectionHeuristicsCompat
 import com.chaquo.python.Python
@@ -32,12 +33,9 @@ import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.textfield.TextInputLayout
 
 /**
- * Manage store bots. Each store can have:
- * - Store name as header
- * - Telegram store bot (id, username, admin)
- * - Bale store bot (id, username, prefer)
- * - Bank cards assigned to this store
- * - Dedicated per-store payment detection phrase and confirm button
+ * Manage shops. A shop is a site (ViraCard) or a bot (virabot); both are confirmed through the same
+ * signed HTTPS webhook (name, webhook address, token, «تست اتصال», up to 10 linked cards).
+ * A site may also use ViraCard's VP1 SMS destination imported from its QR.
  */
 class BotsActivity : BaseActivity() {
 
@@ -83,59 +81,40 @@ class BotsActivity : BaseActivity() {
         llList.removeAllViews()
         for (bot in bots) {
             val v = LayoutInflater.from(this).inflate(R.layout.item_bot, llList, false)
-            
-            val displayName = if (bot.name.isNotBlank()) bot.name else bot.displayLabel()
-            v.findViewById<TextView>(R.id.tvName).text = displayName
+            v.findViewById<TextView>(R.id.tvName).text = bot.displayLabel()
 
-            val cardsCount = Store.cardsOf(this, bot.id).size
-            if (bot.isVitrin()) {
-                v.findViewById<TextView>(R.id.tvCardsCount).text = "ویترین · $cardsCount کارت"
-                v.findViewById<TextView>(R.id.tvLine1).text = "سایت: " + (bot.apiUrl.ifBlank { "ثبت نشده" })
-                val shopCards = Store.cardsOf(this, bot.id)
-                v.findViewById<TextView>(R.id.tvLine2).text = when {
-                    shopCards.isNotEmpty() ->
-                        "کارت‌ها:\n" + shopCards.joinToString("\n") {
-                            BankCardHelper.forCard(it).name + " · " + formatCardNumber(it)
-                        }
-                    bot.hasLegacySms() -> "سرشمارهٔ قدیمی: " + bot.smsSender
-                    else -> "کارت‌ها: انتخاب نشده"
-                }
-                v.findViewById<TextView>(R.id.tvDetectionPhrase).visibility = View.GONE
-                v.findViewById<TextView>(R.id.tvConfirmBtn).text =
-                    if (bot.apiToken.isNotBlank()) "توکن: ثبت شده" else "توکن: ثبت نشده"
-            } else {
-                v.findViewById<TextView>(R.id.tvCardsCount).text = "$cardsCount کارت متصل"
-
-                val tgInfo = if (bot.username.isNotBlank()) {
-                    val adminPart = if (bot.admin.isNotBlank()) " | ادمین: @${bot.admin}" else ""
-                    val idPart = if (bot.botId.isNotBlank()) " (آیدی: ${bot.botId})" else ""
-                    "@${bot.username}$idPart$adminPart"
-                } else {
-                    "ثبت نشده"
-                }
-                v.findViewById<TextView>(R.id.tvLine1).text = "تلگرام: $tgInfo"
-
-                val baleInfo = if (bot.baleUsername.isNotBlank()) {
-                    val idPart = if (bot.baleBotId.isNotBlank()) " (آیدی: ${bot.baleBotId})" else ""
-                    "@${bot.baleUsername}$idPart"
-                } else {
-                    "ثبت نشده"
-                }
-                v.findViewById<TextView>(R.id.tvLine2).text = "بله: $baleInfo"
-
-                val phrase = if (bot.detectionPhrase.isNotBlank()) bot.detectionPhrase else "آیا سند واریزی فوق مورد تایید است"
-                val btn = if (bot.confirmButton.isNotBlank()) bot.confirmButton else "تایید"
-                v.findViewById<TextView>(R.id.tvDetectionPhrase).text = "عبارت تشخیص پرداخت: «$phrase»"
-                v.findViewById<TextView>(R.id.tvConfirmBtn).text = "دکمه تأیید ربات: «$btn»"
+            val shopCards = Store.cardsOf(this, bot.id)
+            v.findViewById<TextView>(R.id.tvCardsCount).text =
+                getString(R.string.shop_kind_cards, bot.kindLabel(), shopCards.size)
+            v.findViewById<TextView>(R.id.tvLine1).text = getString(
+                R.string.webhook_line,
+                if (bot.apiUrl.isBlank()) getString(R.string.webhook_not_set) else ltr(bot.apiUrl)
+            )
+            v.findViewById<TextView>(R.id.tvLine2).text = when {
+                shopCards.isNotEmpty() ->
+                    "کارت‌ها:\n" + shopCards.joinToString("\n") {
+                        BankCardHelper.forCard(it).name + " · " + formatCardNumber(it)
+                    }
+                bot.hasLegacySms() -> "سرشمارهٔ قدیمی: " + bot.smsSender
+                else -> "کارت‌ها: انتخاب نشده"
             }
 
-            bot.dest?.let { d ->
-                val tvBtn = v.findViewById<TextView>(R.id.tvConfirmBtn)
+            // Old Telegram/Bale bot shops (and any shop without a webhook) stay off until it is entered.
+            val tvStatus = v.findViewById<TextView>(R.id.tvDetectionPhrase)
+            val (statusText, statusColor) = when {
+                bot.needsWebhook() -> getString(R.string.webhook_badge_needed) to R.color.vp_error
+                !bot.isReady() -> getString(R.string.webhook_badge_no_card) to R.color.vp_gold
+                else -> getString(R.string.webhook_badge_ready) to R.color.vp_success
+            }
+            tvStatus.visibility = View.VISIBLE
+            tvStatus.text = statusText
+            tvStatus.setTextColor(ContextCompat.getColor(this, statusColor))
+
+            val tvToken = v.findViewById<TextView>(R.id.tvConfirmBtn)
+            tvToken.text = getString(if (bot.apiToken.isNotBlank()) R.string.webhook_token_set else R.string.webhook_token_unset)
+            bot.dest?.takeIf { bot.isVitrin() }?.let { d ->
                 val deliverLabel = deliverLabels()[Destination.DELIVER_KEYS.indexOf(d.deliver).coerceAtLeast(0)]
-                val mode = if (bot.isVitrin()) "" else " · " + getString(
-                    if (destMode(bot) == "deposit") R.string.dest_mode_deposit else R.string.dest_mode_legacy
-                )
-                tvBtn.text = tvBtn.text.toString() + "\n🔐 " + d.store + " · " + deliverLabel + mode
+                tvToken.text = tvToken.text.toString() + "\n🔐 " + d.store + " · " + deliverLabel
             }
 
             v.findViewById<View>(R.id.btnEdit).setOnClickListener { showBotDialog(bot) }
@@ -145,9 +124,10 @@ class BotsActivity : BaseActivity() {
         Fonts.apply(llList)
     }
 
-    private fun formatCardNumber(card: Card): String =
-        BidiFormatter.getInstance(true)
-            .unicodeWrap(card.grouped(), TextDirectionHeuristicsCompat.LTR)
+    private fun ltr(text: String): String =
+        BidiFormatter.getInstance(true).unicodeWrap(text, TextDirectionHeuristicsCompat.LTR)
+
+    private fun formatCardNumber(card: Card): String = ltr(card.grouped())
 
     private fun confirmDelete(bot: Bot) {
         val n = Store.cardsOf(this, bot.id).size
@@ -163,46 +143,43 @@ class BotsActivity : BaseActivity() {
         showWithFont(dialog)
     }
 
+    private fun showMessage(msg: String) {
+        if (isFinishing) return
+        val d = MaterialAlertDialogBuilder(this)
+            .setMessage(msg)
+            .setPositiveButton(android.R.string.ok, null)
+            .create()
+        showWithFont(d)
+    }
+
+    /**
+     * Add or edit a shop. A site (ViraCard) and a bot (virabot) have exactly the same fields:
+     * name, webhook address, token, «تست اتصال» and up to 10 cards. A site may also import ViraCard's VP1 QR.
+     */
     private fun showBotDialog(existing: Bot?) {
         val view = LayoutInflater.from(this).inflate(R.layout.dialog_bot, null)
         val tilName = view.findViewById<TextInputLayout>(R.id.tilStoreName)
-        val tilId = view.findViewById<TextInputLayout>(R.id.tilBotId)
-        val tilUser = view.findViewById<TextInputLayout>(R.id.tilBotUsername)
-        val tilAdmin = view.findViewById<TextInputLayout>(R.id.tilBotAdmin)
-        val tilBaleId = view.findViewById<TextInputLayout>(R.id.tilBaleBotId)
-        val tilBaleUser = view.findViewById<TextInputLayout>(R.id.tilBaleBotUser)
-        val tilPhrase = view.findViewById<TextInputLayout>(R.id.tilDetectionPhrase)
-        val tilBtn = view.findViewById<TextInputLayout>(R.id.tilConfirmButton)
         val tilApiUrl = view.findViewById<TextInputLayout>(R.id.tilApiUrl)
         val tilApiToken = view.findViewById<TextInputLayout>(R.id.tilApiToken)
-        val tilSmsSender = view.findViewById<TextInputLayout>(R.id.tilSmsSender)
-        val tilSmsSample = view.findViewById<TextInputLayout>(R.id.tilSmsSample)
-
         val etName = view.findViewById<TextInputEditText>(R.id.etStoreName)
-        val etId = view.findViewById<TextInputEditText>(R.id.etBotId)
-        val etUser = view.findViewById<TextInputEditText>(R.id.etBotUsername)
-        val etAdmin = view.findViewById<TextInputEditText>(R.id.etBotAdmin)
-        val etBaleId = view.findViewById<TextInputEditText>(R.id.etBaleBotId)
-        val etBaleUser = view.findViewById<TextInputEditText>(R.id.etBaleBotUser)
-        val etPhrase = view.findViewById<TextInputEditText>(R.id.etDetectionPhrase)
-        val etBtn = view.findViewById<TextInputEditText>(R.id.etConfirmButton)
         val etApiUrl = view.findViewById<TextInputEditText>(R.id.etApiUrl)
         val etApiToken = view.findViewById<TextInputEditText>(R.id.etApiToken)
         val etSmsSender = view.findViewById<TextInputEditText>(R.id.etSmsSender)
         val etSmsSample = view.findViewById<TextInputEditText>(R.id.etSmsSample)
+        val tvWebhookHelp = view.findViewById<TextView>(R.id.tvWebhookHelp)
+        val boxDestSection = view.findViewById<View>(R.id.boxDestSection)
 
-        val boxKiosk = view.findViewById<View>(R.id.boxKiosk)
-        val boxVitrin = view.findViewById<View>(R.id.boxVitrin)
         val actKind = view.findViewById<MaterialAutoCompleteTextView>(R.id.actKind)
         val kindLabels = arrayOf(getString(R.string.store_kind_kiosk), getString(R.string.store_kind_vitrin))
-        val kindKeys = arrayOf("kiosk", "vitrin")
-        var kind = if (existing?.isVitrin() == true) "vitrin" else "kiosk"
+        val kindKeys = arrayOf(Bot.KIND_BOT, Bot.KIND_SITE)
+        var kind = if (existing?.isVitrin() == true) Bot.KIND_SITE else Bot.KIND_BOT
         actKind.setAdapter(ArrayAdapter(this, android.R.layout.simple_dropdown_item_1line, kindLabels))
         fun paintKind() {
-            val vitrin = kind == "vitrin"
-            actKind.setText(kindLabels[if (vitrin) 1 else 0], false)
-            boxKiosk.visibility = if (vitrin) View.GONE else View.VISIBLE
-            boxVitrin.visibility = if (vitrin) View.VISIBLE else View.GONE
+            val site = kind == Bot.KIND_SITE
+            actKind.setText(kindLabels[if (site) 1 else 0], false)
+            tvWebhookHelp.setText(if (site) R.string.webhook_help_site else R.string.webhook_help_bot)
+            // VP1 SMS is a ViraCard feature; a bot is confirmed only through its webhook.
+            boxDestSection.visibility = if (site) View.VISIBLE else View.GONE
         }
         paintKind()
         actKind.setOnItemClickListener { _, _, pos, _ ->
@@ -210,39 +187,12 @@ class BotsActivity : BaseActivity() {
             paintKind()
         }
 
-        val btnPrefer = view.findViewById<TextView>(R.id.btnPrefer)
-        val preferKeys = arrayOf("first", "telegram", "bale")
-        val preferLabels = arrayOf(
-            getString(R.string.prefer_first),
-            getString(R.string.prefer_telegram),
-            getString(R.string.prefer_bale)
-        )
-        var preferIndex = preferKeys.indexOf(existing?.prefer ?: "first").coerceAtLeast(0)
-        fun paintPrefer() {
-            btnPrefer.text = getString(R.string.prefer_cycle, preferLabels[preferIndex])
-        }
-        paintPrefer()
-        btnPrefer.setOnClickListener {
-            preferIndex = (preferIndex + 1) % preferKeys.size
-            paintPrefer()
-        }
-
         if (existing != null) {
             etName.setText(existing.name)
-            etId.setText(existing.botId)
-            etUser.setText(existing.username)
-            etAdmin.setText(existing.admin)
-            etBaleId.setText(existing.baleBotId)
-            etBaleUser.setText(existing.baleUsername)
-            etPhrase.setText(existing.detectionPhrase)
-            etBtn.setText(existing.confirmButton)
             etApiUrl.setText(existing.apiUrl)
             etApiToken.setText(existing.apiToken)
             etSmsSender.setText(existing.smsSender)
             etSmsSample.setText(existing.smsSample)
-        } else {
-            etPhrase.setText("آیا سند واریزی فوق مورد تایید است")
-            etBtn.setText("تایید")
         }
 
         val boxCards = view.findViewById<LinearLayout>(R.id.boxShopCards)
@@ -281,6 +231,44 @@ class BotsActivity : BaseActivity() {
             }
         }
 
+        view.findViewById<View>(R.id.btnTestPing).setOnClickListener {
+            tilApiUrl.error = null
+            tilApiToken.error = null
+            val url = etApiUrl.text?.toString().orEmpty().trim()
+            val token = etApiToken.text?.toString().orEmpty().trim()
+            val name = etName.text?.toString().orEmpty().trim()
+            if (!DestinationQr.isSafeHttps(url)) {
+                tilApiUrl.error = getString(R.string.webhook_err_url)
+                return@setOnClickListener
+            }
+            if (token.isEmpty()) {
+                tilApiToken.error = getString(R.string.webhook_err_token)
+                return@setOnClickListener
+            }
+            toast(R.string.dest_testing)
+            thread {
+                val msg = try {
+                    startPython()
+                    val out = Python.getInstance().getModule("virapay_engine")
+                        .callAttr("probe_shop", url, token, name).toString()
+                    val o = JSONObject(out)
+                    if (o.optBoolean("ok")) {
+                        getString(R.string.webhook_test_ok) + "\n" + getString(
+                            if (o.optBoolean("inquiry")) R.string.webhook_test_inquiry else R.string.webhook_test_no_inquiry
+                        )
+                    } else {
+                        val why = o.optString("error").ifBlank {
+                            if (o.isNull("status")) getString(R.string.webhook_test_no_answer) else "HTTP " + o.opt("status")
+                        }
+                        getString(R.string.webhook_test_fail, why)
+                    }
+                } catch (e: Exception) {
+                    getString(R.string.webhook_test_fail, e.javaClass.simpleName)
+                }
+                runOnUiThread { showMessage(msg) }
+            }
+        }
+
         val destUi = DestUi(view, existing, { kind }) {
             Triple(etApiUrl.text?.toString().orEmpty().trim(), etApiToken.text?.toString().orEmpty().trim(),
                 etName.text?.toString().orEmpty().trim())
@@ -295,114 +283,53 @@ class BotsActivity : BaseActivity() {
 
         dialog.setOnShowListener {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                listOf(
-                    tilName, tilId, tilUser, tilAdmin, tilBaleId, tilBaleUser, tilPhrase, tilBtn,
-                    tilApiUrl, tilApiToken, tilSmsSender, tilSmsSample
-                ).forEach { it.error = null }
+                listOf(tilName, tilApiUrl, tilApiToken).forEach { it.error = null }
 
                 val name = etName.text?.toString().orEmpty().trim()
-                val botId = Digits.normalize(etId.text?.toString().orEmpty().trim())
-                val user = etUser.text?.toString().orEmpty().trim().removePrefix("@")
-                val admin = etAdmin.text?.toString().orEmpty().trim().removePrefix("@")
-                val baleId = Digits.normalize(etBaleId.text?.toString().orEmpty().trim())
-                val baleUser = etBaleUser.text?.toString().orEmpty().trim().removePrefix("@")
-                val phrase = etPhrase.text?.toString().orEmpty().trim()
-                val btnText = etBtn.text?.toString().orEmpty().trim()
                 val apiUrl = etApiUrl.text?.toString().orEmpty().trim()
                 val apiToken = etApiToken.text?.toString().orEmpty().trim()
                 val smsSender = etSmsSender.text?.toString().orEmpty().trim()
                 val smsSample = etSmsSample.text?.toString().orEmpty().trim()
+                val site = kind == Bot.KIND_SITE
 
+                // The same checks for a site and a bot.
                 var ok = true
-                if (kind == "vitrin") {
-                    if (name.isEmpty()) {
-                        tilName.error = "نام فروشگاه را وارد کنید"
-                        ok = false
-                    }
-                    val uri = android.net.Uri.parse(apiUrl)
-                    if (uri.scheme != "https" || uri.host.isNullOrBlank() || !uri.userInfo.isNullOrBlank()) {
-                        tilApiUrl.error = "آدرس باید https باشد و نام کاربری داخل آدرس نباشد"
-                        ok = false
-                    }
-                    if (apiToken.isEmpty()) {
-                        tilApiToken.error = "توکن سایت را وارد کنید"
-                        ok = false
-                    }
-                    if (selected.isEmpty() && existing?.hasLegacySms() != true) {
-                        toast(R.string.shop_need_card)
-                        ok = false
-                    }
-                } else {
-                if (selected.isEmpty()) {
+                if (name.isEmpty()) {
+                    tilName.error = getString(R.string.shop_err_name)
+                    ok = false
+                }
+                if (!DestinationQr.isSafeHttps(apiUrl)) {
+                    tilApiUrl.error = getString(R.string.webhook_err_url)
+                    ok = false
+                }
+                if (apiToken.isEmpty()) {
+                    tilApiToken.error = getString(R.string.webhook_err_token)
+                    ok = false
+                }
+                if (selected.isEmpty() && !(site && existing?.hasLegacySms() == true)) {
                     toast(R.string.shop_need_card)
                     ok = false
                 }
-                if (user.isEmpty() && baleUser.isEmpty()) {
-                    tilUser.error = getString(R.string.shop_need_one)
-                    tilBaleUser.error = getString(R.string.shop_need_one)
-                    ok = false
-                }
-                if (user.isNotEmpty()) {
-                    if (botId.isEmpty() || !botId.all { it in '0'..'9' }) {
-                        tilId.error = getString(R.string.err_bot_id); ok = false
-                    }
-                    if (!USERNAME.matches(user) || !user.endsWith("bot", ignoreCase = true)) {
-                        tilUser.error = getString(R.string.err_bot_username); ok = false
-                    } else if (Store.bots(this).any {
-                            it.id != existing?.id && it.username.equals(user, ignoreCase = true)
-                        }
-                    ) {
-                        tilUser.error = getString(R.string.err_bot_duplicate); ok = false
-                    }
-                    if (!USERNAME.matches(admin)) {
-                        tilAdmin.error = getString(R.string.err_admin_username); ok = false
-                    }
-                }
-                if (baleUser.isNotEmpty() && !USERNAME.matches(baleUser)) {
-                    tilBaleUser.error = getString(R.string.err_bot_username); ok = false
-                } else if (baleUser.isNotEmpty() && Store.bots(this).any {
-                        it.id != existing?.id && it.baleUsername.equals(baleUser, ignoreCase = true)
-                    }
-                ) {
-                    tilBaleUser.error = getString(R.string.err_bot_duplicate); ok = false
-                }
 
-                if (phrase.isEmpty()) {
-                    tilPhrase.error = "عبارت تشخیص پرداخت این فروشگاه را وارد کنید"
-                    ok = false
-                }
-                if (btnText.isEmpty()) {
-                    tilBtn.error = "نام دکمه تایید این فروشگاه را وارد کنید"
-                    ok = false
-                }
-                }
-
-                val finalDest = destUi.collect()
-                if (destUi.error) ok = false
+                val finalDest = if (site) destUi.collect() else null
+                if (site && destUi.error) ok = false
 
                 if (!ok) return@setOnClickListener
 
-                val savedKind = if (kind == "vitrin") "vitrin" else "kiosk"
                 Store.upsertBot(
                     this,
                     Bot(
-                        existing?.id ?: Bot.newId(),
-                        if (savedKind == "vitrin") "" else botId,
-                        if (savedKind == "vitrin") "" else user,
-                        if (savedKind == "vitrin") "" else admin,
-                        if (savedKind == "vitrin") "" else baleId,
-                        if (savedKind == "vitrin") "" else baleUser,
-                        preferKeys[preferIndex],
-                        name,
-                        if (savedKind == "vitrin") phrase.ifEmpty { "آیا سند واریزی فوق مورد تایید است" } else phrase,
-                        if (savedKind == "vitrin") btnText.ifEmpty { "تایید" } else btnText,
-                        savedKind,
-                        if (savedKind == "vitrin") apiUrl else "",
-                        if (savedKind == "vitrin") apiToken else "",
-                        if (savedKind == "vitrin") smsSender else "",
-                        if (savedKind == "vitrin") smsSample else "",
-                        finalDest,
-                        selected.toList()
+                        id = existing?.id ?: Bot.newId(),
+                        name = name,
+                        kind = if (site) Bot.KIND_SITE else Bot.KIND_BOT,
+                        apiUrl = apiUrl,
+                        apiToken = apiToken,
+                        smsSender = if (site) smsSender else "",
+                        smsSample = if (site) smsSample else "",
+                        dest = finalDest,
+                        cardIds = selected.toList(),
+                        legacyTelegram = existing?.legacyTelegram.orEmpty(),
+                        legacyBale = existing?.legacyBale.orEmpty()
                     )
                 )
                 dialog.dismiss()
@@ -421,14 +348,6 @@ class BotsActivity : BaseActivity() {
     private fun deliverLabels() = arrayOf(
         getString(R.string.dest_deliver_https), getString(R.string.dest_deliver_both), getString(R.string.dest_deliver_vp1)
     )
-
-    /** deposit | legacy, as last decided by the gateway's `ping` (dest_modes.json in the app's private dir). */
-    private fun destMode(bot: Bot): String = try {
-        val o = JSONObject(java.io.File(filesDir, "dest_modes.json").readText()).optJSONObject(bot.id)
-        if (o != null && o.optString("store") == bot.dest?.store && o.optString("mode") == "deposit") "deposit" else "legacy"
-    } catch (e: Exception) {
-        "legacy"
-    }
 
     private fun startPython() {
         if (!Python.isStarted()) Python.start(AndroidPlatform(applicationContext))
@@ -673,11 +592,7 @@ class BotsActivity : BaseActivity() {
                     val o = JSONObject(out)
                     if (o.optBoolean("ok")) {
                         val bits = ArrayList<String>()
-                        if (d.kind == "bot") {
-                            bits.add(getString(if (o.optString("mode") == "deposit") R.string.dest_mode_deposit else R.string.dest_mode_legacy))
-                        } else {
-                            bits.add("HTTP " + o.opt("status"))
-                        }
+                        bits.add("HTTP " + o.opt("status"))
                         val ping = o.optLong("last_vp1_ping", 0L)
                         val now = o.optLong("server_time", 0L)
                         if (ping > 0 && now >= ping) bits.add(getString(R.string.dest_sms_seen, (now - ping).toString()))
@@ -734,9 +649,5 @@ class BotsActivity : BaseActivity() {
                 .create()
             showWithFont(d)
         }
-    }
-
-    companion object {
-        private val USERNAME = Regex("^[a-zA-Z0-9_]{3,32}$")
     }
 }

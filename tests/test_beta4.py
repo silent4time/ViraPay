@@ -2,13 +2,8 @@
 
 No network, no Android: the signed POST is patched. Run:  python3 -m unittest discover -s tests -v
 """
-import json, os, sys, tempfile, threading, time, types, unittest
+import json, os, sys, tempfile, threading, time, unittest
 
-for name in ("telethon", "telethon.errors"):
-    sys.modules.setdefault(name, types.ModuleType(name))
-sys.modules["telethon"].TelegramClient = object
-sys.modules["telethon"].events = object
-sys.modules["telethon.errors"].SessionPasswordNeededError = Exception
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "app", "src", "main", "python"))
 import virapay_engine as e  # noqa: E402
 import deposit_route as dr  # noqa: E402
@@ -176,7 +171,7 @@ class FakeActivity:
 
 def run_loop(act, cfg, seconds=2.0):
     work = tempfile.mkdtemp()
-    t = threading.Thread(target=e.start_gateway_loop, args=(act, work, 0, "", json.dumps(cfg)), daemon=True)
+    t = threading.Thread(target=e.start_gateway_loop, args=(act, work, json.dumps(cfg)), daemon=True)
     t.start()
     time.sleep(seconds)
     e.stop_gateway()

@@ -16,8 +16,8 @@ android {
         applicationId "ir.virapay.app"
         minSdk 24
         targetSdk 34
-        versionCode 45
-        versionName "2.2.4"
+        versionCode 46
+        versionName "2.3.0-beta1"
 
         buildConfigField "String", "LICENSE_SERVER_URL", project.ext.virapayLicenseServerUrlField
         buildConfigField "String", "LICENSE_PUBLIC_KEY", project.ext.virapayLicensePublicKeyField
@@ -28,10 +28,6 @@ android {
 
         python {
             version "3.11"
-            pip {
-                install "telethon==1.36.0"
-                install "balenova==0.4.4"
-            }
         }
     }
 
@@ -83,7 +79,6 @@ dependencies {
     implementation 'androidx.appcompat:appcompat:1.6.1'
     implementation 'com.google.android.material:material:1.12.0'
     implementation 'androidx.recyclerview:recyclerview:1.3.2'
-    implementation 'cz.adaptech.tesseract4android:tesseract4android:4.9.0'
     // Offline QR scanner for the destination QR (SPEC §2.2: ZXing embedded, no Google Play services)
     implementation 'com.journeyapps:zxing-android-embedded:4.3.0'
     testImplementation 'junit:junit:4.13.2'
@@ -148,35 +143,8 @@ tasks.register('downloadFonts') {
     }
 }
 
-def tessDir = file('src/main/assets/tessdata')
-def tessFiles = [
-    'eng.traineddata': 'https://github.com/tesseract-ocr/tessdata_fast/raw/4.1.0/eng.traineddata',
-    'fas.traineddata': 'https://github.com/tesseract-ocr/tessdata_fast/raw/4.1.0/fas.traineddata'
-]
-tasks.register('downloadTessdata') {
-    doLast {
-        tessDir.mkdirs()
-        tessFiles.each { name, url ->
-            def target = new File(tessDir, name)
-            if (target.exists() && target.length() > 100000) return
-            try {
-                def conn = new URL(url).openConnection()
-                conn.connectTimeout = 20000
-                conn.readTimeout = 120000
-                conn.instanceFollowRedirects = true
-                target.bytes = conn.getInputStream().bytes
-                if (target.length() < 100000) target.delete()
-            } catch (Exception e) {
-                target.delete()
-                logger.warn("Tessdata download failed for ${name}: ${e}")
-            }
-        }
-    }
-}
-
 tasks.matching { it.name == 'preBuild' }.configureEach {
     dependsOn 'downloadFonts'
-    dependsOn 'downloadTessdata'
 }
 
 // Unit tests run as part of every debug build (CI's own test step cannot detect the task),
