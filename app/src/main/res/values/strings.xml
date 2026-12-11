@@ -302,4 +302,7 @@
     <string name="webhook_scan_qr">📷 اسکن بارکد QR</string>
     <string name="webhook_scan_prompt">بارکد QR اتصال وب‌هوک فروشگاه را داخل کادر بگیرید</string>
     <string name="webhook_scan_ok">اطلاعات وب‌هوک از بارکد خوانده شد</string>
+    <string name="qr_gallery_button">🖼️ انتخاب از گالری</string>
+    <string name="qr_gallery_not_found">بارکد QR در این تصویر پیدا نشد</string>
+    <string name="qr_no_camera">اجازهٔ دوربین داده نشده است. می‌توانید با «انتخاب از گالری» تصویر بارکد را انتخاب کنید یا اجازهٔ دوربین را از تنظیمات گوشی بدهید.</string>
 </resources>

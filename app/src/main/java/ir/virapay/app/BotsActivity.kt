@@ -24,7 +24,6 @@ import com.chaquo.python.Python
 import com.chaquo.python.android.AndroidPlatform
 import com.google.android.material.switchmaterial.SwitchMaterial
 import com.journeyapps.barcodescanner.ScanContract
-import com.journeyapps.barcodescanner.ScanOptions
 import org.json.JSONObject
 import kotlin.concurrent.thread
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
@@ -255,13 +254,7 @@ class BotsActivity : BaseActivity() {
                     }
                 }
             }
-            scanLauncher.launch(
-                ScanOptions()
-                    .setDesiredBarcodeFormats(ScanOptions.QR_CODE)
-                    .setPrompt(getString(R.string.webhook_scan_prompt))
-                    .setBeepEnabled(false)
-                    .setOrientationLocked(false)
-            )
+            scanLauncher.launch(QrScanActivity.options(getString(R.string.webhook_scan_prompt)))
         }
 
         view.findViewById<View>(R.id.btnTestPing).setOnClickListener {
@@ -423,13 +416,7 @@ class BotsActivity : BaseActivity() {
             load(dest)
             view.findViewById<View>(R.id.btnDestScan).setOnClickListener {
                 onScanned = { text -> if (text != null) import(text) }
-                scanLauncher.launch(
-                    ScanOptions()
-                        .setDesiredBarcodeFormats(ScanOptions.QR_CODE)
-                        .setPrompt(getString(R.string.dest_scan_prompt))
-                        .setBeepEnabled(false)
-                        .setOrientationLocked(false)
-                )
+                scanLauncher.launch(QrScanActivity.options(getString(R.string.dest_scan_prompt)))
             }
             view.findViewById<View>(R.id.btnDestPaste).setOnClickListener { askPaste() }
             view.findViewById<View>(R.id.btnDestRemove).setOnClickListener {
