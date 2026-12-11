@@ -115,6 +115,14 @@
                 android:textColor="@color/vp_text_secondary"
                 android:textSize="12sp" />
 
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnScanWebhookQr"
+                style="@style/Widget.Material3.Button.TonalButton"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="10dp"
+                android:text="@string/webhook_scan_qr" />
+
             <com.google.android.material.textfield.TextInputLayout
                 android:id="@+id/tilApiUrl"
                 style="@style/Widget.Material3.TextInputLayout.OutlinedBox"

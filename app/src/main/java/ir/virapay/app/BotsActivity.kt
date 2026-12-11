@@ -231,6 +231,39 @@ class BotsActivity : BaseActivity() {
             }
         }
 
+        // «اسکن بارکد QR»: fills the webhook address, token, (empty) name and shop type for a site or a bot.
+        // It sets its own callback right before launching, so it never shares a result with the VP1 QR scan below.
+        view.findViewById<View>(R.id.btnScanWebhookQr).setOnClickListener {
+            onScanned = { text ->
+                if (text != null) {
+                    when (val r = WebhookQr.parse(text)) {
+                        is WebhookQr.Result.Error -> toast(r.messageFa)
+                        is WebhookQr.Result.Ok -> {
+                            val h = r.hook
+                            etApiUrl.setText(h.api)
+                            etApiToken.setText(h.token)
+                            if (etName.text?.toString().orEmpty().trim().isEmpty() && h.name.isNotBlank()) {
+                                etName.setText(h.name)
+                                tilName.error = null
+                            }
+                            kind = if (h.kind == "wc") Bot.KIND_SITE else Bot.KIND_BOT
+                            paintKind()
+                            tilApiUrl.error = null
+                            tilApiToken.error = null
+                            toast(R.string.webhook_scan_ok)
+                        }
+                    }
+                }
+            }
+            scanLauncher.launch(
+                ScanOptions()
+                    .setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+                    .setPrompt(getString(R.string.webhook_scan_prompt))
+                    .setBeepEnabled(false)
+                    .setOrientationLocked(false)
+            )
+        }
+
         view.findViewById<View>(R.id.btnTestPing).setOnClickListener {
             tilApiUrl.error = null
             tilApiToken.error = null

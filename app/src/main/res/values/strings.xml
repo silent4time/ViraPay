@@ -299,4 +299,7 @@
     <string name="webhook_line">وب‌هوک: %1$s</string>
     <string name="webhook_not_set">ثبت نشده</string>
     <string name="shop_kind_cards">%1$s · %2$d کارت</string>
+    <string name="webhook_scan_qr">📷 اسکن بارکد QR</string>
+    <string name="webhook_scan_prompt">بارکد QR اتصال وب‌هوک فروشگاه را داخل کادر بگیرید</string>
+    <string name="webhook_scan_ok">اطلاعات وب‌هوک از بارکد خوانده شد</string>
 </resources>
