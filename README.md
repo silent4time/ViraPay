@@ -1,7 +1,7 @@
 <div dir="rtl" align="right">
 
 <p align="center">
-  <img src="docs/virapay-icon.png" alt="ویراپی" width="96" height="96">
+  <img src="docs/banner.png" alt="ویراپی" width="760">
 </p>
 
 <h1 align="center">ویراپی | ViraPay</h1>
