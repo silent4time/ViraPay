@@ -147,6 +147,7 @@ class AboutActivity : BaseActivity() {
 
     private fun launchInstaller(f: java.io.File) {
         downloaded = null
+        Updater.prepareAutoStartBeforeInstall(this)
         try {
             startActivity(Updater.installIntent(this, f))
         } catch (e: ActivityNotFoundException) {

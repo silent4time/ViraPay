@@ -258,6 +258,12 @@ object Updater {
     fun unknownSourcesIntent(ctx: Context): Intent =
         Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, android.net.Uri.parse("package:" + ctx.packageName))
 
+    /**
+     * Call right before the installer opens. If the gateway is on, remember (flushed to disk with commit(),
+     * because the package replacement kills this process) that it must come back by itself after the update.
+     */
+    fun prepareAutoStartBeforeInstall(ctx: Context) = AutoStart.markBeforeInstall(ctx)
+
     fun installIntent(ctx: Context, apk: File): Intent {
         val uri = FileProvider.getUriForFile(ctx, ctx.packageName + ".updates", apk)
         return Intent(Intent.ACTION_VIEW)

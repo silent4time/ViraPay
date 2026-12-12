@@ -59,6 +59,7 @@ class MainActivity : BaseActivity() {
     private lateinit var btnViewTx: MaterialButton
 
     private var statsSignature = ""
+    private var lastAutoStart = 0L
 
     private val ticker = object : Runnable {
         override fun run() {
@@ -94,6 +95,7 @@ class MainActivity : BaseActivity() {
         statsSignature = ""
         ui.post(ticker)
         BatteryGuard.onReturned(this) { refreshBatteryStatus() }
+        if (Session.isUnlocked(this)) autoStartIfNeeded()
     }
 
     private fun refreshBatteryStatus() {
@@ -161,6 +163,7 @@ class MainActivity : BaseActivity() {
         if (Session.isUnlocked(this)) {
             root.visibility = View.VISIBLE
             BatteryGuard.maybePromptOnFirstRun(this)
+            autoStartIfNeeded()
             return
         }
         root.visibility = View.INVISIBLE
@@ -188,6 +191,7 @@ class MainActivity : BaseActivity() {
                     root.visibility = View.VISIBLE
                     dialog.dismiss()
                     BatteryGuard.maybePromptOnFirstRun(this)
+                    autoStartIfNeeded()
                 } else {
                     input.text?.clear()
                     Session.failedAttempts++
@@ -226,6 +230,7 @@ class MainActivity : BaseActivity() {
                         root.visibility = View.VISIBLE
                         dialog.dismiss()
                         BatteryGuard.maybePromptOnFirstRun(this)
+                        autoStartIfNeeded()
                     }
                 }
             }
@@ -307,11 +312,37 @@ class MainActivity : BaseActivity() {
         ui.postDelayed({ renderStatus() }, 500)
     }
 
-    private fun stopGateway() {
+    /**
+     * After an update, a reboot or a system kill the gateway comes back by itself when [AutoStartPolicy] allows it.
+     * Called when the screen is shown and unlocked; one attempt per few seconds so it can never loop.
+     */
+    private fun autoStartIfNeeded() {
+        if (GatewayService.running) {
+            AutoStart.cancelNotification(this)
+            return
+        }
+        val now = System.currentTimeMillis()
+        if (now - lastAutoStart < 5000) return
+        if (!AutoStart.shouldStart(this)) return
+        lastAutoStart = now
         getSharedPreferences("ViraPayPrefs", Context.MODE_PRIVATE)
             .edit()
-            .putBoolean("gateway_desired_running", false)
+            .putBoolean("gateway_desired_running", true)
+            .putBoolean("pending_auto_start", false)
             .apply()
+        AutoStart.cancelNotification(this)
+        LogBus.append(getString(R.string.log_auto_started))
+        try {
+            ContextCompat.startForegroundService(this, Intent(this, GatewayService::class.java))
+        } catch (e: Exception) {
+            LogBus.append(getString(R.string.log_auto_start_failed))
+        }
+        renderStatus()
+        ui.postDelayed({ renderStatus() }, 500)
+    }
+
+    private fun stopGateway() {
+        AutoStart.markStopped(this)
         LogBus.append(getString(R.string.log_stopping))
         stopService(Intent(this, GatewayService::class.java))
         ui.postDelayed({ renderStatus() }, 500)

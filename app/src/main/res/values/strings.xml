@@ -305,4 +305,9 @@
     <string name="qr_gallery_button">🖼️ انتخاب از گالری</string>
     <string name="qr_gallery_not_found">بارکد QR در این تصویر پیدا نشد</string>
     <string name="qr_no_camera">اجازهٔ دوربین داده نشده است. می‌توانید با «انتخاب از گالری» تصویر بارکد را انتخاب کنید یا اجازهٔ دوربین را از تنظیمات گوشی بدهید.</string>
+    <string name="autostart_channel">فعال‌سازی خودکار درگاه</string>
+    <string name="autostart_notif_update">ویراپی به‌روزرسانی شد — برای فعال‌سازی درگاه ضربه بزنید</string>
+    <string name="autostart_notif_boot">ویراپی آماده است — برای فعال‌سازی درگاه ضربه بزنید</string>
+    <string name="log_auto_started">✅ درگاه به‌طور خودکار روشن شد</string>
+    <string name="log_auto_start_failed">⚠️ روشن شدن خودکار درگاه ممکن نشد؛ دکمهٔ «شروع» را بزنید</string>
 </resources>

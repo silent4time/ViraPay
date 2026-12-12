@@ -94,10 +94,15 @@ class GatewayService : Service() {
                 if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC else 0
             )
         } catch (e: Exception) {
-            LogBus.append("❌ سرویس پیش‌زمینه شروع نشد: ${e.message}")
+            LogBus.append("❌ سرویس پیش‌زمینه شروع نشد: ${e.javaClass.simpleName}")
+            // The system refused (background limits): keep the wish and let the user start it with one tap.
+            if (AutoStart.desired(this)) AutoStart.blocked(this, AutoStart.Reason.OPEN, e)
             stopSelf()
             return START_NOT_STICKY
         }
+
+        // The service is up: nothing is pending any more and the «ضربه بزنید» notification is removed.
+        AutoStart.onServiceStarted(this)
 
         if (running) return START_STICKY
 
