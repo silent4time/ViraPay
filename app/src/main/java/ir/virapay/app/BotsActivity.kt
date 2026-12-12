@@ -244,6 +244,20 @@ class BotsActivity : BaseActivity() {
             actKind.isEnabled = false
             view.findViewById<View>(R.id.btnScanWebhookQr).visibility = View.GONE
             tilName.helperText = getString(R.string.license_shop_locked)
+            val boxPrices = view.findViewById<View>(R.id.boxLicensePrices)
+            boxPrices.visibility = View.VISIBLE
+            val priceIds = listOf(1 to R.id.etLicPrice1, 3 to R.id.etLicPrice3, 6 to R.id.etLicPrice6, 12 to R.id.etLicPrice12)
+            fun showPrices(list: List<LicenseCatalog.Plan>) {
+                for ((months, id) in priceIds) {
+                    val plan = list.firstOrNull { it.months == months } ?: continue
+                    view.findViewById<TextInputEditText>(id).setText((plan.rial / 10).toString())
+                }
+            }
+            showPrices(LicenseCatalog.PLANS)
+            thread {
+                val remote = LicenseTrade.plans()
+                if (remote != null) runOnUiThread { if (!isFinishing) showPrices(remote) }
+            }
         }
 
         val boxCards = view.findViewById<LinearLayout>(R.id.boxShopCards)
@@ -334,6 +348,8 @@ class BotsActivity : BaseActivity() {
                         getString(R.string.webhook_test_ok) + "\n" + getString(
                             if (o.optBoolean("inquiry")) R.string.webhook_test_inquiry else R.string.webhook_test_no_inquiry
                         )
+                    } else if (o.optInt("status") == 404) {
+                        getString(R.string.webhook_test_missing)
                     } else {
                         val why = o.optString("error").ifBlank {
                             if (o.isNull("status")) getString(R.string.webhook_test_no_answer) else "HTTP " + o.opt("status")
@@ -424,6 +440,20 @@ class BotsActivity : BaseActivity() {
 
                 if (!ok) return@setOnClickListener
 
+                val pricePlans = if (lockedShop) {
+                    val ids = listOf(1 to R.id.etLicPrice1, 3 to R.id.etLicPrice3, 6 to R.id.etLicPrice6, 12 to R.id.etLicPrice12)
+                    val next = ArrayList<LicenseCatalog.Plan>()
+                    for ((months, id) in ids) {
+                        val toman = view.findViewById<TextInputEditText>(id).text?.toString()?.trim()?.toLongOrNull()
+                        if (toman == null || toman <= 0) {
+                            toast(R.string.license_prices_fail)
+                            return@setOnClickListener
+                        }
+                        next.add(LicenseCatalog.Plan(months, toman * 10))
+                    }
+                    next
+                } else null
+
                 val saved = Bot(
                         id = if (lockedShop) LicenseShop.ID else (existing?.id ?: Bot.newId()),
                         name = name,
@@ -443,6 +473,12 @@ class BotsActivity : BaseActivity() {
                         amountMode = amountMode
                     )
                 Store.upsertBot(this, saved)
+                if (pricePlans != null) {
+                    thread {
+                        val okPrices = LicenseTrade.publishPrices(pricePlans)
+                        runOnUiThread { toast(if (okPrices) R.string.license_prices_ok else R.string.license_prices_fail) }
+                    }
+                }
                 if (lockedShop) {
                     val card = Store.cards(this).firstOrNull { it.id in selected }
                     if (card != null) {

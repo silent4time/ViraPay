@@ -24,11 +24,24 @@ class AboutActivity : BaseActivity() {
         setContentView(R.layout.activity_about)
         setupTopBar(R.string.about_title)
 
-        findViewById<TextView>(R.id.tvVersion).text = getString(R.string.about_version, versionName())
+        val pro = BuildConfig.IS_PRO
+        findViewById<TextView>(R.id.tvAppName).setText(if (pro) R.string.app_name_pro else R.string.app_name)
+        findViewById<TextView>(R.id.tvVersion).text = getString(
+            if (pro) R.string.about_version_pro else R.string.about_version,
+            "\u200E" + versionName()
+        )
         findViewById<TextView>(R.id.tvBuilder).text = AppConfig.BUILDER_NAME
+        findViewById<android.view.View>(R.id.tvProBadge).visibility =
+            if (pro) android.view.View.VISIBLE else android.view.View.GONE
 
         findViewById<MaterialButton>(R.id.btnReport).setOnClickListener { showReportDialog() }
-        findViewById<MaterialButton>(R.id.btnMessage).setOnClickListener { showMessageDialog() }
+        val btnMessage = findViewById<MaterialButton>(R.id.btnMessage)
+        if (pro) {
+            btnMessage.setText(R.string.support_inbox)
+            btnMessage.setOnClickListener { startActivity(Intent(this, InboxActivity::class.java)) }
+        } else {
+            btnMessage.setOnClickListener { showMessageDialog() }
+        }
 
         tvUpdateStatus = findViewById(R.id.tvUpdateStatus)
         tvChangelog = findViewById(R.id.tvChangelog)
@@ -118,9 +131,9 @@ class AboutActivity : BaseActivity() {
                 }
                 btnUpdate.visibility = android.view.View.VISIBLE
             }
-            r.status == Updater.Status.OK -> tvUpdateStatus.text = getString(R.string.update_latest, current)
+            r.status == Updater.Status.OK || r.status == Updater.Status.NO_RELEASE ->
+                tvUpdateStatus.text = getString(R.string.update_latest, "\u200E$current")
             r.status == Updater.Status.NOT_ACCESSIBLE -> tvUpdateStatus.setText(R.string.update_not_accessible)
-            r.status == Updater.Status.NO_RELEASE -> tvUpdateStatus.setText(R.string.update_no_release)
             r.status == Updater.Status.LICENSE_REQUIRED -> {
                 tvUpdateStatus.setText(R.string.update_license_required)
                 btnActivateLicense.visibility = android.view.View.VISIBLE

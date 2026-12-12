@@ -170,6 +170,14 @@ class LicenseTradeTests(unittest.TestCase):
         self.assertEqual(self.c.post("/support/message", json=dict(body, text="ششم")).status_code, 429)
         huge = dict(body, text="بزرگ", file_b64=base64.b64encode(b"x" * (2 * 1024 * 1024 + 1)).decode())
         self.assertEqual(self.c.post("/support/message", json=huge).status_code, 400)
+        reply = self.c.post("/support/reply", json={"ticket": stored, "text": "رسید دیده شد"},
+                            headers={"Authorization": "Bearer " + SHOP})
+        self.assertEqual(reply.status_code, 200)
+        cast = self.c.post("/support/broadcast", json={"text": "اطلاع همگانی"},
+                           headers={"Authorization": "Bearer " + SHOP})
+        self.assertEqual(cast.status_code, 200)
+        notes = self.c.get("/support/inbox", headers={"Authorization": "Bearer " + SHOP}).get_json()["replies"]
+        self.assertEqual({n["ticket"] for n in notes}, {stored, "*"})
 
     def test_renewal_adds_months_to_the_current_expiry(self):
         self.desk()

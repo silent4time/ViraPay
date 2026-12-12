@@ -82,13 +82,16 @@ object LicenseTrade {
     }
 
     data class Mail(val ticket: String, val text: String, val note: String, val filename: String, val at: Long)
+    data class Note(val ticket: String, val text: String)
+    data class Inbox(val messages: List<Mail>, val replies: List<Note>)
 
-    fun inbox(): List<Mail>? {
+    fun inbox(): Inbox? {
         val token = BuildConfig.LICENSE_SHOP_TOKEN.trim()
         if (token.isEmpty()) return null
         val (code, text) = get("/support/inbox", token)
         if (code != 200 || text.isNullOrBlank()) return null
-        val arr = JSONObject(text).optJSONArray("messages") ?: return emptyList()
+        val root = JSONObject(text)
+        val arr = root.optJSONArray("messages") ?: return Inbox(emptyList(), emptyList())
         val out = ArrayList<Mail>()
         for (i in 0 until arr.length()) {
             val row = arr.optJSONObject(i) ?: continue
@@ -100,7 +103,29 @@ object LicenseTrade {
                 row.optLong("created_at"),
             ))
         }
-        return out
+        val notes = ArrayList<Note>()
+        val replies = root.optJSONArray("replies")
+        if (replies != null) {
+            for (i in 0 until replies.length()) {
+                val row = replies.optJSONObject(i) ?: continue
+                notes.add(Note(row.optString("ticket"), row.optString("text")))
+            }
+        }
+        return Inbox(out, notes)
+    }
+
+    fun reply(ticket: String, text: String): Boolean {
+        val token = BuildConfig.LICENSE_SHOP_TOKEN.trim()
+        if (token.isEmpty()) return false
+        val body = JSONObject().put("ticket", ticket).put("text", text).toString()
+        return post("/support/reply", body, token).first == 200
+    }
+
+    fun broadcast(text: String): Boolean {
+        val token = BuildConfig.LICENSE_SHOP_TOKEN.trim()
+        if (token.isEmpty()) return false
+        val body = JSONObject().put("text", text).toString()
+        return post("/support/broadcast", body, token).first == 200
     }
 
     private fun post(path: String, json: String, bearer: String?): Pair<Int, String?> {

@@ -203,6 +203,9 @@ def create_app(db_path=DB_PATH, private_key=None, admin_token=None, github=None,
             id INTEGER PRIMARY KEY AUTOINCREMENT, ticket TEXT UNIQUE, device TEXT NOT NULL,
             body TEXT NOT NULL, logs TEXT, license_note TEXT, filename TEXT, mime TEXT,
             file BLOB, created_at INTEGER NOT NULL, delivered INTEGER DEFAULT 0)""")
+        con.execute("""CREATE TABLE IF NOT EXISTS support_replies(
+            id INTEGER PRIMARY KEY AUTOINCREMENT, ticket TEXT NOT NULL,
+            body TEXT NOT NULL, created_at INTEGER NOT NULL)""")
         return con
 
     def limited():
@@ -850,13 +853,53 @@ def create_app(db_path=DB_PATH, private_key=None, admin_token=None, github=None,
             "SELECT id, ticket, device, body, logs, license_note, filename, created_at, delivered, "
             "CASE WHEN file IS NULL THEN 0 ELSE 1 END AS has_file FROM support_messages ORDER BY id DESC LIMIT 30"
         ).fetchall()
+        replies = con.execute(
+            "SELECT ticket, body, created_at FROM support_replies ORDER BY id DESC LIMIT 50"
+        ).fetchall()
         return jsonify(ok=True, messages=[
             {"id": int(r["id"]), "ticket": r["ticket"], "device": r["device"][:8],
              "text": r["body"], "logs": r["logs"] or "", "license_note": r["license_note"] or "",
              "filename": r["filename"] or "", "has_file": bool(r["has_file"]),
              "created_at": int(r["created_at"]), "delivered": int(r["delivered"] or 0)}
             for r in rows
+        ], replies=[
+            {"ticket": r["ticket"], "text": r["body"], "created_at": int(r["created_at"])}
+            for r in replies
         ])
+
+    @app.post("/support/reply")
+    def support_reply():
+        if not shop_bearer_ok():
+            return jsonify(ok=False, error="forbidden"), 403
+        d = request.get_json(silent=True) or {}
+        ticket = str(d.get("ticket") or "")
+        text = mask_support(str(d.get("text") or "").strip())
+        if not re.fullmatch(r"VP-\d+", ticket) or not text or len(text) > 2000:
+            return jsonify(ok=False, error="bad_request"), 400
+        con = db()
+        row = con.execute("SELECT id FROM support_messages WHERE ticket=?", (ticket,)).fetchone()
+        if row is None:
+            return jsonify(ok=False, error="not_found"), 404
+        con.execute(
+            "INSERT INTO support_replies(ticket, body, created_at) VALUES(?, ?, ?)",
+            (ticket, text, int(time.time())))
+        con.commit()
+        return jsonify(ok=True)
+
+    @app.post("/support/broadcast")
+    def support_broadcast():
+        if not shop_bearer_ok():
+            return jsonify(ok=False, error="forbidden"), 403
+        d = request.get_json(silent=True) or {}
+        text = mask_support(str(d.get("text") or "").strip())
+        if not text or len(text) > 2000:
+            return jsonify(ok=False, error="bad_request"), 400
+        con = db()
+        con.execute(
+            "INSERT INTO support_replies(ticket, body, created_at) VALUES('*', ?, ?)",
+            (text, int(time.time())))
+        con.commit()
+        return jsonify(ok=True)
 
     @app.post("/support/ack")
     def support_ack():

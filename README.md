@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <img alt="Version" src="https://img.shields.io/badge/version-2.5.0--beta2-2563EB">
+  <img alt="Version" src="https://img.shields.io/badge/version-2.5.0--beta3-2563EB">
   <img alt="Android" src="https://img.shields.io/badge/Android-7%2B-3DDC84">
   <img alt="Kotlin" src="https://img.shields.io/badge/Kotlin-1.9-7F52FF">
 </p>
@@ -98,6 +98,11 @@
 ---
 
 ## تغییرات
+
+### 2.5.0-beta3 (۱۳ دسامبر ۲۰۲۶)
+
+- دربارهٔ ویراپی پرو نام و نشان پرو دارد.
+- قیمت مدت‌ها در فروشگاه لایسنس است. صندوق پیام‌ها، با پاسخ و پیام همگانی، در صفحهٔ درباره است.
 
 ### 2.5.0-beta2 (۱۳ دسامبر ۲۰۲۶)
 

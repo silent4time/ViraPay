@@ -4,7 +4,6 @@ import android.content.Intent
 import android.os.Bundle
 import android.view.View
 import android.widget.ArrayAdapter
-import android.widget.EditText
 import android.widget.Spinner
 import android.widget.TextView
 import com.google.android.material.button.MaterialButton
@@ -91,7 +90,6 @@ class LicenseActivity : BaseActivity() {
                 if (!isFinishing) {
                     plans = remote
                     bindPlanLabels()
-                    if (BuildConfig.IS_PRO) fillPriceFields(remote)
                 }
             }
         }
@@ -104,48 +102,7 @@ class LicenseActivity : BaseActivity() {
     }
 
     private fun setupPrices() {
-        val panel = findViewById<View>(R.id.panelPrices)
-        if (!BuildConfig.IS_PRO) {
-            panel.visibility = View.GONE
-            return
-        }
-        panel.visibility = View.VISIBLE
-        fillPriceFields(LicenseCatalog.PLANS)
-        findViewById<View>(R.id.btnSavePrices).setOnClickListener { savePrices() }
-        findViewById<View>(R.id.btnInbox).setOnClickListener {
-            startActivity(Intent(this, InboxActivity::class.java))
-        }
-    }
-
-    private fun priceField(id: Int): EditText = findViewById(id)
-
-    private fun fillPriceFields(list: List<LicenseCatalog.Plan>) {
-        fun put(months: Int, id: Int) {
-            val plan = list.firstOrNull { it.months == months } ?: return
-            priceField(id).setText((plan.rial / 10).toString())
-        }
-        put(1, R.id.etPrice1)
-        put(3, R.id.etPrice3)
-        put(6, R.id.etPrice6)
-        put(12, R.id.etPrice12)
-    }
-
-    private fun savePrices() {
-        fun toman(id: Int): Long? = priceField(id).text?.toString()?.trim()?.toLongOrNull()?.takeIf { it > 0 }
-        val months = listOf(1 to R.id.etPrice1, 3 to R.id.etPrice3, 6 to R.id.etPrice6, 12 to R.id.etPrice12)
-        val next = ArrayList<LicenseCatalog.Plan>()
-        for ((m, id) in months) {
-            val t = toman(id)
-            if (t == null) {
-                toast(R.string.license_prices_fail)
-                return
-            }
-            next.add(LicenseCatalog.Plan(m, t * 10))
-        }
-        thread {
-            val ok = LicenseTrade.publishPrices(next)
-            runOnUiThread { toast(if (ok) R.string.license_prices_ok else R.string.license_prices_fail) }
-        }
+        findViewById<View>(R.id.panelPrices).visibility = View.GONE
     }
 
     override fun onDestroy() {
