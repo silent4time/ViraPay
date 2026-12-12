@@ -5,10 +5,16 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.OpenableColumns
+import android.util.Base64
+import android.widget.CheckBox
 import android.widget.TextView
+import androidx.activity.result.contract.ActivityResultContracts
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.textfield.TextInputEditText
+import org.json.JSONObject
+import kotlin.concurrent.thread
 
 /** About: builder, bug report, message to the builder. No extra permissions are needed. */
 class AboutActivity : BaseActivity() {
@@ -23,7 +29,6 @@ class AboutActivity : BaseActivity() {
 
         findViewById<MaterialButton>(R.id.btnReport).setOnClickListener { showReportDialog() }
         findViewById<MaterialButton>(R.id.btnMessage).setOnClickListener { showMessageDialog() }
-        findViewById<MaterialButton>(R.id.btnGithub).setOnClickListener { open(AppConfig.GITHUB_URL) }
 
         tvUpdateStatus = findViewById(R.id.tvUpdateStatus)
         tvChangelog = findViewById(R.id.tvChangelog)
@@ -36,6 +41,28 @@ class AboutActivity : BaseActivity() {
             startActivity(Intent(this, LicenseActivity::class.java))
         }
         runCheck(force = false)
+        if (intent.getBooleanExtra(EXTRA_SUPPORT, false)) showMessageDialog()
+    }
+
+    private var fileLabel: TextView? = null
+    private var attachedName: String? = null
+    private var attachedBytes: ByteArray? = null
+    private val pickFile = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri == null) return@registerForActivityResult
+        thread {
+            val name = fileName(uri)
+            val bytes = runCatching { contentResolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull()
+            runOnUiThread {
+                if (bytes == null) return@runOnUiThread
+                if (bytes.size > MAX_FILE) {
+                    toast(R.string.support_file_big)
+                    return@runOnUiThread
+                }
+                attachedName = name
+                attachedBytes = bytes
+                fileLabel?.text = name
+            }
+        }
     }
 
     private lateinit var tvUpdateStatus: TextView
@@ -186,8 +213,13 @@ class AboutActivity : BaseActivity() {
     }
 
     private fun showMessageDialog() {
+        attachedName = null
+        attachedBytes = null
         val view = layoutInflater.inflate(R.layout.dialog_message, null)
         val et = view.findViewById<TextInputEditText>(R.id.etMessage)
+        val attach = view.findViewById<CheckBox>(R.id.chkAttach)
+        fileLabel = view.findViewById(R.id.tvFileName)
+        view.findViewById<android.view.View>(R.id.btnAttachFile).setOnClickListener { pickFile.launch("*/*") }
         val dialog = MaterialAlertDialogBuilder(this)
             .setTitle(R.string.message_builder)
             .setView(view)
@@ -195,18 +227,64 @@ class AboutActivity : BaseActivity() {
             .setNeutralButton(R.string.open_telegram) { _, _ -> open("https://t.me/" + AppConfig.CONTACT_TELEGRAM) }
             .setNegativeButton(R.string.cancel, null)
             .create()
+        view.findViewById<android.view.View>(R.id.btnShareFallback).setOnClickListener {
+            val text = et.text?.toString().orEmpty().trim()
+            if (text.isEmpty()) toast(R.string.message_empty)
+            else share(getString(R.string.message_builder), text + "\n\n— " + deviceInfo())
+        }
         dialog.setOnShowListener {
             dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                val text = et.text?.toString().orEmpty().trim()
+                val text = SupportMask.clean(et.text?.toString().orEmpty().trim()).take(2000)
                 if (text.isEmpty()) {
                     toast(R.string.message_empty)
-                } else {
-                    share(getString(R.string.message_builder), text + "\n\n— " + deviceInfo())
-                    dialog.dismiss()
+                    return@setOnClickListener
+                }
+                val body = JSONObject()
+                    .put("device", LicenseManager.deviceHash(this))
+                    .put("text", text)
+                    .put("license_note", licenseNote() + " · " + LicenseManager.deviceHash(this).take(8))
+                if (attach.isChecked) {
+                    body.put("version", versionName())
+                    body.put("model", Build.MANUFACTURER + " " + Build.MODEL)
+                    body.put("logs", SupportMask.clean(LogBus.snapshot().takeLast(4000)).take(2000))
+                }
+                val bytes = attachedBytes
+                if (bytes != null) {
+                    body.put("filename", attachedName ?: "file")
+                    body.put("file_b64", Base64.encodeToString(bytes, Base64.NO_WRAP))
+                }
+                dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE).isEnabled = false
+                thread {
+                    val (ticket, err) = LicenseTrade.sendSupport(body)
+                    runOnUiThread {
+                        if (isFinishing) return@runOnUiThread
+                        if (ticket != null) {
+                            toast(getString(R.string.support_sent, ticket))
+                            dialog.dismiss()
+                        } else {
+                            dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE).isEnabled = true
+                            toast(if (err == "limited") R.string.support_limit else R.string.support_fail)
+                        }
+                    }
                 }
             }
         }
+        dialog.setOnDismissListener { fileLabel = null }
         showWithFont(dialog)
+    }
+
+    private fun licenseNote(): String =
+        if (LicenseManager.isLicensed(this)) "لایسنس: فعال" else "لایسنس: رایگان"
+
+    private fun fileName(uri: Uri): String {
+        val cursor = contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+        cursor?.use {
+            if (it.moveToFirst()) {
+                val name = it.getString(0)
+                if (!name.isNullOrBlank()) return name.take(80)
+            }
+        }
+        return "file"
     }
 
     private fun share(subject: String, body: String) {
@@ -228,5 +306,10 @@ class AboutActivity : BaseActivity() {
         } catch (e: ActivityNotFoundException) {
             toast(R.string.no_app_found)
         }
+    }
+
+    companion object {
+        const val EXTRA_SUPPORT = "support"
+        private const val MAX_FILE = 2 * 1024 * 1024
     }
 }

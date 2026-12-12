@@ -64,8 +64,9 @@ object Store {
         saveBots(ctx, list)
     }
 
-    /** Cards stay; only this shop and its links go away. */
+    /** Cards stay; only this shop and its links go away. The Pro license shop cannot be removed. */
     fun deleteBot(ctx: Context, botId: String) {
+        if (botId == LicenseShop.ID) return
         saveBots(ctx, bots(ctx).filter { it.id != botId })
     }
 
@@ -115,6 +116,8 @@ object Store {
                     .put("api_token", bot.apiToken)
                     .put("sms_sender", bot.smsSender)
                     .put("sms_sample", bot.smsSample)
+                    .put("backup_telegram", bot.backupTelegram)
+                    .put("backup_bale", bot.backupBale)
                     .put("cards", cardsArr)
                     .also { o -> bot.dest?.let { o.put("dest", it.toJson()) } }
             )

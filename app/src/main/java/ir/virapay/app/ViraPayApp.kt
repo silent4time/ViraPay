@@ -4,6 +4,11 @@ import android.app.Application
 import android.content.Context
 
 class ViraPayApp : Application() {
+    override fun onCreate() {
+        super.onCreate()
+        LicenseShop.ensure(this)
+    }
+
     override fun attachBaseContext(base: Context) {
         super.attachBaseContext(AppLocale.wrap(base))
     }

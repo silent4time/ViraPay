@@ -30,4 +30,47 @@
                 android:textAlignment="viewStart" />
         </com.google.android.material.textfield.TextInputLayout>
 
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="@string/support_disclosure"
+            android:textColor="@color/vp_text_secondary"
+            android:textDirection="rtl"
+            android:textSize="12sp" />
+
+        <CheckBox
+            android:id="@+id/chkAttach"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:checked="true"
+            android:text="@string/support_attach"
+            android:textDirection="rtl" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnAttachFile"
+            style="@style/Widget.Material3.Button.OutlinedButton"
+            android:layout_width="match_parent"
+            android:layout_height="44dp"
+            android:text="@string/support_file"
+            app:cornerRadius="12dp" />
+
+        <TextView
+            android:id="@+id/tvFileName"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:textDirection="rtl"
+            android:textSize="12sp" />
+
+        <TextView
+            android:id="@+id/btnShareFallback"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:paddingTop="8dp"
+            android:paddingBottom="4dp"
+            android:text="@string/support_share"
+            android:textColor="@color/vp_gold"
+            android:textDirection="rtl"
+            android:textSize="14sp" />
+
 </LinearLayout>

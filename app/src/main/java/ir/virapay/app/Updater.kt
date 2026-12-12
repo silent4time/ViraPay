@@ -53,7 +53,7 @@ object Updater {
     private const val FAIL_TTL = 3600_000L
     private const val CHANNEL_ID = "virapay_updates"
     private const val NOTIF_ID = 4107
-    private val APK_RE = Regex("^ViraPay-.+\\.apk$")
+    private val APK_RE = if (BuildConfig.IS_PRO) Regex("^ViraPayPro-.+\\.apk$") else Regex("^ViraPay-.+\\.apk$")
 
     private val base: String get() = AppConfig.LICENSE_SERVER_URL.trimEnd('/')
 
@@ -101,8 +101,10 @@ object Updater {
     /** Blocking. Uses the cache unless [force]. Call off the main thread. */
     fun check(ctx: Context, force: Boolean = false): Result {
         purgeLegacy(ctx)
-        // No license on this phone: say so clearly, without a network round-trip.
-        if (LicenseManager.storedToken(ctx).isNullOrBlank()) return Result(Status.LICENSE_REQUIRED, null)
+        val pro = BuildConfig.IS_PRO
+        // A customer build needs a license. Pro authenticates with the shop token and may see betas.
+        if (!pro && LicenseManager.storedToken(ctx).isNullOrBlank()) return Result(Status.LICENSE_REQUIRED, null)
+        if (pro && BuildConfig.LICENSE_SHOP_TOKEN.isBlank()) return Result(Status.NOT_CONFIGURED, null)
         val p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val now = System.currentTimeMillis()
         if (!force && now < p.getLong("expires", 0)) {
@@ -124,6 +126,10 @@ object Updater {
             c.setRequestProperty("X-Device", LicenseManager.deviceHash(ctx))
             c.setRequestProperty("X-License", LicenseManager.storedToken(ctx) ?: "")
             c.setRequestProperty("X-App-Version", BuildConfig.VERSION_NAME)
+            c.setRequestProperty("X-Update-Channel", BuildConfig.UPDATE_CHANNEL)
+            if (BuildConfig.IS_PRO) {
+                c.setRequestProperty("Authorization", "Bearer " + BuildConfig.LICENSE_SHOP_TOKEN.trim())
+            }
             val code = c.responseCode
             if (code == 200) {
                 json = c.inputStream.bufferedReader().use { it.readText() }

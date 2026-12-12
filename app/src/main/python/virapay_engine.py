@@ -1058,9 +1058,11 @@ def start_gateway_loop(activity, work_dir, config_json):
     One delivery path for every shop: a site (vitrin, ViraCard) and a bot (kiosk, virabot)
     both get the same signed HTTPS webhook — `ping` and `payment` on the shop's /hook URL,
     and `inquiry` (/inquiry) when one card is linked to several shops.
-    No Telegram or Bale session is opened or needed.
+    The license shop is the only one that also talks to its backup Telegram/Bale bot,
+    and only when two buyers are waiting on the same amount.
     """
     global _gw_loop, _stop_requested, _wake_event
+    import license_manager as lm
     _stop_requested = False
     cfg = json.loads(config_json)
     vp1_per_day = int(cfg.get("vp1_per_day") or dr.VP1_MAX_PER_DAY)
@@ -1139,10 +1141,16 @@ def start_gateway_loop(activity, work_dir, config_json):
             "kind": kind,
             "api_url": api_url,
             "api_token": api_token,
+            "backup_telegram": (b.get("backup_telegram") or "").strip(),
+            "backup_bale": (b.get("backup_bale") or "").strip(),
             "dest": dest,
         })
 
     shops_by_id = {s["id"]: s for s in shops}
+    license_desk = lm.ManagerDesk(work_dir, activity.appendLog)
+    for _shop in shops:
+        if _shop.get("id") == lm.LICENSE_SHOP_ID:
+            license_desk.attach(_shop.get("api_url") or "", _shop.get("api_token") or "")
     links = {}
     sender_cards = {}
     for s in shops:
@@ -1305,6 +1313,18 @@ def start_gateway_loop(activity, work_dir, config_json):
             else:
                 _log_delivered(shop, st, rial)
             _stat(shop, st if action == "done" else ST_FAILED, rial, sms_id, stat_card, sender_name, detail)
+            if action == "done" and shop.get("id") == lm.LICENSE_SHOP_ID and st == ST_REVIEW and isinstance(resp, dict):
+                orders = resp.get("orders")
+                if isinstance(orders, list) and len(orders) > 1:
+                    license_desk.note_review(
+                        lm.settle_url(shop.get("api_url") or ""),
+                        shop.get("api_token") or "",
+                        {"telegram": shop.get("backup_telegram") or "", "bale": shop.get("backup_bale") or ""},
+                        int(rial or 0),
+                        int(dep.get("occurred_at") or dep.get("ts") or 0) or int(time.time()),
+                        sms_id,
+                        orders,
+                    )
             return True
         vitrin_tries[tkey] = n
         row = vitrin_pending.setdefault(tkey, {
@@ -1623,6 +1643,23 @@ def start_gateway_loop(activity, work_dir, config_json):
             asyncio.create_task(_webhook_sms()),
             asyncio.create_task(_api_watch()),
         ]
+        manager_bots = {}
+        for shop in shops:
+            if shop.get("id") != lm.LICENSE_SHOP_ID:
+                continue
+            if shop.get("backup_telegram"):
+                manager_bots["telegram"] = shop["backup_telegram"]
+            if shop.get("backup_bale"):
+                manager_bots["bale"] = shop["backup_bale"]
+        if manager_bots:
+            async def _license_manager():
+                while not _stop_requested:
+                    try:
+                        await asyncio.to_thread(license_desk.poll, manager_bots)
+                    except Exception as exc:
+                        activity.appendLog("⚠️ ربات مدیر لایسنس: %s" % exc)
+                    await wait_for_work(3)
+            tasks.append(asyncio.create_task(_license_manager()))
         if any(_uses_pipeline(s) for s in shops):
             tasks.append(asyncio.create_task(_deposit_pipeline()))
         activity.appendLog("🟢 ویراپی فعال شد: %s" % "، ".join(s["label"] for s in shops))

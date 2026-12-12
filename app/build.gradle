@@ -7,7 +7,9 @@ plugins {
 def escapeJavaString = { v -> v.toString().replace('\\', '\\\\').replace('"', '\\"').replace('\n', '').replace('\r', '') }
 ext.virapayLicenseServerUrlField = '"' + escapeJavaString(project.findProperty('VIRAPAY_LICENSE_SERVER_URL') ?: 'https://virapay.silentping.site') + '"'
 ext.virapayLicensePublicKeyField = '"' + escapeJavaString(project.findProperty('VIRAPAY_LICENSE_PUBLIC_KEY') ?: 'REPLACE_WITH_BASE64_X509_PUBLIC_KEY') + '"'
-
+// Pro is a separate build for the publisher: -PVIRAPAY_EDITION=pro
+// It keeps the same applicationId so an update still installs over the same app.
+def virapayPro = (project.findProperty('VIRAPAY_EDITION') ?: 'standard').toString() == 'pro'
 
 def virapayLocalProps = new Properties()
 def virapayLocalPropsFile = rootProject.file("local.properties")
@@ -28,6 +30,7 @@ def virapayStorePassword = virapaySecret("VIRAPAY_STORE_PASSWORD")
 def virapayKeyPassword = virapaySecret("VIRAPAY_KEY_PASSWORD")
 def virapayKeyAlias = virapaySecret("VIRAPAY_KEY_ALIAS") ?: "virapay"
 def virapayCanSign = virapayKeystore.exists() && virapayStorePassword && virapayKeyPassword
+def shopToken = virapayPro ? virapaySecret("VIRAPAY_LICENSE_SHOP_TOKEN") : ""
 
 android {
     namespace 'ir.virapay.app'
@@ -37,11 +40,16 @@ android {
         applicationId "ir.virapay.app"
         minSdk 24
         targetSdk 34
-        versionCode 52
-        versionName "2.4.1-beta2"
+        versionCode 53
+        versionName "2.5.0-beta1"
 
         buildConfigField "String", "LICENSE_SERVER_URL", project.ext.virapayLicenseServerUrlField
         buildConfigField "String", "LICENSE_PUBLIC_KEY", project.ext.virapayLicensePublicKeyField
+        buildConfigField "boolean", "IS_PRO", virapayPro ? "true" : "false"
+        buildConfigField "String", "UPDATE_CHANNEL", virapayPro ? "\"beta\"" : "\"stable\""
+        buildConfigField "String", "LICENSE_SHOP_TOKEN", '"' + escapeJavaString(shopToken) + '"'
+
+        manifestPlaceholders = [appLabel: virapayPro ? "ویراپی پرو" : "ویراپِی"]
 
         ndk {
             abiFilters "arm64-v8a", "armeabi-v7a"
@@ -107,7 +115,6 @@ gradle.taskGraph.whenReady { graph ->
         throw new GradleException("امضای انتشار ممکن نیست. فایل app/keystore/virapay.jks و رمزهای VIRAPAY_STORE_PASSWORD و VIRAPAY_KEY_PASSWORD لازم است. روی همین دستگاه در local.properties، و روی گیت‌هاب در Actions Secrets.")
     }
 }
-
 
 dependencies {
     implementation 'androidx.core:core-ktx:1.12.0'

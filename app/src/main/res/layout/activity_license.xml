@@ -57,6 +57,16 @@
                 android:textSize="12sp" />
 
             <TextView
+                android:id="@+id/tvFullFeatures"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="10dp"
+                android:text="@string/license_full_features"
+                android:textColor="@color/vp_text"
+                android:textDirection="rtl"
+                android:textSize="13sp" />
+
+            <TextView
                 android:id="@+id/tvLicActive"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -79,6 +89,188 @@
                 android:textDirection="rtl"
                 android:textSize="13sp"
                 android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tvRemain"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:textAlignment="viewStart"
+                android:textColor="@color/vp_text"
+                android:textDirection="rtl"
+                android:textSize="14sp"
+                android:visibility="gone" />
+
+            <TextView
+                android:id="@+id/btnGetFull"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:paddingTop="6dp"
+                android:paddingBottom="6dp"
+                android:text="@string/license_get_full"
+                android:textAlignment="viewStart"
+                android:textColor="@color/vp_gold"
+                android:textDirection="rtl"
+                android:textSize="14sp"
+                android:visibility="gone" />
+
+            <LinearLayout
+                android:id="@+id/panelBuy"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:visibility="gone">
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:text="@string/license_pick_plan"
+                    android:textColor="@color/vp_text_secondary"
+                    android:textDirection="rtl"
+                    android:textSize="12sp" />
+
+                <Spinner
+                    android:id="@+id/spPlan"
+                    android:layout_width="match_parent"
+                    android:layout_height="48dp"
+                    android:layout_marginTop="4dp" />
+
+                <TextView
+                    android:id="@+id/tvPrice"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:textColor="@color/vp_text"
+                    android:textDirection="rtl"
+                    android:textSize="15sp"
+                    android:textStyle="bold" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnBuy"
+                    style="@style/Widget.Material3.Button"
+                    android:layout_width="match_parent"
+                    android:layout_height="52dp"
+                    android:layout_marginTop="8dp"
+                    android:text="@string/license_buy"
+                    app:cornerRadius="14dp" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/panelPay"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:visibility="gone">
+
+                <TextView
+                    android:id="@+id/tvPayCard"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:textColor="@color/vp_text"
+                    android:textDirection="rtl"
+                    android:textIsSelectable="true"
+                    android:textSize="15sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tvPayAmount"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:textColor="@color/vp_text"
+                    android:textDirection="rtl"
+                    android:textSize="14sp" />
+
+                <TextView
+                    android:id="@+id/tvPayWait"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:text="@string/license_waiting"
+                    android:textColor="@color/vp_text_secondary"
+                    android:textDirection="rtl"
+                    android:textSize="13sp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnSendReceipt"
+                    style="@style/Widget.Material3.Button.TonalButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="48dp"
+                    android:layout_marginTop="8dp"
+                    android:text="@string/license_send_receipt"
+                    android:visibility="gone"
+                    app:cornerRadius="14dp" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/panelPrices"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:visibility="gone">
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:text="@string/license_prices_title"
+                    android:textColor="@color/vp_text_secondary"
+                    android:textDirection="rtl"
+                    android:textSize="12sp" />
+
+                <EditText
+                    android:id="@+id/etPrice1"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:hint="@string/license_price_1"
+                    android:inputType="number"
+                    android:textDirection="ltr" />
+
+                <EditText
+                    android:id="@+id/etPrice3"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:hint="@string/license_price_3"
+                    android:inputType="number"
+                    android:textDirection="ltr" />
+
+                <EditText
+                    android:id="@+id/etPrice6"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:hint="@string/license_price_6"
+                    android:inputType="number"
+                    android:textDirection="ltr" />
+
+                <EditText
+                    android:id="@+id/etPrice12"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:hint="@string/license_price_12"
+                    android:inputType="number"
+                    android:textDirection="ltr" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnSavePrices"
+                    style="@style/Widget.Material3.Button"
+                    android:layout_width="match_parent"
+                    android:layout_height="48dp"
+                    android:layout_marginTop="8dp"
+                    android:text="@string/license_prices_save"
+                    app:cornerRadius="14dp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnInbox"
+                    style="@style/Widget.Material3.Button.TonalButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="48dp"
+                    android:layout_marginTop="8dp"
+                    android:text="@string/support_inbox"
+                    app:cornerRadius="14dp" />
+            </LinearLayout>
 
             <TextView
                 android:id="@+id/tvDevice"

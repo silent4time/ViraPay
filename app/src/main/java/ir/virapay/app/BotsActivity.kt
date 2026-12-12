@@ -61,7 +61,10 @@ class BotsActivity : BaseActivity() {
         llList = findViewById(R.id.llList)
         tvEmpty = findViewById(R.id.tvEmpty)
 
-        findViewById<View>(R.id.btnAdd).setOnClickListener { showBotDialog(null) }
+        findViewById<View>(R.id.btnAdd).setOnClickListener {
+            if (Store.bots(this).size >= LicenseManager.maxBots(this)) toast(R.string.limit_bots)
+            else showBotDialog(null)
+        }
 
         Fonts.apply(findViewById(android.R.id.content))
         render()
@@ -116,7 +119,9 @@ class BotsActivity : BaseActivity() {
             }
 
             v.findViewById<View>(R.id.btnEdit).setOnClickListener { showBotDialog(bot) }
-            v.findViewById<View>(R.id.btnDelete).setOnClickListener { confirmDelete(bot) }
+            val btnDelete = v.findViewById<View>(R.id.btnDelete)
+            if (LicenseShop.isLicenseShop(bot)) btnDelete.visibility = View.GONE
+            else btnDelete.setOnClickListener { confirmDelete(bot) }
             llList.addView(v)
         }
         Fonts.apply(llList)
@@ -206,6 +211,15 @@ class BotsActivity : BaseActivity() {
             etBackupBale.setText(existing.backupBale)
             etShopTg.setText(existing.telegramUser)
             etShopBale.setText(existing.baleUser)
+        }
+        val lockedShop = LicenseShop.isLicenseShop(existing)
+        if (lockedShop) {
+            etName.isEnabled = false
+            etApiUrl.isEnabled = false
+            etApiToken.isEnabled = false
+            actKind.isEnabled = false
+            view.findViewById<View>(R.id.btnScanWebhookQr).visibility = View.GONE
+            tilName.helperText = getString(R.string.license_shop_locked)
         }
 
         val boxCards = view.findViewById<LinearLayout>(R.id.boxShopCards)
@@ -325,12 +339,12 @@ class BotsActivity : BaseActivity() {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 listOf(tilName, tilApiUrl, tilApiToken, tilShopTg, tilShopBale, tilBackupTg, tilBackupBale).forEach { it.error = null }
 
-                val name = etName.text?.toString().orEmpty().trim()
-                val apiUrl = etApiUrl.text?.toString().orEmpty().trim()
-                val apiToken = etApiToken.text?.toString().orEmpty().trim()
+                val name = if (lockedShop) LicenseShop.NAME else etName.text?.toString().orEmpty().trim()
+                val apiUrl = if (lockedShop) LicenseShop.hookUrl() else etApiUrl.text?.toString().orEmpty().trim()
+                val apiToken = if (lockedShop) BuildConfig.LICENSE_SHOP_TOKEN.trim() else etApiToken.text?.toString().orEmpty().trim()
                 val smsSender = etSmsSender.text?.toString().orEmpty().trim()
                 val smsSample = etSmsSample.text?.toString().orEmpty().trim()
-                val site = kind == Bot.KIND_SITE
+                val site = !lockedShop && kind == Bot.KIND_SITE
                 val backupTg = Bot.cleanBackupToken(etBackupTg.text?.toString().orEmpty())
                 val backupBale = Bot.cleanBackupToken(etBackupBale.text?.toString().orEmpty())
                 val shopTg = Bot.cleanUser(etShopTg.text?.toString().orEmpty())
@@ -386,10 +400,8 @@ class BotsActivity : BaseActivity() {
 
                 if (!ok) return@setOnClickListener
 
-                Store.upsertBot(
-                    this,
-                    Bot(
-                        id = existing?.id ?: Bot.newId(),
+                val saved = Bot(
+                        id = if (lockedShop) LicenseShop.ID else (existing?.id ?: Bot.newId()),
                         name = name,
                         kind = if (site) Bot.KIND_SITE else Bot.KIND_BOT,
                         apiUrl = apiUrl,
@@ -405,7 +417,15 @@ class BotsActivity : BaseActivity() {
                         backupTelegram = backupTg ?: "",
                         backupBale = backupBale ?: ""
                     )
-                )
+                Store.upsertBot(this, saved)
+                if (lockedShop) {
+                    val card = Store.cards(this).firstOrNull { it.id in selected }
+                    if (card != null) {
+                        thread {
+                            LicenseTrade.publishCard(card.number, card.holder)
+                        }
+                    }
+                }
                 dialog.dismiss()
                 render()
             }

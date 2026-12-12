@@ -3,11 +3,10 @@ package ir.virapay.app
 /** Central place for values you may want to edit before publishing. */
 object AppConfig {
     /**
-     * Feature limits (1 bot / 1 card without a license) are switched OFF.
-     * The activation screen is shown anyway, because in-app updates require a valid license.
-     * Flip this to true when you are ready to enforce the free-tier limits.
+     * Free tier is one shop and one card. A signed license removes the cap.
+     * The Pro build (VIRAPAY_EDITION=pro) is never capped.
      */
-    const val LICENSE_ENABLED = false
+    const val LICENSE_ENABLED = true
 
     /** Unlicensed limits (used only when LICENSE_ENABLED = true). */
     const val FREE_MAX_BOTS = 1
