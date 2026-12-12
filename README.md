@@ -18,7 +18,7 @@
 ## ساخت APK / Build
 
 1. Push به `main` نسخهٔ debug و release امضاشده را به‌صورت Artifact می‌سازد.
-2. انتشار نسخهٔ جدید: ابتدا `versionCode` و `versionName` را در `app/build.gradle` بالا ببرید و متن `release_notes.md` را به‌روز کنید، سپس **Actions → Build APK → Run workflow** با گزینهٔ `release=true` (یا push یک تگ `v*`). فایل `ViraPay-<نسخه>.apk` خودکار در صفحهٔ Releases منتشر می‌شود.
+2. انتشار نسخهٔ جدید: ابتدا `versionCode` و `versionName` را در `app/build.gradle` بالا ببرید. متنی که کاربر در «بررسی به‌روزرسانی» می‌بیند فقط فایل `whats_new.md` است: چند جملهٔ ساده دربارهٔ همین نسخه، بدون تاریخچه و بدون توضیح فنی. تاریخچهٔ نسخه‌ها در `release_notes.md` می‌ماند. سپس **Actions → Build APK → Run workflow** با گزینهٔ `release=true` (یا push یک تگ `v*`). فایل `ViraPay-<نسخه>.apk` خودکار در صفحهٔ Releases منتشر می‌شود.
 3. همهٔ نسخه‌ها با یک کلید ثابت امضا می‌شوند تا روی نسخهٔ قبلی به‌صورت به‌روزرسانی نصب شوند.
 4. فونت وزیرمتن هنگام بیلد خودکار دانلود می‌شود (در صورت نبود اینترنت، فونت سیستم استفاده می‌شود).
 5. تست‌های موتور پیامک: `python3 -m unittest discover -s tests -v`
