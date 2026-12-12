@@ -43,11 +43,30 @@ jobs:
           echo "code=$CODE" >> "$GITHUB_OUTPUT"
           echo "Version $VERSION ($CODE)"
 
+      - name: Prepare signing key
+        env:
+          VIRAPAY_KEYSTORE_BASE64: ${{ secrets.VIRAPAY_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$VIRAPAY_KEYSTORE_BASE64" ]; then
+            echo "Secret VIRAPAY_KEYSTORE_BASE64 is missing."
+            exit 1
+          fi
+          mkdir -p app/keystore
+          printf '%s' "$VIRAPAY_KEYSTORE_BASE64" | base64 -d > app/keystore/virapay.jks
+
       - name: Build debug APK
+        env:
+          VIRAPAY_STORE_PASSWORD: ${{ secrets.VIRAPAY_STORE_PASSWORD }}
+          VIRAPAY_KEY_PASSWORD: ${{ secrets.VIRAPAY_KEY_PASSWORD }}
+          VIRAPAY_KEY_ALIAS: ${{ secrets.VIRAPAY_KEY_ALIAS }}
         run: gradle assembleDebug --no-daemon
 
       - name: Unit tests (if any)
         continue-on-error: true
+        env:
+          VIRAPAY_STORE_PASSWORD: ${{ secrets.VIRAPAY_STORE_PASSWORD }}
+          VIRAPAY_KEY_PASSWORD: ${{ secrets.VIRAPAY_KEY_PASSWORD }}
+          VIRAPAY_KEY_ALIAS: ${{ secrets.VIRAPAY_KEY_ALIAS }}
         run: |
           if gradle tasks --all --no-daemon | grep -q '^testDebugUnitTest'; then
             gradle testDebugUnitTest --no-daemon
@@ -56,6 +75,10 @@ jobs:
           fi
 
       - name: Build signed release APK
+        env:
+          VIRAPAY_STORE_PASSWORD: ${{ secrets.VIRAPAY_STORE_PASSWORD }}
+          VIRAPAY_KEY_PASSWORD: ${{ secrets.VIRAPAY_KEY_PASSWORD }}
+          VIRAPAY_KEY_ALIAS: ${{ secrets.VIRAPAY_KEY_ALIAS }}
         run: gradle assembleRelease --no-daemon
 
       - name: Prepare release APK

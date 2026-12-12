@@ -12,3 +12,7 @@ licenses.db
 *.env
 !*.env.example
 local.properties
+
+# Release signing key. Keep it out of git. Local file or GitHub Actions secret.
+*.jks
+virapay_signing_key.txt

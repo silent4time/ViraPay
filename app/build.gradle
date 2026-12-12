@@ -8,6 +8,27 @@ def escapeJavaString = { v -> v.toString().replace('\\', '\\\\').replace('"', '\
 ext.virapayLicenseServerUrlField = '"' + escapeJavaString(project.findProperty('VIRAPAY_LICENSE_SERVER_URL') ?: 'https://virapay.silentping.site') + '"'
 ext.virapayLicensePublicKeyField = '"' + escapeJavaString(project.findProperty('VIRAPAY_LICENSE_PUBLIC_KEY') ?: 'REPLACE_WITH_BASE64_X509_PUBLIC_KEY') + '"'
 
+
+def virapayLocalProps = new Properties()
+def virapayLocalPropsFile = rootProject.file("local.properties")
+if (virapayLocalPropsFile.exists()) {
+    virapayLocalPropsFile.withInputStream { virapayLocalProps.load(it) }
+}
+def virapaySecret = { String name ->
+    def env = System.getenv(name)
+    if (env != null && !env.isEmpty()) return env
+    def prop = project.findProperty(name)
+    if (prop != null && !prop.toString().isEmpty()) return prop.toString()
+    def local = virapayLocalProps.getProperty(name)
+    if (local != null && !local.isEmpty()) return local
+    return ""
+}
+def virapayKeystore = file("keystore/virapay.jks")
+def virapayStorePassword = virapaySecret("VIRAPAY_STORE_PASSWORD")
+def virapayKeyPassword = virapaySecret("VIRAPAY_KEY_PASSWORD")
+def virapayKeyAlias = virapaySecret("VIRAPAY_KEY_ALIAS") ?: "virapay"
+def virapayCanSign = virapayKeystore.exists() && virapayStorePassword && virapayKeyPassword
+
 android {
     namespace 'ir.virapay.app'
     compileSdk 34
@@ -33,20 +54,24 @@ android {
 
     signingConfigs {
         release {
-            storeFile file("keystore/virapay.jks")
-            storePassword "virapay2026"
-            keyAlias "virapay"
-            keyPassword "virapay2026"
-            // Same permanent key as v1.8 (virapay.jks) with v1, v2, v3 signing enabled:
-            enableV1Signing true
-            enableV2Signing true
-            enableV3Signing true
+            if (virapayCanSign) {
+                storeFile virapayKeystore
+                storePassword virapayStorePassword
+                keyAlias virapayKeyAlias
+                keyPassword virapayKeyPassword
+                // Same permanent key as v1.8. v1, v2 and v3 stay on so older installs still update.
+                enableV1Signing true
+                enableV2Signing true
+                enableV3Signing true
+            }
         }
     }
 
     buildTypes {
         debug {
-            signingConfig signingConfigs.release
+            if (virapayCanSign) {
+                signingConfig signingConfigs.release
+            }
         }
         release {
             debuggable false
@@ -73,6 +98,16 @@ android {
         jvmTarget = '17'
     }
 }
+
+gradle.taskGraph.whenReady { graph ->
+    def needsReleaseSign = graph.allTasks.any { t ->
+        t.name == "assembleRelease" || t.name == "bundleRelease" || t.name == "signRelease" || t.name == "packageRelease"
+    }
+    if (needsReleaseSign && !virapayCanSign) {
+        throw new GradleException("امضای انتشار ممکن نیست. فایل app/keystore/virapay.jks و رمزهای VIRAPAY_STORE_PASSWORD و VIRAPAY_KEY_PASSWORD لازم است. روی همین دستگاه در local.properties، و روی گیت‌هاب در Actions Secrets.")
+    }
+}
+
 
 dependencies {
     implementation 'androidx.core:core-ktx:1.12.0'
