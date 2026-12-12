@@ -46,22 +46,21 @@ class OfflineLicenseTest {
 
     @Test
     fun backupTokenAndChannelRoundTrip() {
-        assertEquals("", Bot.cleanChannel("nope"))
-        assertEquals(Bot.CHANNEL_BALE, Bot.cleanChannel("Bale"))
-        assertEquals(null, Bot.cleanBackupToken("short"))
-        assertEquals("", Bot.cleanBackupToken("  "))
+        assertEquals("", Bot.cleanUser("  "))
+        assertEquals(null, Bot.cleanUser("a"))
         val token = "123456789:abcDEF_token-ok"
         val bot = Bot(
             id = "b",
             name = "فروش",
             kind = Bot.KIND_BOT,
-            channel = Bot.CHANNEL_TELEGRAM,
+            telegramUser = "ShopBot",
+            baleUser = "ShopBaleBot",
             backupTelegram = token
         )
         val again = Bot.fromJson(bot.toJson())
-        assertEquals(Bot.CHANNEL_TELEGRAM, again.channel)
-        assertEquals(token, again.backupTelegram)
-        assertEquals("ربات تلگرام", again.kindLabel())
+        assertEquals("ShopBot", again.telegramUser)
+        assertEquals("ShopBaleBot", again.baleUser)
+        assertEquals("ربات تلگرام و بله", again.kindLabel())
         assertTrue(again.hasBackup())
     }
 

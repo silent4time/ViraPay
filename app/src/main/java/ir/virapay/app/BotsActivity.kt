@@ -32,8 +32,8 @@ import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.textfield.TextInputLayout
 
 /**
- * Manage shops. A shop is a site or a bot (Telegram or Bale). Both are confirmed through the same
- * signed HTTPS webhook. Each shop also stores the backup-bot token(s) its owner registered.
+ * Manage shops. A shop is a site or a bot. A bot may have both a Telegram bot and a Bale bot.
+ * Both shop kinds are confirmed through the same signed HTTPS webhook.
  */
 class BotsActivity : BaseActivity() {
 
@@ -168,37 +168,31 @@ class BotsActivity : BaseActivity() {
         val boxDestSection = view.findViewById<View>(R.id.boxDestSection)
 
         val actKind = view.findViewById<MaterialAutoCompleteTextView>(R.id.actKind)
-        val tilChannel = view.findViewById<TextInputLayout>(R.id.tilChannel)
-        val actChannel = view.findViewById<MaterialAutoCompleteTextView>(R.id.actChannel)
+        val tilShopTg = view.findViewById<TextInputLayout>(R.id.tilShopTg)
+        val tilShopBale = view.findViewById<TextInputLayout>(R.id.tilShopBale)
+        val etShopTg = view.findViewById<TextInputEditText>(R.id.etShopTg)
+        val etShopBale = view.findViewById<TextInputEditText>(R.id.etShopBale)
         val tilBackupTg = view.findViewById<TextInputLayout>(R.id.tilBackupTg)
         val tilBackupBale = view.findViewById<TextInputLayout>(R.id.tilBackupBale)
         val etBackupTg = view.findViewById<TextInputEditText>(R.id.etBackupTg)
         val etBackupBale = view.findViewById<TextInputEditText>(R.id.etBackupBale)
         val kindLabels = arrayOf(getString(R.string.store_kind_kiosk), getString(R.string.store_kind_vitrin))
         val kindKeys = arrayOf(Bot.KIND_BOT, Bot.KIND_SITE)
-        val channelLabels = arrayOf(getString(R.string.store_channel_telegram), getString(R.string.store_channel_bale))
-        val channelKeys = arrayOf(Bot.CHANNEL_TELEGRAM, Bot.CHANNEL_BALE)
         var kind = if (existing?.isVitrin() == true) Bot.KIND_SITE else Bot.KIND_BOT
-        var channel = Bot.cleanChannel(existing?.channel ?: "")
         actKind.setAdapter(ArrayAdapter(this, android.R.layout.simple_dropdown_item_1line, kindLabels))
-        actChannel.setAdapter(ArrayAdapter(this, android.R.layout.simple_dropdown_item_1line, channelLabels))
         fun paintKind() {
             val site = kind == Bot.KIND_SITE
             actKind.setText(kindLabels[if (site) 1 else 0], false)
             tvWebhookHelp.setText(if (site) R.string.webhook_help_site else R.string.webhook_help_bot)
-            tilChannel.visibility = if (site) View.GONE else View.VISIBLE
-            val channelIndex = channelKeys.indexOf(channel)
-            actChannel.setText(if (channelIndex >= 0) channelLabels[channelIndex] else "", false)
+            val bots = if (site) View.GONE else View.VISIBLE
+            tilShopTg.visibility = bots
+            tilShopBale.visibility = bots
             // VP1 SMS is a ViraCard feature; a bot is confirmed only through its webhook.
             boxDestSection.visibility = if (site) View.VISIBLE else View.GONE
         }
         paintKind()
         actKind.setOnItemClickListener { _, _, pos, _ ->
             kind = kindKeys[pos]
-            paintKind()
-        }
-        actChannel.setOnItemClickListener { _, _, pos, _ ->
-            channel = channelKeys[pos]
             paintKind()
         }
 
@@ -210,6 +204,8 @@ class BotsActivity : BaseActivity() {
             etSmsSample.setText(existing.smsSample)
             etBackupTg.setText(existing.backupTelegram)
             etBackupBale.setText(existing.backupBale)
+            etShopTg.setText(existing.telegramUser)
+            etShopBale.setText(existing.baleUser)
         }
 
         val boxCards = view.findViewById<LinearLayout>(R.id.boxShopCards)
@@ -327,7 +323,7 @@ class BotsActivity : BaseActivity() {
 
         dialog.setOnShowListener {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                listOf(tilName, tilApiUrl, tilApiToken, tilChannel, tilBackupTg, tilBackupBale).forEach { it.error = null }
+                listOf(tilName, tilApiUrl, tilApiToken, tilShopTg, tilShopBale, tilBackupTg, tilBackupBale).forEach { it.error = null }
 
                 val name = etName.text?.toString().orEmpty().trim()
                 val apiUrl = etApiUrl.text?.toString().orEmpty().trim()
@@ -337,6 +333,8 @@ class BotsActivity : BaseActivity() {
                 val site = kind == Bot.KIND_SITE
                 val backupTg = Bot.cleanBackupToken(etBackupTg.text?.toString().orEmpty())
                 val backupBale = Bot.cleanBackupToken(etBackupBale.text?.toString().orEmpty())
+                val shopTg = Bot.cleanUser(etShopTg.text?.toString().orEmpty())
+                val shopBale = Bot.cleanUser(etShopBale.text?.toString().orEmpty())
 
                 // The same checks for a site and a bot.
                 var ok = true
@@ -356,9 +354,19 @@ class BotsActivity : BaseActivity() {
                     toast(R.string.shop_need_card)
                     ok = false
                 }
-                if (!site && channel.isEmpty()) {
-                    tilChannel.error = getString(R.string.store_channel_need)
-                    ok = false
+                if (!site) {
+                    if (shopTg == null) {
+                        tilShopTg.error = getString(R.string.shop_user_bad)
+                        ok = false
+                    }
+                    if (shopBale == null) {
+                        tilShopBale.error = getString(R.string.shop_user_bad)
+                        ok = false
+                    }
+                    if (shopTg != null && shopBale != null && shopTg.isEmpty() && shopBale.isEmpty()) {
+                        tilShopTg.error = getString(R.string.shop_bots_need)
+                        ok = false
+                    }
                 }
                 if (backupTg == null) {
                     tilBackupTg.error = getString(R.string.backup_token_bad)
@@ -392,7 +400,8 @@ class BotsActivity : BaseActivity() {
                         cardIds = selected.toList(),
                         legacyTelegram = existing?.legacyTelegram.orEmpty(),
                         legacyBale = existing?.legacyBale.orEmpty(),
-                        channel = if (site) "" else channel,
+                        telegramUser = if (site) "" else shopTg.orEmpty(),
+                        baleUser = if (site) "" else shopBale.orEmpty(),
                         backupTelegram = backupTg ?: "",
                         backupBale = backupBale ?: ""
                     )

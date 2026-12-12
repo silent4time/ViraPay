@@ -4,9 +4,8 @@ import org.json.JSONObject
 import java.util.UUID
 
 /**
- * One shop: a site (vitrin) or a bot (kiosk). A bot is either Telegram or Bale ([channel]).
- * Since 2.3.0 both are confirmed through the signed HTTPS webhook. Since 2.4.1 each shop also
- * keeps the backup-bot tokens the owner registered, for deposits that stay open.
+ * One shop: a site (vitrin) or a bot (kiosk). A bot shop may have a Telegram bot and a Bale bot
+ * at the same time, like virabot. Since 2.3.0 both shop kinds are confirmed through the webhook.
  *
  * The Telegram/Bale login and button-clicking method is gone. A bot shop saved by 2.2.x still loads.
  */
@@ -24,8 +23,9 @@ data class Bot(
     val cardIds: List<String> = emptyList(),
     val legacyTelegram: String = "",
     val legacyBale: String = "",
-    /** telegram | bale | "" (empty on shops saved before 2.4.1). Ignored for a site. */
-    val channel: String = "",
+    /** Shop bot usernames. A bot shop may set one or both. Empty on a site and on older saves. */
+    val telegramUser: String = "",
+    val baleUser: String = "",
     /** Bot token the owner created. At least one of the two is required when saving a shop. */
     val backupTelegram: String = "",
     val backupBale: String = ""
@@ -46,8 +46,9 @@ data class Bot(
 
     fun kindLabel(): String = when {
         isVitrin() -> "سایت"
-        channel == CHANNEL_BALE -> "ربات بله"
-        channel == CHANNEL_TELEGRAM -> "ربات تلگرام"
+        telegramUser.isNotBlank() && baleUser.isNotBlank() -> "ربات تلگرام و بله"
+        telegramUser.isNotBlank() -> "ربات تلگرام"
+        baleUser.isNotBlank() -> "ربات بله"
         else -> "ربات (ویرابات)"
     }
 
@@ -71,9 +72,12 @@ data class Bot(
         .put("card_ids", org.json.JSONArray(cardIds))
         .also { o ->
             dest?.let { o.put("dest", it.toJson()) }
-            if (legacyTelegram.isNotBlank()) o.put("username", legacyTelegram)
-            if (legacyBale.isNotBlank()) o.put("bale_username", legacyBale)
-            if (channel == CHANNEL_TELEGRAM || channel == CHANNEL_BALE) o.put("channel", channel)
+            if (telegramUser.isNotBlank()) o.put("telegram_user", telegramUser)
+            if (baleUser.isNotBlank()) o.put("bale_user", baleUser)
+            if (telegramUser.isNotBlank()) o.put("username", telegramUser)
+            else if (legacyTelegram.isNotBlank()) o.put("username", legacyTelegram)
+            if (baleUser.isNotBlank()) o.put("bale_username", baleUser)
+            else if (legacyBale.isNotBlank()) o.put("bale_username", legacyBale)
             if (backupTelegram.isNotBlank()) o.put("backup_telegram", backupTelegram)
             if (backupBale.isNotBlank()) o.put("backup_bale", backupBale)
         }
@@ -81,13 +85,13 @@ data class Bot(
     companion object {
         const val KIND_SITE = "vitrin"
         const val KIND_BOT = "kiosk"
-        const val CHANNEL_TELEGRAM = "telegram"
-        const val CHANNEL_BALE = "bale"
 
-        fun cleanChannel(raw: String): String = when (raw.trim().lowercase()) {
-            CHANNEL_TELEGRAM -> CHANNEL_TELEGRAM
-            CHANNEL_BALE -> CHANNEL_BALE
-            else -> ""
+        /** Empty is allowed. A non-empty name must look like a bot username, without @. */
+        fun cleanUser(raw: String): String? {
+            val t = raw.trim().removePrefix("@")
+            if (t.isEmpty()) return ""
+            if (!Regex("^[A-Za-z][A-Za-z0-9_]{3,31}$").matches(t)) return null
+            return t
         }
 
         /** A backup token is the secret from BotFather / Bale. Empty is allowed; a non-empty one must look real. */
@@ -123,7 +127,8 @@ data class Bot(
                 } ?: emptyList(),
                 legacyTelegram = o.optString("username").trim().removePrefix("@"),
                 legacyBale = o.optString("bale_username").trim().removePrefix("@"),
-                channel = cleanChannel(o.optString("channel")),
+                telegramUser = o.optString("telegram_user").ifBlank { o.optString("username") }.trim().removePrefix("@"),
+                baleUser = o.optString("bale_user").ifBlank { o.optString("bale_username") }.trim().removePrefix("@"),
                 backupTelegram = o.optString("backup_telegram").trim(),
                 backupBale = o.optString("backup_bale").trim()
             )
