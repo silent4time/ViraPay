@@ -1,6 +1,7 @@
 package ir.virapay.app
 
 import android.os.Bundle
+import android.view.View
 import android.view.ViewGroup
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -45,7 +46,7 @@ class InboxActivity : BaseActivity() {
             this.text = text
             textSize = 14f
             setTextColor(getColor(if (muted) R.color.vp_text_secondary else R.color.vp_text))
-            textDirection = TEXT_DIRECTION_RTL
+            textDirection = View.TEXT_DIRECTION_RTL
             setPadding(0, 0, 0, 28)
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
