@@ -440,7 +440,7 @@ class BotsActivity : BaseActivity() {
                         baleUser = if (site) "" else shopBale.orEmpty(),
                         backupTelegram = backupTg ?: "",
                         backupBale = backupBale ?: "",
-                        amountMode = if (lockedShop) Bot.AMOUNT_FIXED else amountMode
+                        amountMode = amountMode
                     )
                 Store.upsertBot(this, saved)
                 if (lockedShop) {

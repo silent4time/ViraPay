@@ -20,14 +20,13 @@ object LicenseShop {
         val token = BuildConfig.LICENSE_SHOP_TOKEN.trim()
         if (token.isEmpty() || !AppConfig.licenseServerConfigured()) return
         val existing = Store.bots(ctx).firstOrNull { it.id == ID }
-        val base = existing ?: Bot(id = ID, name = NAME, kind = Bot.KIND_BOT)
+        val base = existing ?: Bot(id = ID, name = NAME, kind = Bot.KIND_BOT, amountMode = Bot.AMOUNT_FIXED)
         val fixed = base.copy(
             name = NAME,
             kind = Bot.KIND_BOT,
             apiUrl = hookUrl(),
             apiToken = token,
             dest = null,
-            amountMode = Bot.AMOUNT_FIXED,
         )
         if (existing != fixed) Store.upsertBot(ctx, fixed)
     }

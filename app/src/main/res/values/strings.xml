@@ -240,8 +240,11 @@
     <string name="license_order_fail">سفارش ثبت نشد. اتصال را بررسی کنید، یا کمی بعد دوباره تلاش کنید.</string>
     <string name="license_card_missing">کارت فروشگاه لایسنس هنوز در ویراپی پرو ثبت نشده است.</string>
     <string name="license_amount_busy">ثبت سفارش ممکن نشد. چند دقیقه بعد دوباره تلاش کنید.</string>
-    <string name="license_shop_locked">این فروشگاه ثابت است. نام، نشانی و توکن عوض نمی‌شوند. کارت، ربات پشتیبان و بقیه را مثل فروشگاه‌های دیگر تنظیم کنید.</string>
+    <string name="license_shop_locked">این فروشگاه ثابت است. نام، نشانی و توکن عوض نمی‌شوند. نوع مبلغ، کارت و ربات پشتیبان مثل بقیهٔ فروشگاه‌ها قابل تنظیم است.</string>
     <string name="license_pro_note">ویراپی پرو به‌روزرسانی‌های آزمایشی را هم می‌گیرد. فروشگاه «لایسنس ویراپی» حذف نمی‌شود.</string>
+    <string name="license_pro_status">لایسنس مدیریتی، نامحدود</string>
+    <string name="license_pro_banner">✅ لایسنس مدیریتی فعال است</string>
+    <string name="license_pro_features">با نسخهٔ کامل:\n• بیشتر از یک فروشگاه\n• بیشتر از یک کارت\n• دریافت نسخه‌های تأییدشدهٔ برنامه\n\nامکانات مدیریتی پرو:\n• لایسنس مدیریتی، بدون تاریخ پایان\n• تعیین قیمت مدت‌ها\n• تأیید و رد واریز لایسنس\n• صندوق پیام پشتیبانی\n• به‌روزرسانی آزمایشی، جدا از انتشار عمومی\n• انتخاب مبلغ ثابت یا یکتا برای هر فروشگاه، از جمله فروشگاه لایسنس</string>
     <string name="license_device">شناسهٔ دستگاه: %1$s</string>
     <string name="license_key_hint">کد لایسنس امضاشده</string>
     <string name="license_activate">فعال‌سازی</string>

@@ -60,7 +60,9 @@ class LicenseActivity : BaseActivity() {
         btnSendReceipt.setOnClickListener {
             startActivity(Intent(this, AboutActivity::class.java).putExtra(AboutActivity.EXTRA_SUPPORT, true))
         }
-        if (BuildConfig.IS_PRO) findViewById<View>(R.id.tvFullFeatures).visibility = View.GONE
+        if (BuildConfig.IS_PRO) {
+            findViewById<TextView>(R.id.tvFullFeatures).setText(R.string.license_pro_features)
+        }
         setupPrices()
         tilKey = findViewById(R.id.tilKey)
         etKey = findViewById(R.id.etKey)
@@ -300,7 +302,12 @@ class LicenseActivity : BaseActivity() {
             btnActivate.visibility = View.VISIBLE
             if (!AppConfig.licensePublicKeyConfigured()) btnActivate.isEnabled = false
         } else {
-            tvRemain.visibility = View.GONE
+            tvStatus.text = getString(R.string.license_status, getString(R.string.license_pro_status))
+            tvStatus.setTextColor(getColor(R.color.vp_success))
+            tvActive.visibility = View.VISIBLE
+            tvActive.setText(R.string.license_pro_banner)
+            tvRemain.visibility = View.VISIBLE
+            tvRemain.setText(R.string.license_remain_unlimited)
             btnGetFull.visibility = View.GONE
             panelBuy.visibility = View.GONE
             panelPay.visibility = View.GONE
