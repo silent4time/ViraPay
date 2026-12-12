@@ -105,6 +105,12 @@
     <string name="store_kind_helper">ربات می‌تواند هم تلگرام داشته باشد و هم بله. سایت یعنی فروشگاه وب.</string>
     <string name="store_kind_kiosk">ربات</string>
     <string name="store_kind_vitrin">سایت</string>
+    <string name="amount_mode_hint">نوع مبلغ</string>
+    <string name="amount_mode_fixed">مبلغ ثابت و واقعی</string>
+    <string name="amount_mode_unique">مبلغ یکتا</string>
+    <string name="amount_mode_help_fixed">همان مبلغ محصول است و تأیید خودکار انجام می‌شود. اگر چند سفارش هم‌مبلغ باز باشد، تأیید ممکن است با تأخیر یا پس از بررسی مدیر انجام شود.</string>
+    <string name="amount_mode_help_unique">برای هر سفارش چند هزار ریال کم یا زیاد می‌شود تا واریزها از هم جدا شوند. این مبلغ با مبلغ کانال یکی نیست، مگر اینکه در کانال نوشته شود «مبلغ دقیق در برنامه نمایش داده می‌شود».</string>
+    <string name="shop_kind_cards_mode">%1$s · %2$s · %3$d کارت</string>
     <string name="shop_tg_hint">ربات تلگرام این فروشگاه</string>
     <string name="shop_bale_hint">ربات بله این فروشگاه</string>
     <string name="shop_bots_helper">هر دو را می‌توانید با هم وارد کنید. حداقل یکی لازم است.</string>

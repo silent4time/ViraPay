@@ -58,6 +58,12 @@ class ViraCard_Webhook {
                     't' => time(),
                     'store' => isset($data['store']) ? sanitize_text_field((string) $data['store']) : '',
                 ), false);
+                $mode = isset($data['amount_mode']) ? (string) $data['amount_mode'] : '';
+                if ($mode === 'fixed' || $mode === 'unique') {
+                    $settings = ViraCard_Plugin::settings();
+                    $settings['unique_amount'] = $mode === 'unique' ? 'yes' : 'no';
+                    update_option('viracard_settings', $settings, false);
+                }
                 ViraCard_Log::add('ping', 'ok', 'پینگ ویراپِی');
             }
             self::remember($event_id);

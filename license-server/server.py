@@ -96,7 +96,8 @@ class GitHubReleases:
             return json.loads(r.read().decode())
 
     def recent(self):
-        """Newest releases, including pre-releases. Drafts are still skipped by pick_release."""
+        """Newest releases. Drafts are included when the token can see them; only the Pro
+        channel is allowed to pick one, and only a draft tagged pro-v…."""
         with self._api(f"https://api.github.com/repos/{self.repo}/releases?per_page=20",
                        "application/vnd.github+json") as r:
             data = json.loads(r.read().decode())
@@ -127,12 +128,21 @@ def version_key(version):
 
 
 def pick_release(rel, allow_prerelease=False, pro=False):
-    """Stable ignores pre-releases. Pro (beta channel) accepts them and wants ViraPayPro-*.apk."""
-    if not isinstance(rel, dict) or rel.get("draft"):
+    """Customers never see a draft or a Pro file. Pro updates come only from an unpublished
+    draft whose tag is pro-v… and whose file is ViraPayPro-*.apk."""
+    if not isinstance(rel, dict):
         return None
-    if rel.get("prerelease") and not allow_prerelease:
-        return None
-    version = str(rel.get("tag_name", "")).strip().lstrip("vV")
+    raw_tag = str(rel.get("tag_name", "")).strip()
+    if pro:
+        if not rel.get("draft") or not raw_tag.lower().startswith("pro-"):
+            return None
+        raw_tag = raw_tag[4:]
+    else:
+        if rel.get("draft"):
+            return None
+        if rel.get("prerelease") and not allow_prerelease:
+            return None
+    version = raw_tag.lstrip("vV")
     if not re.match(r"^\d+(\.\d+)*(-[0-9A-Za-z.\-]+)?$", version):
         return None
     pattern = PRO_APK_RE if pro else APK_RE

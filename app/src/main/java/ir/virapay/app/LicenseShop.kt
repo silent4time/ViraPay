@@ -27,6 +27,7 @@ object LicenseShop {
             apiUrl = hookUrl(),
             apiToken = token,
             dest = null,
+            amountMode = Bot.AMOUNT_FIXED,
         )
         if (existing != fixed) Store.upsertBot(ctx, fixed)
     }

@@ -85,8 +85,16 @@ class BotsActivity : BaseActivity() {
             v.findViewById<TextView>(R.id.tvName).text = bot.displayLabel()
 
             val shopCards = Store.cardsOf(this, bot.id)
-            v.findViewById<TextView>(R.id.tvCardsCount).text =
+            v.findViewById<TextView>(R.id.tvCardsCount).text = if (bot.amountMode.isBlank()) {
                 getString(R.string.shop_kind_cards, bot.kindLabel(), shopCards.size)
+            } else {
+                getString(
+                    R.string.shop_kind_cards_mode,
+                    bot.kindLabel(),
+                    getString(if (bot.amountMode == Bot.AMOUNT_UNIQUE) R.string.amount_mode_unique else R.string.amount_mode_fixed),
+                    shopCards.size
+                )
+            }
             v.findViewById<TextView>(R.id.tvLine1).text = getString(
                 R.string.webhook_line,
                 if (bot.apiUrl.isBlank()) getString(R.string.webhook_not_set) else ltr(bot.apiUrl)
@@ -173,6 +181,8 @@ class BotsActivity : BaseActivity() {
         val boxDestSection = view.findViewById<View>(R.id.boxDestSection)
 
         val actKind = view.findViewById<MaterialAutoCompleteTextView>(R.id.actKind)
+        val tilAmount = view.findViewById<TextInputLayout>(R.id.tilAmountMode)
+        val actAmount = view.findViewById<MaterialAutoCompleteTextView>(R.id.actAmountMode)
         val tilShopTg = view.findViewById<TextInputLayout>(R.id.tilShopTg)
         val tilShopBale = view.findViewById<TextInputLayout>(R.id.tilShopBale)
         val etShopTg = view.findViewById<TextInputEditText>(R.id.etShopTg)
@@ -183,8 +193,17 @@ class BotsActivity : BaseActivity() {
         val etBackupBale = view.findViewById<TextInputEditText>(R.id.etBackupBale)
         val kindLabels = arrayOf(getString(R.string.store_kind_kiosk), getString(R.string.store_kind_vitrin))
         val kindKeys = arrayOf(Bot.KIND_BOT, Bot.KIND_SITE)
+        val amountLabels = arrayOf(getString(R.string.amount_mode_fixed), getString(R.string.amount_mode_unique))
+        val amountKeys = arrayOf(Bot.AMOUNT_FIXED, Bot.AMOUNT_UNIQUE)
         var kind = if (existing?.isVitrin() == true) Bot.KIND_SITE else Bot.KIND_BOT
+        var amountMode = if (existing?.amountMode == Bot.AMOUNT_UNIQUE) Bot.AMOUNT_UNIQUE else Bot.AMOUNT_FIXED
         actKind.setAdapter(ArrayAdapter(this, android.R.layout.simple_dropdown_item_1line, kindLabels))
+        actAmount.setAdapter(ArrayAdapter(this, android.R.layout.simple_dropdown_item_1line, amountLabels))
+        fun paintAmount() {
+            val unique = amountMode == Bot.AMOUNT_UNIQUE
+            actAmount.setText(amountLabels[if (unique) 1 else 0], false)
+            tilAmount.helperText = getString(if (unique) R.string.amount_mode_help_unique else R.string.amount_mode_help_fixed)
+        }
         fun paintKind() {
             val site = kind == Bot.KIND_SITE
             actKind.setText(kindLabels[if (site) 1 else 0], false)
@@ -196,9 +215,14 @@ class BotsActivity : BaseActivity() {
             boxDestSection.visibility = if (site) View.VISIBLE else View.GONE
         }
         paintKind()
+        paintAmount()
         actKind.setOnItemClickListener { _, _, pos, _ ->
             kind = kindKeys[pos]
             paintKind()
+        }
+        actAmount.setOnItemClickListener { _, _, pos, _ ->
+            amountMode = amountKeys[pos]
+            paintAmount()
         }
 
         if (existing != null) {
@@ -304,7 +328,7 @@ class BotsActivity : BaseActivity() {
                 val msg = try {
                     startPython()
                     val out = Python.getInstance().getModule("virapay_engine")
-                        .callAttr("probe_shop", url, token, name).toString()
+                        .callAttr("probe_shop", url, token, name, amountMode).toString()
                     val o = JSONObject(out)
                     if (o.optBoolean("ok")) {
                         getString(R.string.webhook_test_ok) + "\n" + getString(
@@ -415,7 +439,8 @@ class BotsActivity : BaseActivity() {
                         telegramUser = if (site) "" else shopTg.orEmpty(),
                         baleUser = if (site) "" else shopBale.orEmpty(),
                         backupTelegram = backupTg ?: "",
-                        backupBale = backupBale ?: ""
+                        backupBale = backupBale ?: "",
+                        amountMode = if (lockedShop) Bot.AMOUNT_FIXED else amountMode
                     )
                 Store.upsertBot(this, saved)
                 if (lockedShop) {

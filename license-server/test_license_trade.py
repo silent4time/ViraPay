@@ -189,7 +189,7 @@ class LicenseTradeTests(unittest.TestCase):
 
     def test_beta_channel_needs_the_shop_token_and_a_pro_apk(self):
         rel = {
-            "tag_name": "v2.5.0-beta1", "draft": False, "prerelease": True, "body": "",
+            "tag_name": "pro-v2.5.0-beta1", "draft": True, "prerelease": False, "body": "",
             "assets": [{"id": 9, "name": "ViraPayPro-2.5.0-beta1.apk", "size": 10, "digest": "sha256:" + "ab" * 32}],
         }
         stable = {

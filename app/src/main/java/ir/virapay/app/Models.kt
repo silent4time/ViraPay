@@ -28,7 +28,13 @@ data class Bot(
     val baleUser: String = "",
     /** Bot token the owner created. At least one of the two is required when saving a shop. */
     val backupTelegram: String = "",
-    val backupBale: String = ""
+    val backupBale: String = "",
+    /**
+     * How this shop asks the customer to pay.
+     * [AMOUNT_FIXED] is the real product price. [AMOUNT_UNIQUE] adds or removes a small tail
+     * so two open orders are not the same amount. Empty means the shop has not chosen yet.
+     */
+    val amountMode: String = ""
 ) {
     fun isVitrin(): Boolean = kind == KIND_SITE
 
@@ -80,11 +86,19 @@ data class Bot(
             else if (legacyBale.isNotBlank()) o.put("bale_username", legacyBale)
             if (backupTelegram.isNotBlank()) o.put("backup_telegram", backupTelegram)
             if (backupBale.isNotBlank()) o.put("backup_bale", backupBale)
+            if (amountMode == AMOUNT_FIXED || amountMode == AMOUNT_UNIQUE) o.put("amount_mode", amountMode)
         }
 
     companion object {
         const val KIND_SITE = "vitrin"
         const val KIND_BOT = "kiosk"
+        const val AMOUNT_FIXED = "fixed"
+        const val AMOUNT_UNIQUE = "unique"
+
+        fun cleanAmountMode(raw: String): String = when (raw) {
+            AMOUNT_FIXED, AMOUNT_UNIQUE -> raw
+            else -> ""
+        }
 
         /** Empty is allowed. A non-empty name must look like a bot username, without @. */
         fun cleanUser(raw: String): String? {
@@ -130,7 +144,8 @@ data class Bot(
                 telegramUser = o.optString("telegram_user").ifBlank { o.optString("username") }.trim().removePrefix("@"),
                 baleUser = o.optString("bale_user").ifBlank { o.optString("bale_username") }.trim().removePrefix("@"),
                 backupTelegram = o.optString("backup_telegram").trim(),
-                backupBale = o.optString("backup_bale").trim()
+                backupBale = o.optString("backup_bale").trim(),
+                amountMode = cleanAmountMode(o.optString("amount_mode"))
             )
         }
 

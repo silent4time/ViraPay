@@ -332,8 +332,11 @@ def safe_vitrin_url(url):
     return raw
 
 
-def vitrin_ping_payload(store_name):
-    return {"event": "ping", "source": "virapay", "store": store_name or ""}
+def vitrin_ping_payload(store_name, amount_mode=""):
+    payload = {"event": "ping", "source": "virapay", "store": store_name or ""}
+    if amount_mode in ("fixed", "unique"):
+        payload["amount_mode"] = amount_mode
+    return payload
 
 
 def vitrin_payment_payload(store_name, rial, sms_id, sender, card_last4="", occurred_at=0, tracking="", sms_card_last4="", payer_last4="",
@@ -689,7 +692,7 @@ def post_signed_json_body(url, token, payload, timeout=15, urlopen=None, now=Non
         return None, None, str(exc)
 
 
-def probe_shop(api_url, api_token, shop_name=""):
+def probe_shop(api_url, api_token, shop_name="", amount_mode=""):
     """UI «تست اتصال»: the signed `ping` a running gateway sends to a shop webhook (site or bot).
 
     Returns a JSON string {ok, status, error, inquiry}. `inquiry` is True when the server lists it
@@ -700,7 +703,7 @@ def probe_shop(api_url, api_token, shop_name=""):
         return json.dumps({"ok": False, "status": None, "error": "نشانی باید https باشد", "inquiry": False}, ensure_ascii=False)
     if not token:
         return json.dumps({"ok": False, "status": None, "error": "توکن ثبت نشده", "inquiry": False}, ensure_ascii=False)
-    status, body, error = post_signed_json_body(url, token, vitrin_ping_payload(shop_name))
+    status, body, error = post_signed_json_body(url, token, vitrin_ping_payload(shop_name, amount_mode))
     health = classify_http_health(status, error)
     if error == "clock_skew":
         shown = "اختلاف ساعت"
@@ -1458,7 +1461,7 @@ def start_gateway_loop(activity, work_dir, config_json):
                     post_signed_json,
                     shop.get("api_url") or "",
                     shop.get("api_token") or "",
-                    vitrin_ping_payload(shop.get("name") or ""),
+                    vitrin_ping_payload(shop.get("name") or "", shop.get("amount_mode") or ""),
                 )
                 health = classify_http_health(status, error)
                 states.append(health)
