@@ -99,12 +99,23 @@
     <string name="bots_title">🏪 فروشگاه‌ها</string>
     <string name="add_bot">افزودن فروشگاه</string>
     <string name="edit_bot">ویرایش فروشگاه</string>
-    <string name="bots_screen_help">هر فروشگاه یک سایت یا یک ربات است و هر دو دقیقاً یکسان با نشانی وب‌هوک و توکن تأیید می‌شوند.</string>
+    <string name="bots_screen_help">فروشگاه یا ربات است (تلگرام یا بله) یا سایت. هر دو با وب‌هوک تأیید می‌شوند و توکن ربات پشتیبان را برای واریزهای همزمان می‌گیرند.</string>
     <string name="bots_empty">هنوز فروشگاهی تعریف نشده است</string>
     <string name="store_kind_hint">نوع فروشگاه</string>
-    <string name="store_kind_helper">سایت و ربات هر دو با وب‌هوک امضاشده تأیید می‌شوند؛ نوع فقط برای تشخیص آن‌هاست.</string>
-    <string name="store_kind_kiosk">ربات (ویرابات)</string>
-    <string name="store_kind_vitrin">سایت (ویراکارت)</string>
+    <string name="store_kind_helper">ربات یعنی تلگرام یا بله. سایت یعنی فروشگاه وب. هر دو ربات پشتیبان می‌خواهند.</string>
+    <string name="store_kind_kiosk">ربات</string>
+    <string name="store_kind_vitrin">سایت</string>
+    <string name="store_channel_hint">پیام‌رسان این ربات</string>
+    <string name="store_channel_helper">هر فروشگاه رباتی فقط یکی است: تلگرام یا بله.</string>
+    <string name="store_channel_telegram">تلگرام</string>
+    <string name="store_channel_bale">بله</string>
+    <string name="store_channel_need">پیام‌رسان ربات را انتخاب کنید</string>
+    <string name="backup_title">ربات پشتیبان واریز همزمان</string>
+    <string name="backup_help">ربات را خودتان بسازید و توکنش را اینجا بگذارید. حداقل یکی از تلگرام یا بله لازم است. اگر هر دو را بگذارید، تأیید در یکی برای دیگری هم ثبت می‌شود.</string>
+    <string name="backup_tg_hint">توکن ربات پشتیبان تلگرام</string>
+    <string name="backup_bale_hint">توکن ربات پشتیبان بله</string>
+    <string name="backup_token_bad">توکن ربات درست نیست</string>
+    <string name="backup_need">حداقل توکن یک ربات پشتیبان را وارد کنید</string>
     <string name="bot_line_cards">%1$d کارت متصل</string>
     <string name="delete_bot_title">حذف فروشگاه</string>
     <string name="delete_bot_message">فروشگاه %1$s و %2$d کارت متصل به آن حذف شود؟</string>
@@ -179,7 +190,7 @@
 
     <!-- License (built, not active yet) -->
     <string name="section_license">🛡️ لایسنس</string>
-    <string name="license_help">به‌روزرسانی درون‌برنامه‌ای فقط با لایسنس فعال روی همین دستگاه انجام می‌شود. کد لایسنس را وارد کنید تا برای همین گوشی ثبت شود. محدودیت تعداد ربات و کارت فعلاً اعمال نمی‌شود و بعداً قابل‌فعال‌سازی است.</string>
+    <string name="license_help">لایسنس آفلاین است و با سرور چک نمی‌شود. شناسهٔ دستگاه را برای فروشنده بفرستید و کد امضاشده‌ای را که برای همین گوشی ساخته شده وارد کنید. تا تاریخ پایانش روی همین دستگاه می‌ماند.</string>
     <string name="license_status">وضعیت: %1$s</string>
     <string name="license_active_banner">✅ لایسنس فعال شد</string>
     <string name="license_bound_helper">این کد روی همین گوشی ثبت شده است.</string>
@@ -187,15 +198,14 @@
     <string name="license_free">رایگان (۱ ربات، ۱ کارت)</string>
     <string name="license_none">ثبت نشده (برای به‌روزرسانی لازم است)</string>
     <string name="license_device">شناسهٔ دستگاه: %1$s</string>
-    <string name="license_key_hint">کد لایسنس</string>
+    <string name="license_key_hint">کد لایسنس امضاشده</string>
     <string name="license_activate">فعال‌سازی</string>
     <string name="license_enter_key">کد لایسنس را وارد کنید</string>
     <string name="license_ok">لایسنس با موفقیت فعال شد</string>
     <string name="license_err_invalid">کد لایسنس نامعتبر است</string>
-    <string name="license_err_used">این لایسنس روی دستگاه دیگری فعال شده است</string>
-    <string name="license_err_revoked">این لایسنس لغو شده است</string>
-    <string name="license_err_network">ارتباط با سرور برقرار نشد</string>
-    <string name="license_err_not_configured">آدرس سرور یا کلید عمومی هنوز در این ساخت تنظیم نشده است.</string>
+    <string name="license_err_device">این لایسنس برای گوشی دیگری صادر شده است</string>
+    <string name="license_err_expired">مهلت این لایسنس تمام شده است</string>
+    <string name="license_err_not_configured">کلید عمومی هنوز در این ساخت تنظیم نشده است.</string>
     <string name="license_err_generic">خطا در فعال‌سازی لایسنس</string>
 
     <!-- In-app update -->

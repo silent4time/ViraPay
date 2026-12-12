@@ -4,12 +4,11 @@ import org.json.JSONObject
 import java.util.UUID
 
 /**
- * One shop: a site (vitrin, ViraCard) or a bot (kiosk, virabot). Since 2.3.0 both are confirmed the same way,
- * through the signed HTTPS webhook at [apiUrl] with [apiToken]. Cards are linked by id ([cardIds]).
+ * One shop: a site (vitrin) or a bot (kiosk). A bot is either Telegram or Bale ([channel]).
+ * Since 2.3.0 both are confirmed through the signed HTTPS webhook. Since 2.4.1 each shop also
+ * keeps the backup-bot tokens the owner registered, for deposits that stay open.
  *
- * The Telegram/Bale login and button-clicking method is gone. A bot shop saved by 2.2.x still loads: its name
- * and cards are kept and it stays off until a webhook address and token are entered ([needsWebhook]).
- * [legacyTelegram] / [legacyBale] are the old bot usernames, kept only so earlier statistics rows still match.
+ * The Telegram/Bale login and button-clicking method is gone. A bot shop saved by 2.2.x still loads.
  */
 data class Bot(
     val id: String,
@@ -24,7 +23,12 @@ data class Bot(
     /** Card ids linked to this shop. A card may appear on several shops. */
     val cardIds: List<String> = emptyList(),
     val legacyTelegram: String = "",
-    val legacyBale: String = ""
+    val legacyBale: String = "",
+    /** telegram | bale | "" (empty on shops saved before 2.4.1). Ignored for a site. */
+    val channel: String = "",
+    /** Bot token the owner created. At least one of the two is required when saving a shop. */
+    val backupTelegram: String = "",
+    val backupBale: String = ""
 ) {
     fun isVitrin(): Boolean = kind == KIND_SITE
 
@@ -40,7 +44,14 @@ data class Bot(
     /** A site or a bot is ready with a webhook and linked cards (a site also with the old sender+sample pair). */
     fun isReady(): Boolean = hasWebhook() && (cardIds.isNotEmpty() || hasLegacySms())
 
-    fun kindLabel(): String = if (isVitrin()) "سایت" else "ربات (ویرابات)"
+    fun kindLabel(): String = when {
+        isVitrin() -> "سایت"
+        channel == CHANNEL_BALE -> "ربات بله"
+        channel == CHANNEL_TELEGRAM -> "ربات تلگرام"
+        else -> "ربات (ویرابات)"
+    }
+
+    fun hasBackup(): Boolean = backupTelegram.isNotBlank() || backupBale.isNotBlank()
 
     fun displayLabel(): String {
         if (name.isNotBlank()) return name
@@ -62,11 +73,30 @@ data class Bot(
             dest?.let { o.put("dest", it.toJson()) }
             if (legacyTelegram.isNotBlank()) o.put("username", legacyTelegram)
             if (legacyBale.isNotBlank()) o.put("bale_username", legacyBale)
+            if (channel == CHANNEL_TELEGRAM || channel == CHANNEL_BALE) o.put("channel", channel)
+            if (backupTelegram.isNotBlank()) o.put("backup_telegram", backupTelegram)
+            if (backupBale.isNotBlank()) o.put("backup_bale", backupBale)
         }
 
     companion object {
         const val KIND_SITE = "vitrin"
         const val KIND_BOT = "kiosk"
+        const val CHANNEL_TELEGRAM = "telegram"
+        const val CHANNEL_BALE = "bale"
+
+        fun cleanChannel(raw: String): String = when (raw.trim().lowercase()) {
+            CHANNEL_TELEGRAM -> CHANNEL_TELEGRAM
+            CHANNEL_BALE -> CHANNEL_BALE
+            else -> ""
+        }
+
+        /** A backup token is the secret from BotFather / Bale. Empty is allowed; a non-empty one must look real. */
+        fun cleanBackupToken(raw: String): String? {
+            val t = raw.trim()
+            if (t.isEmpty()) return ""
+            if (t.length !in 15..200 || t.any { it.isWhitespace() }) return null
+            return t
+        }
 
         /**
          * Reads 2.3.0 saves and every older one. Old Telegram/Bale fields (bot_id, admin, bale_bot_id, prefer,
@@ -92,7 +122,10 @@ data class Bot(
                     (0 until arr.length()).map { arr.optString(it) }.filter { it.isNotBlank() }.distinct()
                 } ?: emptyList(),
                 legacyTelegram = o.optString("username").trim().removePrefix("@"),
-                legacyBale = o.optString("bale_username").trim().removePrefix("@")
+                legacyBale = o.optString("bale_username").trim().removePrefix("@"),
+                channel = cleanChannel(o.optString("channel")),
+                backupTelegram = o.optString("backup_telegram").trim(),
+                backupBale = o.optString("backup_bale").trim()
             )
         }
 

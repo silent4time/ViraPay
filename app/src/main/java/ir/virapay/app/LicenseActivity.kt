@@ -35,7 +35,7 @@ class LicenseActivity : BaseActivity() {
         etKey = findViewById(R.id.etKey)
         btnActivate = findViewById(R.id.btnActivate)
         findViewById<TextView>(R.id.tvDevice).text =
-            getString(R.string.license_device, LicenseFormat.ltr(LicenseManager.deviceHash(this).take(16)))
+            getString(R.string.license_device, LicenseFormat.ltr(LicenseManager.deviceHash(this)))
 
         refresh()
         btnActivate.setOnClickListener {
@@ -89,7 +89,7 @@ class LicenseActivity : BaseActivity() {
             tvActive.visibility = View.GONE
             tvStatus.setTextColor(getColor(R.color.vp_text))
             btnActivate.visibility = View.VISIBLE
-            if (!AppConfig.licenseServerConfigured() || !AppConfig.licensePublicKeyConfigured()) {
+            if (!AppConfig.licensePublicKeyConfigured()) {
                 btnActivate.isEnabled = false
             }
         }
@@ -97,10 +97,9 @@ class LicenseActivity : BaseActivity() {
     }
 
     private fun errorText(code: String): Int = when (code) {
-        "invalid_key" -> R.string.license_err_invalid
-        "already_used" -> R.string.license_err_used
-        "revoked" -> R.string.license_err_revoked
-        "network" -> R.string.license_err_network
+        "bad_signature" -> R.string.license_err_invalid
+        "wrong_device" -> R.string.license_err_device
+        "expired" -> R.string.license_err_expired
         "not_configured" -> R.string.license_err_not_configured
         else -> R.string.license_err_generic
     }

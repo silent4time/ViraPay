@@ -32,9 +32,8 @@ import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.textfield.TextInputLayout
 
 /**
- * Manage shops. A shop is a site (ViraCard) or a bot (virabot); both are confirmed through the same
- * signed HTTPS webhook (name, webhook address, token, «تست اتصال», up to 10 linked cards).
- * A site may also use ViraCard's VP1 SMS destination imported from its QR.
+ * Manage shops. A shop is a site or a bot (Telegram or Bale). Both are confirmed through the same
+ * signed HTTPS webhook. Each shop also stores the backup-bot token(s) its owner registered.
  */
 class BotsActivity : BaseActivity() {
 
@@ -169,20 +168,37 @@ class BotsActivity : BaseActivity() {
         val boxDestSection = view.findViewById<View>(R.id.boxDestSection)
 
         val actKind = view.findViewById<MaterialAutoCompleteTextView>(R.id.actKind)
+        val tilChannel = view.findViewById<TextInputLayout>(R.id.tilChannel)
+        val actChannel = view.findViewById<MaterialAutoCompleteTextView>(R.id.actChannel)
+        val tilBackupTg = view.findViewById<TextInputLayout>(R.id.tilBackupTg)
+        val tilBackupBale = view.findViewById<TextInputLayout>(R.id.tilBackupBale)
+        val etBackupTg = view.findViewById<TextInputEditText>(R.id.etBackupTg)
+        val etBackupBale = view.findViewById<TextInputEditText>(R.id.etBackupBale)
         val kindLabels = arrayOf(getString(R.string.store_kind_kiosk), getString(R.string.store_kind_vitrin))
         val kindKeys = arrayOf(Bot.KIND_BOT, Bot.KIND_SITE)
+        val channelLabels = arrayOf(getString(R.string.store_channel_telegram), getString(R.string.store_channel_bale))
+        val channelKeys = arrayOf(Bot.CHANNEL_TELEGRAM, Bot.CHANNEL_BALE)
         var kind = if (existing?.isVitrin() == true) Bot.KIND_SITE else Bot.KIND_BOT
+        var channel = Bot.cleanChannel(existing?.channel ?: "")
         actKind.setAdapter(ArrayAdapter(this, android.R.layout.simple_dropdown_item_1line, kindLabels))
+        actChannel.setAdapter(ArrayAdapter(this, android.R.layout.simple_dropdown_item_1line, channelLabels))
         fun paintKind() {
             val site = kind == Bot.KIND_SITE
             actKind.setText(kindLabels[if (site) 1 else 0], false)
             tvWebhookHelp.setText(if (site) R.string.webhook_help_site else R.string.webhook_help_bot)
+            tilChannel.visibility = if (site) View.GONE else View.VISIBLE
+            val channelIndex = channelKeys.indexOf(channel)
+            actChannel.setText(if (channelIndex >= 0) channelLabels[channelIndex] else "", false)
             // VP1 SMS is a ViraCard feature; a bot is confirmed only through its webhook.
             boxDestSection.visibility = if (site) View.VISIBLE else View.GONE
         }
         paintKind()
         actKind.setOnItemClickListener { _, _, pos, _ ->
             kind = kindKeys[pos]
+            paintKind()
+        }
+        actChannel.setOnItemClickListener { _, _, pos, _ ->
+            channel = channelKeys[pos]
             paintKind()
         }
 
@@ -192,6 +208,8 @@ class BotsActivity : BaseActivity() {
             etApiToken.setText(existing.apiToken)
             etSmsSender.setText(existing.smsSender)
             etSmsSample.setText(existing.smsSample)
+            etBackupTg.setText(existing.backupTelegram)
+            etBackupBale.setText(existing.backupBale)
         }
 
         val boxCards = view.findViewById<LinearLayout>(R.id.boxShopCards)
@@ -309,7 +327,7 @@ class BotsActivity : BaseActivity() {
 
         dialog.setOnShowListener {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                listOf(tilName, tilApiUrl, tilApiToken).forEach { it.error = null }
+                listOf(tilName, tilApiUrl, tilApiToken, tilChannel, tilBackupTg, tilBackupBale).forEach { it.error = null }
 
                 val name = etName.text?.toString().orEmpty().trim()
                 val apiUrl = etApiUrl.text?.toString().orEmpty().trim()
@@ -317,6 +335,8 @@ class BotsActivity : BaseActivity() {
                 val smsSender = etSmsSender.text?.toString().orEmpty().trim()
                 val smsSample = etSmsSample.text?.toString().orEmpty().trim()
                 val site = kind == Bot.KIND_SITE
+                val backupTg = Bot.cleanBackupToken(etBackupTg.text?.toString().orEmpty())
+                val backupBale = Bot.cleanBackupToken(etBackupBale.text?.toString().orEmpty())
 
                 // The same checks for a site and a bot.
                 var ok = true
@@ -334,6 +354,22 @@ class BotsActivity : BaseActivity() {
                 }
                 if (selected.isEmpty() && !(site && existing?.hasLegacySms() == true)) {
                     toast(R.string.shop_need_card)
+                    ok = false
+                }
+                if (!site && channel.isEmpty()) {
+                    tilChannel.error = getString(R.string.store_channel_need)
+                    ok = false
+                }
+                if (backupTg == null) {
+                    tilBackupTg.error = getString(R.string.backup_token_bad)
+                    ok = false
+                }
+                if (backupBale == null) {
+                    tilBackupBale.error = getString(R.string.backup_token_bad)
+                    ok = false
+                }
+                if (backupTg != null && backupBale != null && backupTg.isEmpty() && backupBale.isEmpty()) {
+                    tilBackupTg.error = getString(R.string.backup_need)
                     ok = false
                 }
 
@@ -355,7 +391,10 @@ class BotsActivity : BaseActivity() {
                         dest = finalDest,
                         cardIds = selected.toList(),
                         legacyTelegram = existing?.legacyTelegram.orEmpty(),
-                        legacyBale = existing?.legacyBale.orEmpty()
+                        legacyBale = existing?.legacyBale.orEmpty(),
+                        channel = if (site) "" else channel,
+                        backupTelegram = backupTg ?: "",
+                        backupBale = backupBale ?: ""
                     )
                 )
                 dialog.dismiss()
