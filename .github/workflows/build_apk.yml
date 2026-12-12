@@ -81,14 +81,35 @@ jobs:
           VIRAPAY_KEY_ALIAS: ${{ secrets.VIRAPAY_KEY_ALIAS }}
         run: gradle assembleRelease --no-daemon
 
-      - name: Prepare release APK
+      - name: Keep the standard APK
         run: |
           APK=$(ls app/build/outputs/apk/release/*.apk | head -n1)
           mkdir -p dist
           cp "$APK" "dist/ViraPay-${{ steps.ver.outputs.version }}.apk"
+
+      - name: Build signed Pro APK
+        env:
+          VIRAPAY_STORE_PASSWORD: ${{ secrets.VIRAPAY_STORE_PASSWORD }}
+          VIRAPAY_KEY_PASSWORD: ${{ secrets.VIRAPAY_KEY_PASSWORD }}
+          VIRAPAY_KEY_ALIAS: ${{ secrets.VIRAPAY_KEY_ALIAS }}
+          VIRAPAY_LICENSE_SHOP_TOKEN: ${{ secrets.VIRAPAY_LICENSE_SHOP_TOKEN }}
+        run: |
+          if [ -z "$VIRAPAY_LICENSE_SHOP_TOKEN" ]; then
+            echo "VIRAPAY_LICENSE_SHOP_TOKEN is not set. The Pro APK is skipped."
+            exit 0
+          fi
+          gradle clean assembleRelease --no-daemon -PVIRAPAY_EDITION=pro
+          APK=$(ls app/build/outputs/apk/release/*.apk | head -n1)
+          cp "$APK" "dist/ViraPayPro-${{ steps.ver.outputs.version }}.apk"
+
+      - name: Prepare release APK
+        run: |
           ls -l dist
           BT=$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -n1)
-          "$BT/apksigner" verify --print-certs "dist/ViraPay-${{ steps.ver.outputs.version }}.apk" | grep -i 'SHA-256' || true
+          for APK in dist/*.apk; do
+            echo "verify $APK"
+            "$BT/apksigner" verify --print-certs "$APK" | grep -i 'SHA-256' || true
+          done
 
       - uses: actions/upload-artifact@v6
         continue-on-error: true
