@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <img alt="Version" src="https://img.shields.io/badge/version-2.5.0--beta3-2563EB">
+  <img alt="Version" src="https://img.shields.io/badge/version-2.5.0--beta4-2563EB">
   <img alt="Android" src="https://img.shields.io/badge/Android-7%2B-3DDC84">
   <img alt="Kotlin" src="https://img.shields.io/badge/Kotlin-1.9-7F52FF">
 </p>
@@ -98,6 +98,10 @@
 ---
 
 ## تغییرات
+
+### 2.5.0-beta4 (۱۳ دسامبر ۲۰۲۶)
+
+- نشان پرو پایین لوگو و وسط آن است، با نوشتهٔ طلایی و کادر گرد، بدون زمینهٔ زرد.
 
 ### 2.5.0-beta3 (۱۳ دسامبر ۲۰۲۶)
 
