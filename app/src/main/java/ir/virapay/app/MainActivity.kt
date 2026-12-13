@@ -81,6 +81,7 @@ class MainActivity : BaseActivity() {
         setContentView(R.layout.activity_main)
         if (BuildConfig.IS_PRO) {
             findViewById<ImageView>(R.id.ivHomeLogo).setImageResource(R.drawable.virapay_logo_pro)
+            findViewById<TextView>(R.id.tvHomeTitle).setText(R.string.app_name_pro)
         }
         bindViews()
         setupListeners()

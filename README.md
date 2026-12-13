@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <img alt="Version" src="https://img.shields.io/badge/version-2.5.0--beta6-2563EB">
+  <img alt="Version" src="https://img.shields.io/badge/version-2.5.0--beta7-2563EB">
   <img alt="Android" src="https://img.shields.io/badge/Android-7%2B-3DDC84">
   <img alt="Kotlin" src="https://img.shields.io/badge/Kotlin-1.9-7F52FF">
 </p>
@@ -98,6 +98,10 @@
 ---
 
 ## تغییرات
+
+### 2.5.0-beta7 (۱۳ دسامبر ۲۰۲۶)
+
+- در صفحهٔ اصلی ویراپی پرو، کنار نام، کلمهٔ پرو هم آمده است.
 
 ### 2.5.0-beta6 (۱۳ دسامبر ۲۰۲۶)
 
