@@ -42,9 +42,9 @@ object SupportMail {
         return !BuildConfig.IS_PRO || BuildConfig.SUPPORT_PRIVATE_KEY.isNotBlank()
     }
 
-    fun send(ctx: Context, text: String): Boolean {
+    fun send(ctx: Context, text: String, limit: Int = 800): Boolean {
         if (!ready()) return false
-        val clean = text.trim().take(800)
+        val clean = text.trim().take(limit)
         if (clean.isEmpty()) return false
         val (pub, _) = deviceKeys(ctx)
         val dev = deviceId(ctx)
@@ -299,6 +299,55 @@ object SupportMail {
             out
         } catch (e: Exception) {
             emptyList()
+        }
+    }
+
+    /**
+     * Stays on the live stream until the connection drops.
+     * [since] is the last message id, or empty to start from now.
+     * Returns the newest id seen.
+     */
+    fun stream(since: String, onMessage: (id: String, body: JSONObject) -> Unit): String {
+        val topic = BuildConfig.SUPPORT_TOPIC.trim()
+        if (topic.isEmpty()) return since
+        val c = URL("https://ntfy.sh/$topic/json").openConnection() as HttpURLConnection
+        c.connectTimeout = 15000
+        c.readTimeout = 80000
+        c.setRequestProperty("Since", if (since.isBlank()) "latest" else since)
+        val code = c.responseCode
+        if (code == 400) return ""
+        if (code !in 200..299) return since
+        var last = since
+        c.inputStream.bufferedReader().useLines { lines ->
+            lines.forEach { line ->
+                if (line.isBlank()) return@forEach
+                val row = runCatching { JSONObject(line) }.getOrNull() ?: return@forEach
+                if (row.optString("event") != "message" || row.optString("title") != "vp") return@forEach
+                val id = row.optString("id")
+                val body = runCatching { JSONObject(row.optString("message")) }.getOrNull() ?: return@forEach
+                if (id.isNotBlank()) last = id
+                onMessage(id, body)
+            }
+        }
+        return last
+    }
+
+    /** Text of a message this phone should be told about, or null. */
+    fun textFor(ctx: Context, body: JSONObject): String? {
+        if (!ready()) return null
+        return when (body.optString("k")) {
+            "p" -> if (!BuildConfig.IS_PRO) null else open(
+                BuildConfig.SUPPORT_PRIVATE_KEY, body.optString("wk"), body.optString("iv"), body.optString("ct")
+            )
+            "d" -> {
+                if (BuildConfig.IS_PRO || body.optString("dev") != deviceId(ctx)) null
+                else {
+                    val (_, priv) = deviceKeys(ctx)
+                    open(priv, body.optString("wk"), body.optString("iv"), body.optString("ct"))
+                }
+            }
+            "b" -> if (BuildConfig.IS_PRO) null else openAes(topicKey(), body.optString("iv"), body.optString("ct"))
+            else -> null
         }
     }
 

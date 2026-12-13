@@ -188,8 +188,8 @@
     <string name="about_builder">سازنده</string>
     <string name="about_desc">ویراپِی پرداخت‌های کارت‌به‌کارت فروشگاه‌های سایتی و رباتی را از روی پیامک بانک تشخیص می‌دهد و واریز را با وب‌هوک امضاشده برای همان فروشگاه می‌فرستد. شمارهٔ کامل کارت‌ها فقط روی همین گوشی می‌ماند.</string>
     <string name="report_bug">گزارش خطا</string>
-    <string name="report_via_apps">ارسال گزارش به‌همراه لاگ‌های اخیر</string>
-    <string name="report_via_github">ثبت در گیت‌هاب</string>
+    <string name="report_sent">گزارش به صندوق پیام فرستاده شد</string>
+    <string name="report_fail">گزارش فرستاده نشد</string>
     <string name="message_builder">پیام به ویراپی</string>
     <string name="message_hint">پیام شما</string>
     <string name="message_empty">متن پیام را بنویسید</string>
@@ -394,8 +394,8 @@
     <string name="access_notif_why">تا وقتی برنامه بسته است هم خبر روشن بودن درگاه را نشان بدهد.</string>
     <string name="access_camera_title">دوربین</string>
     <string name="access_camera_why">برای خواندن بارکد اتصال فروشگاه. اگر نخواهید، از گالری هم می‌شود.</string>
-    <string name="access_battery_title">باتری نامحدود</string>
-    <string name="access_battery_why">تا گوشی برنامه را در پس‌زمینه نبندد و واریز جا نماند.</string>
+    <string name="access_battery_title">مدیریت باتری</string>
+    <string name="access_battery_why">تا گوشی برنامه را در پس‌زمینه نبندد. وقتی بدون محدودیت شود، تیک سبز می‌خورد.</string>
     <string name="access_bg_title">اجرا در پس‌زمینه</string>
     <string name="access_bg_why">روی این گوشی اجرای خودکار را هم روشن کنید، وگرنه بعد از قفل شدن صفحه درگاه می‌خوابد.</string>
     <string name="access_install_title">نصب به‌روزرسانی</string>

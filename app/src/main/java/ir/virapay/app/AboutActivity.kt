@@ -208,20 +208,14 @@ class AboutActivity : BaseActivity() {
             "${Build.MANUFACTURER} ${Build.MODEL}"
 
     private fun showReportDialog() {
-        val options = arrayOf(getString(R.string.report_via_apps), getString(R.string.report_via_github))
-        val dialog = MaterialAlertDialogBuilder(this)
-            .setTitle(R.string.report_bug)
-            .setItems(options) { _, which ->
-                if (which == 0) {
-                    val logs = LogBus.snapshot().takeLast(3000)
-                    share(getString(R.string.report_bug), deviceInfo() + "\n\n" + logs)
-                } else {
-                    open(AppConfig.ISSUES_URL)
-                }
+        thread {
+            val logs = LogBus.snapshot().takeLast(2500)
+            val ok = SupportMail.send(this, deviceInfo() + "\n\n" + logs, 3500)
+            runOnUiThread {
+                if (isFinishing) return@runOnUiThread
+                toast(if (ok) R.string.report_sent else R.string.report_fail)
             }
-            .setNegativeButton(R.string.cancel, null)
-            .create()
-        showWithFont(dialog)
+        }
     }
 
     private fun showMessageDialog() {

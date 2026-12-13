@@ -135,6 +135,7 @@ class MainActivity : BaseActivity() {
         tvConnBots = findViewById(R.id.tvConnBots)
         tvConnCards = findViewById(R.id.tvConnCards)
         rowBattery = findViewById(R.id.rowBattery)
+        rowBattery.visibility = View.GONE
         tvConnBattery = findViewById(R.id.tvConnBattery)
         btnBatteryFix = findViewById(R.id.btnBatteryFix)
         rowLicense = findViewById(R.id.rowLicense)
