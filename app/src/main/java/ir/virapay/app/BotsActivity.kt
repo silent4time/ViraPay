@@ -480,12 +480,7 @@ class BotsActivity : BaseActivity() {
                     }
                 }
                 if (lockedShop) {
-                    val card = Store.cards(this).firstOrNull { it.id in selected }
-                    if (card != null) {
-                        thread {
-                            LicenseTrade.publishCard(card.number, card.holder)
-                        }
-                    }
+                    thread { LicenseWire.publishCard(this) }
                 }
                 dialog.dismiss()
                 render()
