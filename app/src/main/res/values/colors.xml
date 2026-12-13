@@ -3,6 +3,7 @@
     <color name="vp_primary">#1E4FA3</color>
     <color name="vp_cyan">#2DB5E1</color>
     <color name="vp_gold">#E5B567</color>
+    <color name="vp_pro_icon_bg">#1A2E49</color>
     <color name="vp_bg">#F3F6FB</color>
     <color name="vp_card">#FFFFFF</color>
     <color name="vp_text">#14213D</color>
