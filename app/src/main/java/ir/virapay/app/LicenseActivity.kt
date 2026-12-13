@@ -1,5 +1,8 @@
 package ir.virapay.app
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.view.View
@@ -61,6 +64,7 @@ class LicenseActivity : BaseActivity() {
         }
         if (BuildConfig.IS_PRO) {
             findViewById<TextView>(R.id.tvFullFeatures).setText(R.string.license_pro_features)
+            setupIssue()
         }
         setupPrices()
         tilKey = findViewById(R.id.tilKey)
@@ -99,6 +103,103 @@ class LicenseActivity : BaseActivity() {
         val labels = plans.map { getString(R.string.license_plan_item, it.months) }
         spPlan.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, labels)
         showPrice()
+    }
+
+    private fun setupIssue() {
+        val panel = findViewById<View>(R.id.panelIssue)
+        panel.visibility = View.VISIBLE
+        val prefs = getSharedPreferences("virapay_issue", Context.MODE_PRIVATE)
+        val etDevice = findViewById<TextInputEditText>(R.id.etIssueDevice)
+        val sp = findViewById<Spinner>(R.id.spIssuePlan)
+        val etTg = findViewById<TextInputEditText>(R.id.etIssueTgToken)
+        val etTgChat = findViewById<TextInputEditText>(R.id.etIssueTgChat)
+        val etBale = findViewById<TextInputEditText>(R.id.etIssueBaleToken)
+        val etBaleChat = findViewById<TextInputEditText>(R.id.etIssueBaleChat)
+        val etKey = findViewById<TextInputEditText>(R.id.etIssueKey)
+        val tvResult = findViewById<TextView>(R.id.tvIssueResult)
+        sp.adapter = ArrayAdapter(
+            this,
+            android.R.layout.simple_spinner_dropdown_item,
+            LicenseCatalog.PLANS.map { getString(R.string.license_plan_item, it.months) },
+        )
+        etTg.setText(prefs.getString("tg", ""))
+        etTgChat.setText(prefs.getString("tg_chat", ""))
+        etBale.setText(prefs.getString("bale", ""))
+        etBaleChat.setText(prefs.getString("bale_chat", ""))
+        if (prefs.getString("key", "").isNullOrBlank() && BuildConfig.LICENSE_SIGNING_KEY.isBlank()) {
+            etKey.setText("")
+        } else {
+            etKey.hint = getString(R.string.issue_key_hint)
+        }
+        findViewById<View>(R.id.btnIssueSave).setOnClickListener {
+            prefs.edit()
+                .putString("tg", etTg.text?.toString().orEmpty().trim())
+                .putString("tg_chat", etTgChat.text?.toString().orEmpty().trim())
+                .putString("bale", etBale.text?.toString().orEmpty().trim())
+                .putString("bale_chat", etBaleChat.text?.toString().orEmpty().trim())
+                .apply()
+            val typed = etKey.text?.toString().orEmpty().trim()
+            if (typed.isNotEmpty()) {
+                if (LicenseIssuer.parsePrivate(typed) == null) {
+                    toast(R.string.issue_bad_key)
+                    return@setOnClickListener
+                }
+                prefs.edit().putString("key", typed).apply()
+                etKey.setText("")
+            }
+            toast(R.string.issue_saved)
+        }
+        findViewById<View>(R.id.btnIssue).setOnClickListener {
+            val device = etDevice.text?.toString().orEmpty()
+            val months = LicenseCatalog.PLANS[sp.selectedItemPosition.coerceIn(0, LicenseCatalog.PLANS.lastIndex)].months
+            val key = etKey.text?.toString().orEmpty().trim().ifBlank {
+                prefs.getString("key", null) ?: BuildConfig.LICENSE_SIGNING_KEY
+            }
+            if (key.isBlank()) {
+                toast(R.string.issue_no_key)
+                return@setOnClickListener
+            }
+            val hex = device.trim().lowercase().filter { it in '0'..'9' || it in 'a'..'f' }
+            if (hex.length != 64) {
+                toast(R.string.issue_bad_device)
+                return@setOnClickListener
+            }
+            findViewById<View>(R.id.btnIssue).isEnabled = false
+            val tgToken = etTg.text?.toString().orEmpty().trim()
+            val tgChat = etTgChat.text?.toString().orEmpty().trim()
+            val baleToken = etBale.text?.toString().orEmpty().trim()
+            val baleChat = etBaleChat.text?.toString().orEmpty().trim()
+            prefs.edit().putString("tg", tgToken).putString("tg_chat", tgChat)
+                .putString("bale", baleToken).putString("bale_chat", baleChat).apply()
+            thread {
+                val token = LicenseIssuer.issue(hex, months, key)
+                val note = if (token == null) "" else buildString {
+                    append("لایسنس ویراپی\n")
+                    append("مدت: ").append(months).append(" ماه\n")
+                    append("کد گوشی:\n").append(hex).append('\n')
+                    append("کد لایسنس:\n").append(token)
+                }
+                val tg = token != null && LicenseIssuer.sendArchive("telegram", tgToken, tgChat, note)
+                val bale = token != null && LicenseIssuer.sendArchive("bale", baleToken, baleChat, note)
+                runOnUiThread {
+                    if (isFinishing) return@runOnUiThread
+                    findViewById<View>(R.id.btnIssue).isEnabled = true
+                    if (token == null) {
+                        toast(R.string.issue_bad_key)
+                        return@runOnUiThread
+                    }
+                    tvResult.text = token
+                    val clip = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    clip.setPrimaryClip(ClipData.newPlainText("license", token))
+                    toast(R.string.issue_made)
+                    toast(when {
+                        tg && bale -> R.string.issue_sent_both
+                        tg || bale -> R.string.issue_sent_one
+                        else -> R.string.issue_sent_none
+                    })
+                }
+            }
+        }
     }
 
     private fun setupPrices() {

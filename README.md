@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <img alt="Version" src="https://img.shields.io/badge/version-2.5.0--beta13-2563EB">
+  <img alt="Version" src="https://img.shields.io/badge/version-2.5.0--beta14-2563EB">
   <img alt="Android" src="https://img.shields.io/badge/Android-7%2B-3DDC84">
   <img alt="Kotlin" src="https://img.shields.io/badge/Kotlin-1.9-7F52FF">
 </p>
@@ -98,6 +98,10 @@
 ---
 
 ## تغییرات
+
+### 2.5.0-beta14 (۱۳ دسامبر ۲۰۲۶)
+
+- در ویراپی پرو ساخت لایسنس با کد گوشی اضافه شد. نسخهٔ بایگانی به تلگرام و بله می‌رود.
 
 ### 2.5.0-beta13 (۱۳ دسامبر ۲۰۲۶)
 

@@ -403,4 +403,22 @@
     <string name="access_bg_ask">اجرای خودکار را در تنظیمات روشن کردید؟</string>
     <string name="access_yes">بله، روشن شد</string>
     <string name="access_not_yet">هنوز نه</string>
+    <string name="issue_title">ساخت لایسنس</string>
+    <string name="issue_help">کد گوشی را بگذارید و مدت را انتخاب کنید. کد لایسنس ساخته می‌شود و یک نسخه همراه کد گوشی به کانال تلگرام و بله فرستاده می‌شود.</string>
+    <string name="issue_device_hint">کد گوشی</string>
+    <string name="issue_make">ساخت لایسنس</string>
+    <string name="issue_tg_token">توکن ربات تلگرام</string>
+    <string name="issue_tg_chat">شناسه کانال تلگرام</string>
+    <string name="issue_bale_token">توکن ربات بله</string>
+    <string name="issue_bale_chat">شناسه کانال بله</string>
+    <string name="issue_key_hint">کلید ساخت لایسنس (یک بار)</string>
+    <string name="issue_save">ذخیره تنظیمات</string>
+    <string name="issue_saved">تنظیمات ذخیره شد</string>
+    <string name="issue_bad_device">کد گوشی باید همان کد ۶۴ حرفی داخل برنامه باشد</string>
+    <string name="issue_no_key">کلید ساخت لایسنس ذخیره نشده است</string>
+    <string name="issue_bad_key">با این کلید لایسنس معتبر ساخته نشد</string>
+    <string name="issue_made">لایسنس ساخته شد و کپی شد</string>
+    <string name="issue_sent_both">به تلگرام و بله فرستاده شد</string>
+    <string name="issue_sent_one">فقط به یکی از کانال‌ها فرستاده شد</string>
+    <string name="issue_sent_none">لایسنس ساخته شد، ولی به کانال‌ها نرسید</string>
 </resources>

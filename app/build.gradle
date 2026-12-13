@@ -33,6 +33,7 @@ def virapayCanSign = virapayKeystore.exists() && virapayStorePassword && virapay
 def shopToken = virapayPro ? virapaySecret("VIRAPAY_LICENSE_SHOP_TOKEN") : ""
 def supportTopic = virapaySecret("VIRAPAY_SUPPORT_TOPIC")
 def supportPriv = virapayPro ? virapaySecret("VIRAPAY_SUPPORT_PRIVATE_KEY") : ""
+def licenseSign = virapayPro ? virapaySecret("VIRAPAY_LICENSE_SIGNING_KEY") : ""
 def supportPubFile = file("support_public.txt")
 def supportPub = supportPubFile.exists() ? supportPubFile.getText("UTF-8").trim() : ""
 
@@ -44,8 +45,8 @@ android {
         applicationId "ir.virapay.app"
         minSdk 24
         targetSdk 34
-        versionCode 65
-        versionName "2.5.0-beta13"
+        versionCode 66
+        versionName "2.5.0-beta14"
 
         buildConfigField "String", "LICENSE_SERVER_URL", project.ext.virapayLicenseServerUrlField
         buildConfigField "String", "LICENSE_PUBLIC_KEY", project.ext.virapayLicensePublicKeyField
@@ -55,6 +56,7 @@ android {
         buildConfigField "String", "SUPPORT_TOPIC", '"' + escapeJavaString(supportTopic) + '"'
         buildConfigField "String", "SUPPORT_PUBLIC_KEY", '"' + escapeJavaString(supportPub) + '"'
         buildConfigField "String", "SUPPORT_PRIVATE_KEY", '"' + escapeJavaString(supportPriv) + '"'
+        buildConfigField "String", "LICENSE_SIGNING_KEY", '"' + escapeJavaString(licenseSign) + '"'
 
         manifestPlaceholders = [
                 appLabel   : virapayPro ? "ویراپی پرو" : "ویراپِی",
