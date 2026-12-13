@@ -421,4 +421,9 @@
     <string name="issue_sent_both">به تلگرام و بله فرستاده شد</string>
     <string name="issue_sent_one">فقط به یکی از کانال‌ها فرستاده شد</string>
     <string name="issue_sent_none">لایسنس ساخته شد، ولی به کانال‌ها نرسید</string>
+    <string name="copied">کپی شد</string>
+    <string name="copy_device">کپی کد گوشی</string>
+    <string name="copy_license">کپی لایسنس</string>
+    <string name="mail_channel">پیام ویراپی</string>
+    <string name="mail_arrived">پیام جدید رسید</string>
 </resources>

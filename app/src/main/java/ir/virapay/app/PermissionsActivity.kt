@@ -14,7 +14,6 @@ import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import com.google.android.material.button.MaterialButton
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
 
 /**
  * Lists the accesses the gateway needs, says why, and opens this phone's own
@@ -25,7 +24,6 @@ class PermissionsActivity : BaseActivity() {
     private lateinit var list: LinearLayout
     private var pendingRuntime: String? = null
     private val askedRuntime = HashSet<String>()
-    private var askedBackground = false
 
     private val runtimeLauncher =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
@@ -43,10 +41,6 @@ class PermissionsActivity : BaseActivity() {
 
     override fun onResume() {
         super.onResume()
-        if (askedBackground) {
-            askedBackground = false
-            askBackgroundConfirmed()
-        }
         render()
     }
 
@@ -78,10 +72,7 @@ class PermissionsActivity : BaseActivity() {
             "notif" -> askOrSettings(row.id, arrayOf(Manifest.permission.POST_NOTIFICATIONS))
             "camera" -> askOrSettings(row.id, arrayOf(Manifest.permission.CAMERA))
             "battery" -> startSafe(BatteryGuard.requestIgnoreIntent(packageName))
-            "bg" -> {
-                askedBackground = true
-                if (!BatteryGuard.openOemOrAppSettings(this)) askedBackground = false
-            }
+            "bg" -> BatteryGuard.openOemOrAppSettings(this)
             "install" -> startSafe(installIntent())
         }
     }
@@ -99,19 +90,6 @@ class PermissionsActivity : BaseActivity() {
             pendingRuntime = null
             startSafe(BatteryGuard.appDetailsIntent(packageName))
         }
-    }
-
-    private fun askBackgroundConfirmed() {
-        if (BatteryGuard.isOemAutostartConfirmed(this)) return
-        val dialog = MaterialAlertDialogBuilder(this)
-            .setMessage(R.string.access_bg_ask)
-            .setPositiveButton(R.string.access_yes) { _, _ ->
-                BatteryGuard.markOemAutostartConfirmed(this)
-                render()
-            }
-            .setNegativeButton(R.string.access_not_yet, null)
-            .create()
-        showWithFont(dialog)
     }
 
     private fun installIntent(): Intent {
@@ -156,7 +134,7 @@ class PermissionsActivity : BaseActivity() {
             BatteryGuard.isIgnoringBatteryOptimizations(this)
         })
         out.add(Row("bg", R.string.access_bg_title, R.string.access_bg_why) {
-            BatteryGuard.isOemAutostartConfirmed(this) && !BatteryGuard.isBackgroundRestricted(this)
+            !BatteryGuard.isBackgroundRestricted(this)
         })
         out.add(Row("install", R.string.access_install_title, R.string.access_install_why) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) packageManager.canRequestPackageInstalls() else true

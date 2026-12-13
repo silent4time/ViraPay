@@ -72,6 +72,9 @@ class LicenseActivity : BaseActivity() {
         btnActivate = findViewById(R.id.btnActivate)
         findViewById<TextView>(R.id.tvDevice).text =
             getString(R.string.license_device, LicenseFormat.ltr(LicenseManager.deviceHash(this)))
+        findViewById<View>(R.id.btnCopyDevice).setOnClickListener {
+            copyText(LicenseManager.deviceHash(this))
+        }
 
         val labels = plans.map { getString(R.string.license_plan_item, it.months) }
         spPlan.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, labels)
@@ -189,8 +192,8 @@ class LicenseActivity : BaseActivity() {
                         return@runOnUiThread
                     }
                     tvResult.text = token
-                    val clip = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                    clip.setPrimaryClip(ClipData.newPlainText("license", token))
+                    copyText(token, announce = false)
+                    findViewById<View>(R.id.btnCopyLicense).setOnClickListener { copyText(token) }
                     toast(R.string.issue_made)
                     toast(when {
                         tg && bale -> R.string.issue_sent_both
@@ -200,6 +203,12 @@ class LicenseActivity : BaseActivity() {
                 }
             }
         }
+    }
+
+    private fun copyText(value: String, announce: Boolean = true) {
+        val clip = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        clip.setPrimaryClip(ClipData.newPlainText("virapay", value))
+        if (announce) toast(R.string.copied)
     }
 
     private fun setupPrices() {

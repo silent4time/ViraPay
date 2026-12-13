@@ -1,5 +1,8 @@
 package ir.virapay.app
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.os.Bundle
 import android.view.View
 import android.view.ViewGroup
@@ -62,8 +65,10 @@ class InboxActivity : BaseActivity() {
                     return@runOnUiThread
                 }
                 for (mail in inbox) {
-                    val text = mail.device + "\n" + mail.text
-                    box.addView(line(text, false))
+                    box.addView(line(mail.text, false))
+                    box.addView(copyButton(R.string.copy_device, mail.device))
+                    val license = licenseIn(mail.text)
+                    if (license != null) box.addView(copyButton(R.string.copy_license, license))
                     if (mail.reply.isNotBlank()) {
                         box.addView(line(getString(R.string.support_reply) + ": " + mail.reply, true))
                     }
@@ -109,12 +114,31 @@ class InboxActivity : BaseActivity() {
         showWithFont(dialog)
     }
 
+    private fun copyButton(label: Int, value: String): MaterialButton {
+        return MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
+            text = getString(label)
+            setOnClickListener {
+                val clip = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                clip.setPrimaryClip(ClipData.newPlainText("virapay", value))
+                toast(R.string.copied)
+            }
+        }
+    }
+
+    private fun licenseIn(text: String): String? {
+        return text.lineSequence().map { it.trim() }.firstOrNull { line ->
+            val parts = line.split('.')
+            parts.size == 2 && parts[0].length > 20 && parts[1].length > 20
+        }
+    }
+
     private fun line(text: String, muted: Boolean): TextView {
         return TextView(this).apply {
             this.text = text
             textSize = 14f
             setTextColor(getColor(if (muted) R.color.vp_text_secondary else R.color.vp_text))
             textDirection = View.TEXT_DIRECTION_RTL
+            setTextIsSelectable(true)
             setPadding(0, 0, 0, 18)
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,

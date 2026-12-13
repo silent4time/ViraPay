@@ -251,6 +251,7 @@ class AboutActivity : BaseActivity() {
                 if (isFinishing || replies == null) return@runOnUiThread
                 replies.text = if (lines.isNullOrEmpty()) "" else
                     lines.joinToString("\n\n") { getString(R.string.support_reply) + ": " + it }
+                replies.setTextIsSelectable(true)
             }
         }
         dialog.setOnShowListener {

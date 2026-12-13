@@ -106,6 +106,46 @@ object SupportMail {
         return load(ctx)
     }
 
+    /** New messages since the last look. The first look only remembers what is already there. */
+    fun arrivals(ctx: Context): List<Pair<String, String>> {
+        if (!ready()) return emptyList()
+        val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val seen = HashSet(prefs.getStringSet("seen", emptySet()) ?: emptySet())
+        val found = ArrayList<Pair<String, String>>()
+        if (BuildConfig.IS_PRO) {
+            val box = inbox(ctx) ?: return emptyList()
+            for (item in box) {
+                if (item.id.isBlank()) continue
+                found.add(item.id to item.text)
+            }
+        } else {
+            val dev = deviceId(ctx)
+            val (_, priv) = deviceKeys(ctx)
+            for (row in pull()) {
+                val id = row.optString("id")
+                val msg = row.optJSONObject("body") ?: continue
+                val text = when (msg.optString("k")) {
+                    "d" -> if (msg.optString("dev") == dev) {
+                        open(priv, msg.optString("wk"), msg.optString("iv"), msg.optString("ct"))
+                    } else null
+                    "b" -> openAes(topicKey(), msg.optString("iv"), msg.optString("ct"))
+                    else -> null
+                }
+                if (id.isNotBlank() && !text.isNullOrBlank()) found.add(id to text)
+            }
+        }
+        if (!prefs.getBoolean("primed", false)) {
+            prefs.edit().putStringSet("seen", found.map { it.first }.toHashSet()).putBoolean("primed", true).apply()
+            return emptyList()
+        }
+        val fresh = found.filter { it.first !in seen }
+        if (fresh.isNotEmpty()) {
+            seen.addAll(fresh.map { it.first })
+            prefs.edit().putStringSet("seen", HashSet(seen)).apply()
+        }
+        return fresh
+    }
+
     /** Replies and broadcasts for this phone. */
     fun mine(ctx: Context): List<String>? {
         if (!ready()) return null
