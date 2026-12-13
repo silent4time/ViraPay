@@ -21,36 +21,14 @@
             android:orientation="vertical"
             android:padding="16dp">
 
-            <LinearLayout
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
+            <ImageView
+                android:id="@+id/ivAboutLogo"
+                android:layout_width="96dp"
+                android:layout_height="96dp"
                 android:layout_gravity="center_horizontal"
                 android:layout_marginTop="8dp"
-                android:gravity="center_horizontal"
-                android:orientation="vertical">
-
-                <ImageView
-                    android:layout_width="96dp"
-                    android:layout_height="96dp"
-                    android:contentDescription="@string/app_name"
-                    android:src="@drawable/virapay_logo" />
-
-                <TextView
-                    android:id="@+id/tvProBadge"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
-                    android:background="@drawable/bg_pro_badge"
-                    android:paddingStart="12dp"
-                    android:paddingTop="2dp"
-                    android:paddingEnd="12dp"
-                    android:paddingBottom="2dp"
-                    android:text="Pro"
-                    android:textColor="@color/vp_gold"
-                    android:textSize="12sp"
-                    android:textStyle="bold"
-                    android:visibility="gone" />
-            </LinearLayout>
+                android:contentDescription="@string/app_name"
+                android:src="@drawable/virapay_logo" />
 
             <TextView
                 android:id="@+id/tvAppName"

@@ -25,14 +25,15 @@ class AboutActivity : BaseActivity() {
         setupTopBar(R.string.about_title)
 
         val pro = BuildConfig.IS_PRO
+        findViewById<android.widget.ImageView>(R.id.ivAboutLogo).setImageResource(
+            if (pro) R.drawable.virapay_logo_pro else R.drawable.virapay_logo
+        )
         findViewById<TextView>(R.id.tvAppName).setText(if (pro) R.string.app_name_pro else R.string.app_name)
         findViewById<TextView>(R.id.tvVersion).text = getString(
             if (pro) R.string.about_version_pro else R.string.about_version,
             "\u200E" + versionName()
         )
         findViewById<TextView>(R.id.tvBuilder).text = AppConfig.BUILDER_NAME
-        findViewById<android.view.View>(R.id.tvProBadge).visibility =
-            if (pro) android.view.View.VISIBLE else android.view.View.GONE
 
         findViewById<MaterialButton>(R.id.btnReport).setOnClickListener { showReportDialog() }
         val btnMessage = findViewById<MaterialButton>(R.id.btnMessage)

@@ -14,6 +14,7 @@ import android.text.InputType
 import android.view.MotionEvent
 import android.view.View
 import android.widget.EditText
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
@@ -78,6 +79,9 @@ class MainActivity : BaseActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
+        if (BuildConfig.IS_PRO) {
+            findViewById<ImageView>(R.id.ivHomeLogo).setImageResource(R.drawable.virapay_logo_pro)
+        }
         bindViews()
         setupListeners()
         enforcePinGate()
