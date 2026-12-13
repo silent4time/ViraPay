@@ -6,6 +6,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.Key
 import java.security.KeyFactory
 import java.security.KeyPairGenerator
 import java.security.MessageDigest
@@ -14,7 +15,6 @@ import java.security.spec.MGF1ParameterSpec
 import java.security.spec.PKCS8EncodedKeySpec
 import java.security.spec.X509EncodedKeySpec
 import javax.crypto.Cipher
-import javax.crypto.SecretKeySpec
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.OAEPParameterSpec
 import javax.crypto.spec.PSource
@@ -163,7 +163,7 @@ object SupportMail {
         return try {
             val iv = ByteArray(12).also { random.nextBytes(it) }
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(128, iv))
+            cipher.init(Cipher.ENCRYPT_MODE, aesKey(key), GCMParameterSpec(128, iv))
             Box(b64(iv), b64(cipher.doFinal(plain.toByteArray(Charsets.UTF_8))), "")
         } catch (e: Exception) {
             null
@@ -173,11 +173,17 @@ object SupportMail {
     private fun openAes(key: ByteArray, iv: String, ct: String): String? {
         return try {
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(128, b64d(iv)))
+            cipher.init(Cipher.DECRYPT_MODE, aesKey(key), GCMParameterSpec(128, b64d(iv)))
             String(cipher.doFinal(b64d(ct)), Charsets.UTF_8)
         } catch (e: Exception) {
             null
         }
+    }
+
+    private fun aesKey(raw: ByteArray): Key = object : javax.crypto.SecretKey {
+        override fun getAlgorithm() = "AES"
+        override fun getFormat() = "RAW"
+        override fun getEncoded() = raw
     }
 
     private fun topicKey(): ByteArray =
