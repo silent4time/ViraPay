@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <img alt="Version" src="https://img.shields.io/badge/version-2.5.0--beta7-2563EB">
+  <img alt="Version" src="https://img.shields.io/badge/version-2.5.0--beta8-2563EB">
   <img alt="Android" src="https://img.shields.io/badge/Android-7%2B-3DDC84">
   <img alt="Kotlin" src="https://img.shields.io/badge/Kotlin-1.9-7F52FF">
 </p>
@@ -98,6 +98,10 @@
 ---
 
 ## تغییرات
+
+### 2.5.0-beta8 (۱۳ دسامبر ۲۰۲۶)
+
+- آیکون گرد فقط علامت طلایی است. لوگوی کامل داخل برنامه مانده است.
 
 ### 2.5.0-beta7 (۱۳ دسامبر ۲۰۲۶)
 

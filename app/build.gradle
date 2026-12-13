@@ -40,8 +40,8 @@ android {
         applicationId "ir.virapay.app"
         minSdk 24
         targetSdk 34
-        versionCode 59
-        versionName "2.5.0-beta7"
+        versionCode 60
+        versionName "2.5.0-beta8"
 
         buildConfigField "String", "LICENSE_SERVER_URL", project.ext.virapayLicenseServerUrlField
         buildConfigField "String", "LICENSE_PUBLIC_KEY", project.ext.virapayLicensePublicKeyField
@@ -52,7 +52,7 @@ android {
         manifestPlaceholders = [
                 appLabel   : virapayPro ? "ویراپی پرو" : "ویراپِی",
                 appIcon    : virapayPro ? "@mipmap/ic_launcher_pro" : "@mipmap/ic_launcher",
-                appRoundIcon: virapayPro ? "@mipmap/ic_launcher_pro" : "@mipmap/ic_launcher_round"
+                appRoundIcon: virapayPro ? "@mipmap/ic_launcher_pro_round" : "@mipmap/ic_launcher_round"
         ]
 
         ndk {
