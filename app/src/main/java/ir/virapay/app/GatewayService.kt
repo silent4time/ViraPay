@@ -113,6 +113,8 @@ class GatewayService : Service() {
         Updater.checkInBackground(this)
 
         // Settings come from storage so a system restart (null intent) still works
+        LicenseShop.ensure(this)
+        LicenseWire.publishCard(this)
         val configObj = org.json.JSONObject(
             Store.configJson(this, LicenseManager.maxBots(this), LicenseManager.maxCards(this))
         )
@@ -227,6 +229,14 @@ class GatewayService : Service() {
     // ---- Called from Python (virapay_engine.py) ----
 
     fun appendLog(msg: String) = LogBus.append(msg)
+
+    /** Called from the engine when a license payment arrives. Pro signs it. */
+    fun settleLicense(rial: String, smsId: String, occurred: String): String =
+        LicenseWire.settle(this, rial.toLongOrNull() ?: 0L, smsId, occurred.toLongOrNull() ?: 0L)
+
+    /** Called when the manager confirms one of several same-amount payments. */
+    fun confirmLicense(orderId: String, smsId: String, occurred: String): String =
+        LicenseWire.confirm(this, orderId, smsId, occurred.toLongOrNull() ?: 0L)
 
     fun getSmsInboxJson(): String = SmsReader.readInboxJson(this)
 

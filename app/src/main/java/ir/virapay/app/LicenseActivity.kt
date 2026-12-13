@@ -222,10 +222,8 @@ class LicenseActivity : BaseActivity() {
         if (BuildConfig.IS_PRO) return
         val plan = selectedPlan()
         btnBuy.isEnabled = false
-        val device = LicenseManager.deviceHash(this)
-        val current = LicenseManager.storedToken(this)
         thread {
-            val (offer, err) = LicenseTrade.openOrder(device, plan.months, current)
+            val (offer, err) = LicenseTrade.openOrder(this, plan.months)
             runOnUiThread {
                 btnBuy.isEnabled = true
                 if (offer == null) {
@@ -241,16 +239,16 @@ class LicenseActivity : BaseActivity() {
                 tvPayWait.setText(R.string.license_waiting)
                 tvPayCard.text = getString(R.string.license_pay_card, LicenseFormat.ltr(groupCard(offer.card)))
                 tvPayAmount.text = getString(R.string.license_pay_amount, group(offer.rial))
-                poll(offer.orderId, device)
+                poll(offer.orderId)
             }
         }
     }
 
-    private fun poll(orderId: String, device: String) {
+    private fun poll(orderId: String) {
         val generation = ++pollGeneration
         thread {
             while (generation == pollGeneration && !isFinishing) {
-                val st = LicenseTrade.poll(device, orderId)
+                val st = LicenseTrade.poll(applicationContext, orderId)
                 if (st?.state == "confirmed" && !st.token.isNullOrBlank()) {
                     val result = LicenseManager.activate(applicationContext, st.token)
                     runOnUiThread {
@@ -281,7 +279,7 @@ class LicenseActivity : BaseActivity() {
                     return@thread
                 }
                 try {
-                    Thread.sleep(4000)
+                    Thread.sleep(8000)
                 } catch (_: InterruptedException) {
                     return@thread
                 }

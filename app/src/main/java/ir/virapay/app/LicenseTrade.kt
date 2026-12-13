@@ -1,5 +1,6 @@
 package ir.virapay.app
 
+import android.content.Context
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
@@ -24,29 +25,22 @@ object LicenseTrade {
     }
 
     /** Offer on success. On failure the second value is the server error code, if any. */
-    fun openOrder(device: String, months: Int, currentToken: String?): Pair<Offer?, String> {
-        val body = JSONObject().put("device", device).put("months", months)
-        if (!currentToken.isNullOrBlank()) body.put("token", currentToken)
-        val (code, text) = post("/license/order", body.toString(), null)
-        if (code != 200 || text.isNullOrBlank()) {
-            val err = text?.let { runCatching { JSONObject(it).optString("error") }.getOrNull() }.orEmpty()
-            return null to err
-        }
-        val o = JSONObject(text)
-        if (!o.optBoolean("ok")) return null to o.optString("error")
-        val card = o.optString("card")
-        val id = o.optString("order_id")
-        if (card.length < 16 || id.isEmpty()) return null to "bad_offer"
-        return Offer(id, o.optLong("rial"), card, o.optString("holder"), o.optInt("months")) to ""
+    fun openOrder(ctx: Context, months: Int): Pair<Offer?, String> {
+        val card = LicenseWire.latestCard() ?: return null to "card_missing"
+        val plan = LicenseCatalog.byMonths(months) ?: return null to "bad_request"
+        val base = LicenseManager.expiresAt(ctx) ?: 0L
+        val id = LicenseWire.place(ctx, months, plan.rial, base) ?: return null to "network"
+        ctx.getSharedPreferences("virapay_buy", Context.MODE_PRIVATE)
+            .edit().putLong(id, System.currentTimeMillis() / 1000L).apply()
+        return Offer(id, plan.rial, card.number, card.holder, months) to ""
     }
 
-    fun poll(device: String, orderId: String): Status? {
-        val (code, text) = get("/license/order?device=$device&id=$orderId")
-        if (code != 200 || text.isNullOrBlank()) return null
-        val o = JSONObject(text)
-        if (!o.optBoolean("ok")) return null
-        val token = o.optString("token").ifBlank { null }
-        return Status(o.optString("state"), token)
+    fun poll(ctx: Context, orderId: String): Status? {
+        val token = LicenseWire.waitingToken(ctx, orderId)
+        if (!token.isNullOrBlank()) return Status("confirmed", token)
+        val at = ctx.getSharedPreferences("virapay_buy", Context.MODE_PRIVATE).getLong(orderId, 0L)
+        if (at > 0 && System.currentTimeMillis() / 1000L - at > 30 * 60) return Status("expired", null)
+        return Status("pending", null)
     }
 
     fun plans(): List<LicenseCatalog.Plan>? {

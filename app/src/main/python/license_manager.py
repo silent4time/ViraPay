@@ -129,9 +129,11 @@ class ManagerDesk:
             json.dump(self._state, f, ensure_ascii=False)
         os.replace(tmp, self.path)
 
-    def attach(self, api_url, token):
+    def attach(self, api_url, token, activity=None):
         self._hook = (api_url or "").strip()
         self._shop = (token or "").strip()
+        if activity is not None:
+            self._activity = activity
 
     def set_archive(self, channels):
         self._archive = channels if isinstance(channels, dict) else {}
@@ -368,6 +370,22 @@ class ManagerDesk:
         return self._post_json(url, None, payload)
 
     def _post_settle(self, url, token, payload):
+        if str(url or "").startswith("local:"):
+            if str(url).endswith("/reject"):
+                return 200, {"ok": True, "result": "rejected"}
+            activity = getattr(self, "_activity", None)
+            if activity is None:
+                return 0, None
+            try:
+                raw = activity.confirmLicense(
+                    str((payload or {}).get("order_id") or ""),
+                    str((payload or {}).get("sms_id") or ""),
+                    str(int((payload or {}).get("occurred_at") or 0)),
+                )
+                body = json.loads(str(raw))
+                return (200 if body.get("ok") else 409), body
+            except Exception:
+                return 0, None
         if not url or not token:
             return None, None
         return self._post_json(url, token, payload)

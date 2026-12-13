@@ -12,11 +12,13 @@ import java.security.spec.X509EncodedKeySpec
 /** Signs an offline license on the Pro phone. The ordinary app checks it. No server. */
 object LicenseIssuer {
 
-    fun issue(device: String, months: Int, privateKeyText: String): String? {
+    fun issue(device: String, months: Int, privateKeyText: String, startSec: Long = 0L): String? {
         val dev = device.trim().lowercase().filter { it in '0'..'9' || it in 'a'..'f' }
         if (dev.length != 64 || months <= 0) return null
         val pk = parsePrivate(privateKeyText) ?: return null
-        val exp = System.currentTimeMillis() / 1000L + months * 30L * 86400L
+        val now = System.currentTimeMillis() / 1000L
+        val start = if (startSec > now) startSec else now
+        val exp = start + months * 30L * 86400L
         val raw = OfflineLicense.canonical(dev, exp)
         val token = try {
             val key = KeyFactory.getInstance("EC").generatePrivate(PKCS8EncodedKeySpec(pk))

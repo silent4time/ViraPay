@@ -126,9 +126,9 @@ object SupportMail {
         return out
     }
 
-    private data class Box(val iv: String, val ct: String, val wk: String)
+    internal data class Box(val iv: String, val ct: String, val wk: String)
 
-    private fun seal(pubB64: String, plain: String): Box? {
+    internal fun seal(pubB64: String, plain: String): Box? {
         return try {
             val aes = ByteArray(32).also { random.nextBytes(it) }
             val sealed = sealAes(aes, plain) ?: return null
@@ -144,7 +144,7 @@ object SupportMail {
         }
     }
 
-    private fun open(privB64: String, wk: String, iv: String, ct: String): String? {
+    internal fun open(privB64: String, wk: String, iv: String, ct: String): String? {
         return try {
             val rsa = Cipher.getInstance("RSA/ECB/OAEPWithSHA-256AndMGF1Padding")
             rsa.init(
@@ -159,7 +159,7 @@ object SupportMail {
         }
     }
 
-    private fun sealAes(key: ByteArray, plain: String): Box? {
+    internal fun sealAes(key: ByteArray, plain: String): Box? {
         return try {
             val iv = ByteArray(12).also { random.nextBytes(it) }
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
@@ -170,7 +170,7 @@ object SupportMail {
         }
     }
 
-    private fun openAes(key: ByteArray, iv: String, ct: String): String? {
+    internal fun openAes(key: ByteArray, iv: String, ct: String): String? {
         return try {
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.DECRYPT_MODE, aesKey(key), GCMParameterSpec(128, b64d(iv)))
@@ -186,7 +186,7 @@ object SupportMail {
         override fun getEncoded() = raw
     }
 
-    private fun topicKey(): ByteArray =
+    internal fun topicKey(): ByteArray =
         MessageDigest.getInstance("SHA-256").digest(BuildConfig.SUPPORT_TOPIC.toByteArray(Charsets.UTF_8))
 
     private fun publicKey(b64: String) =
@@ -195,9 +195,9 @@ object SupportMail {
     private fun privateKey(b64: String) =
         KeyFactory.getInstance("RSA").generatePrivate(PKCS8EncodedKeySpec(b64d(b64)))
 
-    private fun deviceId(ctx: Context): String = LicenseManager.deviceHash(ctx).take(16)
+    internal fun deviceId(ctx: Context): String = LicenseManager.deviceHash(ctx).take(16)
 
-    private fun deviceKeys(ctx: Context): Pair<String, String> {
+    internal fun deviceKeys(ctx: Context): Pair<String, String> {
         val p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val pub = p.getString("pub", null)
         val priv = p.getString("priv", null)
@@ -211,7 +211,7 @@ object SupportMail {
         return pubB64 to privB64
     }
 
-    private fun post(body: JSONObject): String? {
+    internal fun post(body: JSONObject): String? {
         val topic = BuildConfig.SUPPORT_TOPIC.trim()
         if (topic.isEmpty()) return null
         return try {
@@ -230,7 +230,12 @@ object SupportMail {
         }
     }
 
-    private fun pull(): List<JSONObject> {
+    private var pulledAt = 0L
+    private var pulledRows: List<JSONObject> = emptyList()
+
+    internal fun pull(): List<JSONObject> {
+        val now = System.currentTimeMillis()
+        if (now - pulledAt < 5000) return pulledRows
         val topic = BuildConfig.SUPPORT_TOPIC.trim()
         if (topic.isEmpty()) return emptyList()
         return try {
@@ -249,6 +254,8 @@ object SupportMail {
                     out.add(JSONObject().put("id", row.optString("id")).put("body", body))
                 }
             }
+            pulledRows = out
+            pulledAt = System.currentTimeMillis()
             out
         } catch (e: Exception) {
             emptyList()

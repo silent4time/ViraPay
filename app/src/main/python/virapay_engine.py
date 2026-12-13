@@ -1153,7 +1153,7 @@ def start_gateway_loop(activity, work_dir, config_json):
     license_desk = lm.ManagerDesk(work_dir, activity.appendLog)
     for _shop in shops:
         if _shop.get("id") == lm.LICENSE_SHOP_ID:
-            license_desk.attach(_shop.get("api_url") or "", _shop.get("api_token") or "")
+            license_desk.attach("local://license", "local", activity)
             license_desk.set_archive(cfg.get("license_archive") or {})
     links = {}
     sender_cards = {}
@@ -1301,9 +1301,20 @@ def start_gateway_loop(activity, work_dir, config_json):
             pick.get("payer_last4") or "",
             pick.get("sms_account_last4") or "",
         )
-        status, resp, error = await asyncio.to_thread(
-            post_signed_json_body, shop.get("api_url") or "", shop.get("api_token") or "", payload,
-        )
+        if shop.get("id") == lm.LICENSE_SHOP_ID:
+            try:
+                raw = activity.settleLicense(str(int(rial)), str(sms_id), str(int(dep.get("occurred_at") or dep.get("ts") or 0)))
+                resp = json.loads(str(raw))
+                if resp.get("error") == "no_key":
+                    status, resp, error = 0, None, "no_key"
+                else:
+                    status, error = 200, None
+            except Exception as exc:
+                status, resp, error = 0, None, str(exc)
+        else:
+            status, resp, error = await asyncio.to_thread(
+                post_signed_json_body, shop.get("api_url") or "", shop.get("api_token") or "", payload,
+            )
         tkey = (shop["id"], sms_id)
         n = vitrin_tries.get(tkey, 0) + 1
         action, st, detail = vitrin_outcome(status, resp, error, n)
@@ -1324,8 +1335,8 @@ def start_gateway_loop(activity, work_dir, config_json):
                     orders = resp.get("orders")
                     if isinstance(orders, list) and len(orders) > 1:
                         license_desk.note_review(
-                            lm.settle_url(shop.get("api_url") or ""),
-                            shop.get("api_token") or "",
+                            "local://license",
+                            "local",
                             {"telegram": shop.get("backup_telegram") or "", "bale": shop.get("backup_bale") or ""},
                             int(rial or 0),
                             int(dep.get("occurred_at") or dep.get("ts") or 0) or int(time.time()),
