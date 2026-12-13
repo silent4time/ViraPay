@@ -79,6 +79,7 @@ jobs:
           VIRAPAY_STORE_PASSWORD: ${{ secrets.VIRAPAY_STORE_PASSWORD }}
           VIRAPAY_KEY_PASSWORD: ${{ secrets.VIRAPAY_KEY_PASSWORD }}
           VIRAPAY_KEY_ALIAS: ${{ secrets.VIRAPAY_KEY_ALIAS }}
+          VIRAPAY_SUPPORT_TOPIC: ${{ secrets.VIRAPAY_SUPPORT_TOPIC }}
         run: gradle assembleRelease --no-daemon
 
       - name: Keep the standard APK
@@ -93,6 +94,8 @@ jobs:
           VIRAPAY_KEY_PASSWORD: ${{ secrets.VIRAPAY_KEY_PASSWORD }}
           VIRAPAY_KEY_ALIAS: ${{ secrets.VIRAPAY_KEY_ALIAS }}
           VIRAPAY_LICENSE_SHOP_TOKEN: ${{ secrets.VIRAPAY_LICENSE_SHOP_TOKEN }}
+          VIRAPAY_SUPPORT_TOPIC: ${{ secrets.VIRAPAY_SUPPORT_TOPIC }}
+          VIRAPAY_SUPPORT_PRIVATE_KEY: ${{ secrets.VIRAPAY_SUPPORT_PRIVATE_KEY }}
         run: |
           if [ -z "$VIRAPAY_LICENSE_SHOP_TOKEN" ]; then
             echo "VIRAPAY_LICENSE_SHOP_TOKEN is not set. The Pro APK is skipped."

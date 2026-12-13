@@ -6,14 +6,12 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.OpenableColumns
-import android.util.Base64
 import android.widget.CheckBox
 import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.textfield.TextInputEditText
-import org.json.JSONObject
 import kotlin.concurrent.thread
 
 /** About: builder, bug report, message to the builder. No extra permissions are needed. */
@@ -246,6 +244,15 @@ class AboutActivity : BaseActivity() {
             if (text.isEmpty()) toast(R.string.message_empty)
             else share(getString(R.string.message_builder), text + "\n\n— " + deviceInfo())
         }
+        val replies = view.findViewById<TextView>(R.id.tvSupportReplies)
+        thread {
+            val lines = SupportMail.mine(this)
+            runOnUiThread {
+                if (isFinishing || replies == null) return@runOnUiThread
+                replies.text = if (lines.isNullOrEmpty()) "" else
+                    lines.joinToString("\n\n") { getString(R.string.support_reply) + ": " + it }
+            }
+        }
         dialog.setOnShowListener {
             dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 val text = SupportMask.clean(et.text?.toString().orEmpty().trim()).take(2000)
@@ -253,31 +260,28 @@ class AboutActivity : BaseActivity() {
                     toast(R.string.message_empty)
                     return@setOnClickListener
                 }
-                val body = JSONObject()
-                    .put("device", LicenseManager.deviceHash(this))
-                    .put("text", text)
-                    .put("license_note", licenseNote() + " · " + LicenseManager.deviceHash(this).take(8))
+                var outgoing = text
                 if (attach.isChecked) {
-                    body.put("version", versionName())
-                    body.put("model", Build.MANUFACTURER + " " + Build.MODEL)
-                    body.put("logs", SupportMask.clean(LogBus.snapshot().takeLast(4000)).take(2000))
+                    outgoing = outgoing + "\n" + versionName() + " · " + Build.MANUFACTURER + " " + Build.MODEL
                 }
-                val bytes = attachedBytes
-                if (bytes != null) {
-                    body.put("filename", attachedName ?: "file")
-                    body.put("file_b64", Base64.encodeToString(bytes, Base64.NO_WRAP))
+                if (attachedBytes != null) {
+                    outgoing = outgoing + "\n" + (attachedName ?: "")
+                }
+                if (!SupportMail.ready()) {
+                    toast(R.string.support_not_ready)
+                    return@setOnClickListener
                 }
                 dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE).isEnabled = false
                 thread {
-                    val (ticket, err) = LicenseTrade.sendSupport(body)
+                    val ok = SupportMail.send(this, outgoing)
                     runOnUiThread {
                         if (isFinishing) return@runOnUiThread
-                        if (ticket != null) {
-                            toast(getString(R.string.support_sent, ticket))
+                        if (ok) {
+                            toast(R.string.support_sent_plain)
                             dialog.dismiss()
                         } else {
                             dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE).isEnabled = true
-                            toast(if (err == "limited") R.string.support_limit else R.string.support_fail)
+                            toast(R.string.support_fail)
                         }
                     }
                 }
@@ -286,9 +290,6 @@ class AboutActivity : BaseActivity() {
         dialog.setOnDismissListener { fileLabel = null }
         showWithFont(dialog)
     }
-
-    private fun licenseNote(): String =
-        if (LicenseManager.isLicensed(this)) "لایسنس: فعال" else "لایسنس: رایگان"
 
     private fun fileName(uri: Uri): String {
         val cursor = contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)

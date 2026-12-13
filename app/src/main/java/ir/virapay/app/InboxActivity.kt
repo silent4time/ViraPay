@@ -33,7 +33,7 @@ class InboxActivity : BaseActivity() {
             return
         }
         thread {
-            val ok = LicenseTrade.broadcast(text)
+            val ok = SupportMail.broadcast(text)
             runOnUiThread {
                 if (isFinishing) return@runOnUiThread
                 toast(if (ok) R.string.support_broadcast_ok else R.string.support_broadcast_fail)
@@ -49,37 +49,27 @@ class InboxActivity : BaseActivity() {
         val box = findViewById<LinearLayout>(R.id.boxInbox)
         box.removeAllViews()
         thread {
-            val inbox = LicenseTrade.inbox()
+            val inbox = SupportMail.inbox(this)
             runOnUiThread {
                 if (isFinishing) return@runOnUiThread
                 box.removeAllViews()
                 if (inbox == null) {
+                    box.addView(line(getString(R.string.support_not_ready), true))
+                    return@runOnUiThread
+                }
+                if (inbox.isEmpty()) {
                     box.addView(line(getString(R.string.support_inbox_empty), true))
                     return@runOnUiThread
                 }
-                val broadcasts = inbox.replies.filter { it.ticket == "*" }
-                if (broadcasts.isNotEmpty()) {
-                    box.addView(line(getString(R.string.support_broadcasts), false))
-                    for (note in broadcasts) box.addView(line(note.text, true))
-                }
-                if (inbox.messages.isEmpty() && broadcasts.isEmpty()) {
-                    box.addView(line(getString(R.string.support_inbox_empty), true))
-                    return@runOnUiThread
-                }
-                for (mail in inbox.messages) {
-                    val text = buildString {
-                        append(mail.ticket)
-                        if (mail.note.isNotBlank()) append("\n").append(mail.note)
-                        append("\n").append(mail.text)
-                        if (mail.filename.isNotBlank()) append("\n").append(mail.filename)
-                    }
+                for (mail in inbox) {
+                    val text = mail.device + "\n" + mail.text
                     box.addView(line(text, false))
-                    for (reply in inbox.replies.filter { it.ticket == mail.ticket }) {
-                        box.addView(line(getString(R.string.support_reply) + ": " + reply.text, true))
+                    if (mail.reply.isNotBlank()) {
+                        box.addView(line(getString(R.string.support_reply) + ": " + mail.reply, true))
                     }
                     val reply = MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle)
                     reply.text = getString(R.string.support_reply)
-                    reply.setOnClickListener { askReply(mail.ticket) }
+                    reply.setOnClickListener { askReply(mail) }
                     box.addView(reply)
                 }
                 Fonts.apply(box)
@@ -87,11 +77,11 @@ class InboxActivity : BaseActivity() {
         }
     }
 
-    private fun askReply(ticket: String) {
+    private fun askReply(mail: SupportMail.Item) {
         val input = TextInputEditText(this)
         input.hint = getString(R.string.support_reply_hint)
         val dialog = MaterialAlertDialogBuilder(this)
-            .setTitle(ticket)
+            .setTitle(mail.device)
             .setView(input)
             .setPositiveButton(R.string.support_reply, null)
             .setNegativeButton(R.string.cancel, null)
@@ -104,7 +94,7 @@ class InboxActivity : BaseActivity() {
                     return@setOnClickListener
                 }
                 thread {
-                    val ok = LicenseTrade.reply(ticket, text)
+                    val ok = SupportMail.reply(this, mail.id, mail.device, mail.pub, text)
                     runOnUiThread {
                         if (isFinishing) return@runOnUiThread
                         toast(if (ok) R.string.support_reply_ok else R.string.support_reply_fail)

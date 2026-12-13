@@ -31,6 +31,10 @@ def virapayKeyPassword = virapaySecret("VIRAPAY_KEY_PASSWORD")
 def virapayKeyAlias = virapaySecret("VIRAPAY_KEY_ALIAS") ?: "virapay"
 def virapayCanSign = virapayKeystore.exists() && virapayStorePassword && virapayKeyPassword
 def shopToken = virapayPro ? virapaySecret("VIRAPAY_LICENSE_SHOP_TOKEN") : ""
+def supportTopic = virapaySecret("VIRAPAY_SUPPORT_TOPIC")
+def supportPriv = virapayPro ? virapaySecret("VIRAPAY_SUPPORT_PRIVATE_KEY") : ""
+def supportPubFile = file("support_public.txt")
+def supportPub = supportPubFile.exists() ? supportPubFile.getText("UTF-8").trim() : ""
 
 android {
     namespace 'ir.virapay.app'
@@ -40,14 +44,17 @@ android {
         applicationId "ir.virapay.app"
         minSdk 24
         targetSdk 34
-        versionCode 64
-        versionName "2.5.0-beta12"
+        versionCode 65
+        versionName "2.5.0-beta13"
 
         buildConfigField "String", "LICENSE_SERVER_URL", project.ext.virapayLicenseServerUrlField
         buildConfigField "String", "LICENSE_PUBLIC_KEY", project.ext.virapayLicensePublicKeyField
         buildConfigField "boolean", "IS_PRO", virapayPro ? "true" : "false"
         buildConfigField "String", "UPDATE_CHANNEL", virapayPro ? "\"beta\"" : "\"stable\""
         buildConfigField "String", "LICENSE_SHOP_TOKEN", '"' + escapeJavaString(shopToken) + '"'
+        buildConfigField "String", "SUPPORT_TOPIC", '"' + escapeJavaString(supportTopic) + '"'
+        buildConfigField "String", "SUPPORT_PUBLIC_KEY", '"' + escapeJavaString(supportPub) + '"'
+        buildConfigField "String", "SUPPORT_PRIVATE_KEY", '"' + escapeJavaString(supportPriv) + '"'
 
         manifestPlaceholders = [
                 appLabel   : virapayPro ? "ویراپی پرو" : "ویراپِی",
