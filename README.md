@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <img alt="Version" src="https://img.shields.io/badge/version-2.5.0--beta11-2563EB">
+  <img alt="Version" src="https://img.shields.io/badge/version-2.5.0--beta12-2563EB">
   <img alt="Android" src="https://img.shields.io/badge/Android-7%2B-3DDC84">
   <img alt="Kotlin" src="https://img.shields.io/badge/Kotlin-1.9-7F52FF">
 </p>
@@ -98,6 +98,10 @@
 ---
 
 ## تغییرات
+
+### 2.5.0-beta12 (۱۳ دسامبر ۲۰۲۶)
+
+- فهرست دسترسی‌ها با دلیل هر کدام اضافه شد. بعد از روشن کردن، تیک سبز می‌خورد.
 
 ### 2.5.0-beta11 (۱۳ دسامبر ۲۰۲۶)
 

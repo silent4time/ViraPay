@@ -35,6 +35,11 @@ class SettingsActivity : BaseActivity() {
 
     private fun render() {
         val items = mutableListOf(
+            Item("🔓", R.string.access_title, {
+                if (PermissionsActivity.ready(this)) getString(R.string.access_on) else getString(R.string.access_go)
+            }) {
+                startActivity(Intent(this, PermissionsActivity::class.java))
+            },
             Item("🤖", R.string.bots_title, { getString(R.string.settings_count_bots, Store.bots(this).size) }) {
                 startActivity(Intent(this, BotsActivity::class.java))
             },

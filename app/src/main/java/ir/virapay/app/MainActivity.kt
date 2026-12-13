@@ -76,6 +76,8 @@ class MainActivity : BaseActivity() {
             if (hasSmsPermission()) launchService() else toast(R.string.sms_permission_needed)
         }
 
+    private var offeredPermissions = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
@@ -101,6 +103,10 @@ class MainActivity : BaseActivity() {
         ui.post(ticker)
         BatteryGuard.onReturned(this) { refreshBatteryStatus() }
         if (Session.isUnlocked(this)) autoStartIfNeeded()
+        if (Session.isUnlocked(this) && !offeredPermissions && !PermissionsActivity.ready(this)) {
+            offeredPermissions = true
+            startActivity(Intent(this, PermissionsActivity::class.java))
+        }
     }
 
     private fun refreshBatteryStatus() {

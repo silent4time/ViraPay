@@ -40,6 +40,10 @@
             android:exported="false" />
 
         <activity
+            android:name=".PermissionsActivity"
+            android:exported="false" />
+
+        <activity
             android:name=".BotsActivity"
             android:exported="false" />
 

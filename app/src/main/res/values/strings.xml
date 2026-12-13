@@ -380,4 +380,26 @@
     <string name="autostart_notif_boot">ویراپی آماده است — برای فعال‌سازی درگاه ضربه بزنید</string>
     <string name="log_auto_started">✅ درگاه به‌طور خودکار روشن شد</string>
     <string name="log_auto_start_failed">⚠️ روشن شدن خودکار درگاه ممکن نشد؛ دکمهٔ «شروع» را بزنید</string>
+    <string name="access_title">دسترسی‌های لازم</string>
+    <string name="access_intro">هر مورد را جدا روشن کنید. دلیلش زیر همان مورد نوشته شده است. با زدن روی آن، تنظیمات همین گوشی باز می‌شود. وقتی روشن شد و برگشتید، تیک سبز می‌خورد.</string>
+    <string name="access_on">✓  روشن شد</string>
+    <string name="access_go">فعال‌سازی</string>
+    <string name="access_done">ادامه</string>
+    <string name="access_sms_title">خواندن پیامک</string>
+    <string name="access_sms_why">تا واریز کارت‌به‌کارت را از پیامک بانک ببیند و همان را تأیید کند.</string>
+    <string name="access_send_title">ارسال پیامک</string>
+    <string name="access_send_why">فقط برای رساندن رسید کوتاه به خط پنل فروشگاه، وقتی این روش را روشن کرده باشید.</string>
+    <string name="access_notif_title">اعلان</string>
+    <string name="access_notif_why">تا وقتی برنامه بسته است هم خبر روشن بودن درگاه را نشان بدهد.</string>
+    <string name="access_camera_title">دوربین</string>
+    <string name="access_camera_why">برای خواندن بارکد اتصال فروشگاه. اگر نخواهید، از گالری هم می‌شود.</string>
+    <string name="access_battery_title">باتری نامحدود</string>
+    <string name="access_battery_why">تا گوشی برنامه را در پس‌زمینه نبندد و واریز جا نماند.</string>
+    <string name="access_bg_title">اجرا در پس‌زمینه</string>
+    <string name="access_bg_why">روی این گوشی اجرای خودکار را هم روشن کنید، وگرنه بعد از قفل شدن صفحه درگاه می‌خوابد.</string>
+    <string name="access_install_title">نصب به‌روزرسانی</string>
+    <string name="access_install_why">تا نسخهٔ جدید را از داخل خود برنامه نصب کند.</string>
+    <string name="access_bg_ask">اجرای خودکار را در تنظیمات روشن کردید؟</string>
+    <string name="access_yes">بله، روشن شد</string>
+    <string name="access_not_yet">هنوز نه</string>
 </resources>
