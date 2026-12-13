@@ -75,6 +75,7 @@ class CardsActivity : BaseActivity() {
                 getString(R.string.card_shops_line, shops.joinToString("، ") { it.displayLabel() })
             }
             v.setOnClickListener { showCardDialog(card) }
+            v.findViewById<View>(R.id.btnDelete).setOnClickListener { confirmDelete(card) }
             v.setOnLongClickListener { confirmDelete(card); true }
             llList.addView(v)
         }
