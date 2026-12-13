@@ -152,9 +152,9 @@ jobs:
             exit 0
           fi
           TAG="pro-v${{ steps.ver.outputs.version }}"
-          NOTES="این پیش‌نویس فقط برای ویراپی پرو است و در فهرست انتشار عمومی قرار نمی‌گیرد."
+          NOTES="نسخهٔ پرو. در فهرست آخرین نسخهٔ عمومی قرار نمی‌گیرد."
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" $PRO --clobber
           else
-            gh release create "$TAG" $PRO --draft --title "ViraPay Pro ${{ steps.ver.outputs.version }}" --notes "$NOTES"
+            gh release create "$TAG" $PRO --prerelease --title "ViraPay Pro ${{ steps.ver.outputs.version }}" --notes "$NOTES"
           fi
