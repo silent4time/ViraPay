@@ -122,6 +122,16 @@ object Store {
                     .also { o -> bot.dest?.let { o.put("dest", it.toJson()) } }
             )
         }
-        return JSONObject().put("bots", botsArr).put("app_version", BuildConfig.VERSION_NAME).toString()
+        return JSONObject().put("bots", botsArr).put("app_version", BuildConfig.VERSION_NAME)
+            .put("license_archive", archiveChannels(ctx)).toString()
+    }
+
+    private fun archiveChannels(ctx: Context): JSONObject {
+        val p = ctx.getSharedPreferences("virapay_issue", Context.MODE_PRIVATE)
+        return JSONObject()
+            .put("tg", p.getString("tg", "").orEmpty())
+            .put("tg_chat", p.getString("tg_chat", "").orEmpty())
+            .put("bale", p.getString("bale", "").orEmpty())
+            .put("bale_chat", p.getString("bale_chat", "").orEmpty())
     }
 }

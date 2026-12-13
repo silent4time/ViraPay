@@ -133,6 +133,42 @@ class ManagerDesk:
         self._hook = (api_url or "").strip()
         self._shop = (token or "").strip()
 
+    def set_archive(self, channels):
+        self._archive = channels if isinstance(channels, dict) else {}
+
+    def archive(self, device, months, token, order_id=""):
+        """A license that was just signed, automatic or by the manager, goes to the private channels."""
+        device = str(device or "").strip().lower()
+        token = str(token or "").strip()
+        if len(device) != 64 or "." not in token:
+            return
+        key = str(order_id or token[:40])
+        with self._lock:
+            done = list(self._state.get("archived") or [])
+            if key in done:
+                return
+            done.append(key)
+            self._state["archived"] = done[-80:]
+            self._save()
+        text = "لایسنس ویراپی\nمدت: %s ماه\nکد گوشی:\n%s\nکد لایسنس:\n%s" % (int(months or 0), device, token)
+        channels = getattr(self, "_archive", None) or {}
+        sent = False
+        for which, tok_key, chat_key in (
+            ("telegram", "tg", "tg_chat"),
+            ("bale", "bale", "bale_chat"),
+        ):
+            bot = str(channels.get(tok_key) or "").strip()
+            chat = str(channels.get(chat_key) or "").strip()
+            if not bot or not chat:
+                continue
+            status, _body = self._api(which, bot, "sendMessage", {"chat_id": chat, "text": text[:3500]})
+            if status == 200:
+                sent = True
+        if sent:
+            self.log("🟢 لایسنس خودکار به کانال بایگانی فرستاده شد")
+        else:
+            self.log("⚠️ لایسنس ساخته شد، ولی به کانال بایگانی نرسید")
+
     def note_review(self, settle, token, bots, rial, occurred_at, sms_id, orders, kind="clash"):
         sms_id = str(sms_id or "")
         if not sms_id or not settle or not token:
@@ -301,6 +337,7 @@ class ManagerDesk:
         })
         if status == 200 and isinstance(body, dict) and body.get("result") == "confirmed":
             self._state["pending"].pop(sms_id, None)
+            self.archive(body.get("device"), body.get("months"), body.get("token"), order_id)
             self._answer(which, token, qid, "لایسنس این سفارش ثبت شد")
             self.log("✅ لایسنس: مدیر یکی از سفارش‌های هم‌مبلغ را تأیید کرد")
         elif status == 409:

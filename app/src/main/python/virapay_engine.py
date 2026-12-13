@@ -1154,6 +1154,7 @@ def start_gateway_loop(activity, work_dir, config_json):
     for _shop in shops:
         if _shop.get("id") == lm.LICENSE_SHOP_ID:
             license_desk.attach(_shop.get("api_url") or "", _shop.get("api_token") or "")
+            license_desk.set_archive(cfg.get("license_archive") or {})
     links = {}
     sender_cards = {}
     for s in shops:
@@ -1316,18 +1317,21 @@ def start_gateway_loop(activity, work_dir, config_json):
             else:
                 _log_delivered(shop, st, rial)
             _stat(shop, st if action == "done" else ST_FAILED, rial, sms_id, stat_card, sender_name, detail)
-            if action == "done" and shop.get("id") == lm.LICENSE_SHOP_ID and st == ST_REVIEW and isinstance(resp, dict):
-                orders = resp.get("orders")
-                if isinstance(orders, list) and len(orders) > 1:
-                    license_desk.note_review(
-                        lm.settle_url(shop.get("api_url") or ""),
-                        shop.get("api_token") or "",
-                        {"telegram": shop.get("backup_telegram") or "", "bale": shop.get("backup_bale") or ""},
-                        int(rial or 0),
-                        int(dep.get("occurred_at") or dep.get("ts") or 0) or int(time.time()),
-                        sms_id,
-                        orders,
-                    )
+            if action == "done" and shop.get("id") == lm.LICENSE_SHOP_ID and isinstance(resp, dict):
+                if resp.get("result") == "confirmed" and resp.get("token") and resp.get("device"):
+                    license_desk.archive(resp.get("device"), resp.get("months"), resp.get("token"), resp.get("order_id") or "")
+                if st == ST_REVIEW:
+                    orders = resp.get("orders")
+                    if isinstance(orders, list) and len(orders) > 1:
+                        license_desk.note_review(
+                            lm.settle_url(shop.get("api_url") or ""),
+                            shop.get("api_token") or "",
+                            {"telegram": shop.get("backup_telegram") or "", "bale": shop.get("backup_bale") or ""},
+                            int(rial or 0),
+                            int(dep.get("occurred_at") or dep.get("ts") or 0) or int(time.time()),
+                            sms_id,
+                            orders,
+                        )
             return True
         vitrin_tries[tkey] = n
         row = vitrin_pending.setdefault(tkey, {

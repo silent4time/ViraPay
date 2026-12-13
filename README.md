@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <img alt="Version" src="https://img.shields.io/badge/version-2.5.0--beta14-2563EB">
+  <img alt="Version" src="https://img.shields.io/badge/version-2.5.0--beta15-2563EB">
   <img alt="Android" src="https://img.shields.io/badge/Android-7%2B-3DDC84">
   <img alt="Kotlin" src="https://img.shields.io/badge/Kotlin-1.9-7F52FF">
 </p>
@@ -98,6 +98,10 @@
 ---
 
 ## تغییرات
+
+### 2.5.0-beta15 (۱۳ دسامبر ۲۰۲۶)
+
+- لایسنس خودکار هم همراه کد گوشی به کانال تلگرام و بله می‌رود.
 
 ### 2.5.0-beta14 (۱۳ دسامبر ۲۰۲۶)
 

@@ -660,7 +660,8 @@ def create_app(db_path=DB_PATH, private_key=None, admin_token=None, github=None,
             if n != 1:
                 result = {"ok": True, "result": "review"}
             else:
-                result = {"ok": True, "result": "confirmed", "order_id": row["id"]}
+                result = {"ok": True, "result": "confirmed", "order_id": row["id"],
+                          "device": row["device"], "months": int(row["months"]), "token": token}
         raw = json.dumps(result, separators=(",", ":"), ensure_ascii=False)
         con.execute("INSERT OR REPLACE INTO license_sms(sms_id, body) VALUES(?, ?)", (sms_id, raw))
         con.commit()
@@ -689,7 +690,8 @@ def create_app(db_path=DB_PATH, private_key=None, admin_token=None, github=None,
         if row is None:
             return jsonify(ok=False, error="not_found"), 404
         if row["state"] == "confirmed" and row["sms_id"] == sms_id:
-            return jsonify(ok=True, result="confirmed", order_id=order_id)
+            return jsonify(ok=True, result="confirmed", order_id=order_id,
+                           device=row["device"], months=int(row["months"]), token=row["token"] or "")
         taken = con.execute(
             "SELECT id FROM license_orders WHERE sms_id=? AND state='confirmed'", (sms_id,)).fetchone()
         if taken is not None:
@@ -702,7 +704,8 @@ def create_app(db_path=DB_PATH, private_key=None, admin_token=None, github=None,
         if n != 1:
             return jsonify(ok=False, error="expired"), 409
         con.commit()
-        return jsonify(ok=True, result="confirmed", order_id=order_id, exp=exp)
+        return jsonify(ok=True, result="confirmed", order_id=order_id, exp=exp,
+                       device=row["device"], months=int(row["months"]), token=token)
 
     @app.post("/license/hook")
     def license_hook():
