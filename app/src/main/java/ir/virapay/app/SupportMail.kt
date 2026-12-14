@@ -260,7 +260,7 @@ object SupportMail {
     internal fun pull(): List<JSONObject> {
         val topic = BuildConfig.SUPPORT_TOPIC.trim()
         if (topic.isEmpty()) return emptyList()
-        val rows = Ntfy.poll(topic) ?: return emptyList()
+        val rows = Ntfy.poll(topic, "all") ?: return emptyList()
         val out = ArrayList<JSONObject>()
         for (row in rows) {
             val body = runCatching { JSONObject(row.message) }.getOrNull() ?: continue

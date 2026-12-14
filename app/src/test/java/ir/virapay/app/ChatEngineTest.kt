@@ -1,6 +1,7 @@
 package ir.virapay.app
 
 import android.app.Application
+import android.provider.Settings
 import android.util.Base64
 import androidx.work.ListenableWorker.Result
 import androidx.work.testing.TestListenableWorkerBuilder
@@ -49,6 +50,7 @@ class ChatEngineTest {
         pro = ChatEngine.Who(topic, true, hid("pro"), supportPub, supportPriv, proKeys.first, proKeys.second)
         ChatEngine.relay = FakeRelay()
         ChatEngine.slot = "user"
+        ctx.getSharedPreferences("virapay_chat", android.content.Context.MODE_PRIVATE).edit().clear().commit()
     }
 
     @After
@@ -192,6 +194,43 @@ class ChatEngineTest {
     }
 
     @Test
+    fun pro_assigns_one_user_code_and_the_phone_stores_it() {
+        assertEquals("", send(user, "user", ChatActivity.MODE_MINE, "", "اولین"))
+        ChatEngine.slot = "pro"
+        ChatEngine.sync(ctx, pro, force = false)
+        val code = ChatEngine.userCode(ctx, user.self)
+        assertTrue(code.matches(Regex("[A-HJ-NP-Z2-9]{6}")))
+        assertEquals("", send(pro, "pro", ChatActivity.MODE_PEER, user.self, "پاسخ"))
+        ChatEngine.slot = "user"
+        ChatEngine.sync(ctx, user, force = false)
+        assertEquals(code, ChatEngine.userCode(ctx, user.self))
+        assertEquals("", send(user, "user", ChatActivity.MODE_MINE, "", "دومین"))
+        ChatEngine.slot = "pro"
+        ChatEngine.sync(ctx, pro, force = false)
+        assertEquals(code, ChatEngine.userCode(ctx, user.self))
+    }
+
+    @Test
+    fun device_tick_sends_the_license_hash() {
+        Settings.Secure.putString(ctx.contentResolver, Settings.Secure.ANDROID_ID, "device-1")
+        val hash = LicenseManager.deviceHash(ctx)
+        val expect = MessageDigest.getInstance("SHA-256")
+            .digest("device-1|${ctx.packageName}".toByteArray())
+            .joinToString("") { "%02x".format(it) }
+        assertEquals(64, hash.length)
+        assertEquals(expect, hash)
+        assertEquals("سلام\n$hash", ChatActivity.withDeviceCode("سلام", hash))
+    }
+
+    @Test
+    fun one_dropped_poll_does_not_show_no_connection() {
+        val fake = ChatEngine.relay as FakeRelay
+        fake.failPoll = true
+        ChatEngine.sync(ctx, user, force = false)
+        assertFalse(ChatEngine.relayDown(ctx))
+    }
+
+    @Test
     fun worker_class_runs() {
         val worker = TestListenableWorkerBuilder<ChatSyncWorker>(ctx).build()
         assertEquals(Result.success(), worker.startWork().get())
@@ -249,7 +288,8 @@ class ChatEngineTest {
             ChatEngine.send(ctx, user, ChatActivity.MODE_MINE, "", "", "two.bin", "application/octet-stream", ByteArrayInputStream(chunked), chunked.size.toLong()),
         )
         ChatEngine.sync(ctx, user, force = true)
-        until("pro", pro) {
+        ChatEngine.flushNow(ctx, user)
+        until("pro", pro, 90_000) {
             val row = ChatEngine.lines(ctx, ChatActivity.MODE_PEER, user.self).lastOrNull { it.filename == "two.bin" }
             row != null && row.partCount == 2
         }
@@ -317,8 +357,8 @@ class ChatEngineTest {
         return err
     }
 
-    private fun until(slot: String, who: ChatEngine.Who, pred: () -> Boolean) {
-        val deadline = System.currentTimeMillis() + 40_000
+    private fun until(slot: String, who: ChatEngine.Who, timeoutMs: Long = 60_000, pred: () -> Boolean) {
+        val deadline = System.currentTimeMillis() + timeoutMs
         while (System.currentTimeMillis() < deadline) {
             ChatEngine.slot = slot
             ChatEngine.sync(ctx, who, force = false)
@@ -344,7 +384,7 @@ class ChatEngineTest {
         val deadline = System.currentTimeMillis() + 30_000
         var last = emptyList<Ntfy.Msg>()
         while (System.currentTimeMillis() < deadline) {
-            last = Ntfy.poll(topic).orEmpty()
+            last = Ntfy.poll(topic, "all").orEmpty()
             if (last.size >= atLeast) return last
             Thread.sleep(1000)
         }
@@ -412,30 +452,32 @@ class ChatEngineTest {
         private val rows = ArrayDeque<Ntfy.Msg>()
         private val blobs = ConcurrentHashMap<String, ByteArray>()
         var fail = false
+        var failPoll = false
         private var seq = 0
 
-        fun clear() {
-            rows.clear()
-        }
+        fun clear() = synchronized(this) { rows.clear() }
 
-        fun snapshot(): List<Ntfy.Msg> = rows.toList()
+        fun snapshot(): List<Ntfy.Msg> = synchronized(this) { rows.toList() }
 
-        override fun post(topic: String, json: String): String? {
+        override fun post(topic: String, json: String): String? = synchronized(this) {
             if (fail) return null
             val id = "m" + (++seq)
             rows.add(Ntfy.Msg(id, json, ""))
-            return id
+            id
         }
 
-        override fun postBytes(topic: String, headerJson: String, body: ByteArray): String? {
+        override fun postBytes(topic: String, headerJson: String, body: ByteArray): String? = synchronized(this) {
             if (fail) return null
             val id = "b" + (++seq)
             blobs[id] = body
             rows.add(Ntfy.Msg(id, headerJson, "mem:$id"))
-            return id
+            id
         }
 
-        override fun poll(topic: String): List<Ntfy.Msg> = rows.toList()
+        override fun poll(topic: String, since: String): List<Ntfy.Msg>? {
+            if (failPoll) return null
+            return synchronized(this) { rows.toList() }
+        }
 
         override fun download(url: String, onProgress: (Int) -> Unit): ByteArray? {
             onProgress(100)

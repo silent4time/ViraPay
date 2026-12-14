@@ -8,7 +8,7 @@ import java.io.File
 
 /** Local SQLite history. The relay is only a copy until this table has the message. */
 class ChatDb(ctx: Context, slot: String = "phone") :
-    SQLiteOpenHelper(ctx.applicationContext, "virapay-chat-$slot.db", null, 1) {
+    SQLiteOpenHelper(ctx.applicationContext, "virapay-chat-$slot.db", null, 2) {
     private val files = if (slot == "phone") {
         ctx.applicationContext.filesDir
     } else {
@@ -73,6 +73,14 @@ class ChatDb(ctx: Context, slot: String = "phone") :
         )
         db.execSQL(
             """
+            CREATE TABLE user_codes (
+              device TEXT PRIMARY KEY,
+              code TEXT NOT NULL UNIQUE
+            )
+            """.trimIndent()
+        )
+        db.execSQL(
+            """
             CREATE TABLE part_url (
               id TEXT NOT NULL,
               part INTEGER NOT NULL,
@@ -84,7 +92,50 @@ class ChatDb(ctx: Context, slot: String = "phone") :
         )
     }
 
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 2) {
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS user_codes (
+                  device TEXT PRIMARY KEY,
+                  code TEXT NOT NULL UNIQUE
+                )
+                """.trimIndent()
+            )
+        }
+    }
+
+    fun codeOf(device: String): String? {
+        if (device.isBlank()) return null
+        readableDatabase.query("user_codes", arrayOf("code"), "device=?", arrayOf(device), null, null, null).use { c ->
+            if (!c.moveToFirst()) return null
+            return c.getString(0)
+        }
+    }
+
+    fun saveCode(device: String, code: String) {
+        if (device.isBlank() || code.isBlank()) return
+        val cv = ContentValues()
+        cv.put("device", device)
+        cv.put("code", code)
+        writableDatabase.insertWithOnConflict("user_codes", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    fun ensureCode(device: String): String {
+        codeOf(device)?.let { return it }
+        val alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+        val rnd = java.security.SecureRandom()
+        repeat(8) {
+            val code = buildString(6) { repeat(6) { append(alphabet[rnd.nextInt(alphabet.length)]) } }
+            val cv = ContentValues()
+            cv.put("device", device)
+            cv.put("code", code)
+            val row = writableDatabase.insertWithOnConflict("user_codes", null, cv, SQLiteDatabase.CONFLICT_IGNORE)
+            if (row != -1L) return code
+            codeOf(device)?.let { return it }
+        }
+        return codeOf(device).orEmpty()
+    }
 
     fun insert(msg: Msg): Boolean {
         val n = writableDatabase.insertWithOnConflict("messages", null, values(msg), SQLiteDatabase.CONFLICT_IGNORE)

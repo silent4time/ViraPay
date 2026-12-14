@@ -194,7 +194,9 @@
     <string name="message_hint">پیام شما</string>
     <string name="message_empty">متن پیام را بنویسید</string>
     <string name="support_disclosure">پیام روی همین گوشی و گوشی ویراپی پرو می‌ماند و از سرور ویراپی رد نمی‌شود. شمارهٔ کارت و متن پیامک بانک فرستاده نمی‌شود.</string>
-    <string name="support_attach">ضمیمه کردن نسخه و مدل گوشی</string>
+    <string name="support_attach">فرستادن کد گوشی</string>
+    <string name="user_code_yours">کد کاربری شما: %1$s</string>
+    <string name="user_code_pro">کد کاربر: %1$s</string>
     <string name="support_file">پیوست فایل (حداکثر ۵ مگابایت)</string>
     <string name="support_file_5">پیوست تا ۵ مگابایت. فایل با گیره نشان داده می‌شود و گیرنده می‌تواند آن را بگیرد.</string>
     <string name="support_file_50">پیام همگانی می‌تواند فایل تا ۱۲ مگابایت داشته باشد.</string>

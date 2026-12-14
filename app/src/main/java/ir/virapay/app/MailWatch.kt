@@ -18,19 +18,36 @@ object MailWatch {
     private const val CHANNEL = "vp_mail"
     private const val PREFS = "virapay_support"
     @Volatile private var started = false
+    @Volatile private var loops = false
 
     fun start(ctx: Context) {
         if (started) return
         started = true
         val app = ctx.applicationContext
+        try {
+            ContextCompat.startForegroundService(app, Intent(app, ChatLinkService::class.java))
+        } catch (_: Exception) {
+            runLoops(app)
+        }
+    }
+
+    fun runLoops(app: Context) {
+        if (loops) return
+        loops = true
         thread(name = "vp-mail-stream", isDaemon = true) {
+            var pause = 400L
             while (true) {
+                val began = System.currentTimeMillis()
                 try {
-                    SupportChat.follow(app)
+                    SupportChat.follow(app) { text ->
+                        notify(app, text.ifBlank { app.getString(R.string.mail_arrived) })
+                    }
                 } catch (_: Exception) {
                 }
+                val lived = System.currentTimeMillis() - began
+                pause = if (lived > 8_000) 400L else (pause * 2).coerceAtMost(5_000L)
                 try {
-                    Thread.sleep(3_000)
+                    Thread.sleep(pause)
                 } catch (_: InterruptedException) {
                     return@thread
                 }
@@ -40,12 +57,12 @@ object MailWatch {
             val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             while (true) {
                 try {
+                    val before = SupportChat.cachedUnread(app)
                     val count = SupportChat.refreshUnread(app)
                     if (count != null) {
                         val primed = prefs.getBoolean("primed", false)
-                        val previous = prefs.getInt("mail_unread", 0)
                         prefs.edit().putInt("mail_unread", count).putBoolean("primed", true).apply()
-                        if (primed && count > previous) {
+                        if (primed && count > before) {
                             val text = SupportChat.cachedLatest(app).ifBlank { app.getString(R.string.mail_arrived) }
                             notify(app, text)
                         }
@@ -53,7 +70,7 @@ object MailWatch {
                 } catch (_: Exception) {
                 }
                 try {
-                    Thread.sleep(15_000)
+                    Thread.sleep(20_000)
                 } catch (_: InterruptedException) {
                     return@thread
                 }

@@ -14,6 +14,7 @@ import java.io.File
 import java.io.InputStream
 import java.security.MessageDigest
 import java.security.SecureRandom
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 /**
@@ -25,6 +26,11 @@ object ChatEngine {
     private const val PREFS = "virapay_chat"
     private val random = SecureRandom()
     private val gate = Any()
+    private val pool = Executors.newFixedThreadPool(3) { runnable ->
+        Thread(runnable, "vp-chat-io").apply { isDaemon = true }
+    }
+    private var fails = 0
+    private var failAt = 0L
 
     @Volatile var relay: Relay = Ntfy
 
@@ -176,50 +182,77 @@ object ChatEngine {
     }
 
     fun sync(ctx: Context, who: Who, force: Boolean) {
-        val rows = relay.poll(who.topic)
-        synchronized(gate) {
+        val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val cursor = prefs.getString(cursorKey(who.topic), "").orEmpty()
+        val now = System.currentTimeMillis()
+        val full = cursor.isBlank() || now - prefs.getLong(fullKey(who.topic), 0L) > 180_000L
+        val rows = relay.poll(who.topic, if (full) "all" else cursor)
+        val jobs = synchronized(gate) {
             if (rows == null) {
-                markRelay(ctx, false)
+                noteFail(ctx)
             } else {
-                markRelay(ctx, true)
-                for (row in rows) ingest(ctx, who, row)
+                noteOk(ctx)
+                var last = cursor
+                for (row in rows) {
+                    ingest(ctx, who, row)
+                    if (row.id.isNotBlank()) last = row.id
+                }
+                prefs.edit().putString(cursorKey(who.topic), last).apply()
+                if (full) prefs.edit().putLong(fullKey(who.topic), now).apply()
             }
-            flush(ctx, who, force)
-            fetchPending(ctx, who, null)
+            collectJobs(ctx, who, force)
         }
+        val done = execute(jobs)
+        synchronized(gate) { commitJobs(ctx, who, jobs, done) }
     }
 
-    fun follow(ctx: Context, who: Who) {
-        val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val since = prefs.getString("stream_since", "").orEmpty()
-        val last = relay.stream(who.topic, since) { row ->
-            synchronized(gate) { ingest(ctx, who, row) }
-        }
-        if (last.isEmpty() && since.isNotEmpty()) prefs.edit().remove("stream_since").apply()
-        else if (last.isNotBlank()) prefs.edit().putString("stream_since", last).apply()
+    /** Publishes the outbox without waiting for a history poll. */
+    fun flushNow(ctx: Context, who: Who) {
+        val jobs = synchronized(gate) { collectJobs(ctx, who, true) }
+        val done = execute(jobs)
+        synchronized(gate) { commitJobs(ctx, who, jobs, done) }
     }
+
+    fun userCode(ctx: Context, device: String): String = db(ctx).codeOf(device).orEmpty()
+
+    fun follow(ctx: Context, who: Who, onIncoming: (String) -> Unit = {}) {
+        val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val since = prefs.getString(streamKey(who.topic), "").orEmpty()
+        val last = relay.stream(who.topic, since) { row ->
+            val text = synchronized(gate) { ingest(ctx, who, row) }
+            if (row.id.isNotBlank()) {
+                prefs.edit().putString(streamKey(who.topic), row.id).putString(cursorKey(who.topic), row.id).apply()
+            }
+            if (text != null) onIncoming(text)
+        }
+        if (last.isEmpty() && since.isNotEmpty()) prefs.edit().remove(streamKey(who.topic)).apply()
+        else if (last.isNotBlank()) prefs.edit().putString(streamKey(who.topic), last).apply()
+    }
+
+    private fun cursorKey(topic: String) = "poll_since_${slot}_$topic"
+    private fun fullKey(topic: String) = "full_poll_${slot}_$topic"
+    private fun streamKey(topic: String) = "stream_since_${slot}_$topic"
 
     fun fetch(ctx: Context, who: Who, id: String, onProgress: (Int) -> Unit): File? {
-        synchronized(gate) {
-            fetchPending(ctx, who, id)
-            val box = db(ctx)
-            val msg = box.get(id) ?: return null
-            if (msg.filename.isBlank()) return null
-            if (msg.have.size < msg.parts) {
-                val pending = (0 until msg.parts).filter { it !in msg.have }
-                for ((index, part) in pending.withIndex()) {
-                    val saved = pullPart(ctx, who, msg, part) { pct ->
-                        val overall = ((index * 100) + pct) / pending.size.coerceAtLeast(1)
-                        onProgress(overall)
-                    }
-                    if (!saved) return box.file(id)
+        val box = db(ctx)
+        val msg = box.get(id) ?: return null
+        if (msg.filename.isBlank()) return null
+        if (msg.have.size < msg.parts) {
+            val pending = (0 until msg.parts).filter { it !in msg.have }
+            for ((index, part) in pending.withIndex()) {
+                val saved = pullPart(ctx, who, msg, part) { pct ->
+                    val overall = ((index * 100) + pct) / pending.size.coerceAtLeast(1)
+                    onProgress(overall)
                 }
+                if (!saved) return box.file(id)
             }
-            onProgress(100)
+        }
+        onProgress(100)
+        return synchronized(gate) {
             if ((0 until msg.parts).any { box.readPart(id, it) == null }) return box.file(id)
             val file = box.assemble(id, msg.parts, msg.filename)
             if (file != null) acknowledge(ctx, who, msg)
-            return file
+            file
         }
     }
 
@@ -251,7 +284,7 @@ object ChatEngine {
             val last = msgs.maxWith(compareBy<ChatDb.Msg> { it.at }.thenBy { it.seq })
             SupportChatJson.Conversation(
                 device = device,
-                label = device.take(8),
+                label = db(ctx).codeOf(device) ?: device.take(8),
                 preview = last.text,
                 filename = last.filename,
                 at = last.at,
@@ -266,49 +299,90 @@ object ChatEngine {
     fun latest(ctx: Context): String =
         db(ctx).all().lastOrNull { it.unread && !it.outgoing }?.text.orEmpty()
 
-    private fun flush(ctx: Context, who: Who, force: Boolean) {
+    private data class Out(val id: String, val part: Int, val msg: ChatDb.Msg, val raw: ByteArray, val uc: String, val who: Who)
+
+    private fun collectJobs(ctx: Context, who: Who, force: Boolean): List<Out> {
         val now = System.currentTimeMillis()
         val box = db(ctx)
+        val jobs = ArrayList<Out>()
         for (msg in box.all()) {
             if (!msg.outgoing || msg.state == "delivered" || msg.state == "cancelled") continue
             if (msg.kind == "broadcast" && msg.attempts >= 8 && msg.sent.size >= msg.parts) continue
             if (!force && msg.nextTry > now) continue
-            var posted = 0
-            var failed = false
             val again = msg.sent.size >= msg.parts && msg.state != "queued"
             val parts = if (again) (0 until msg.parts).toList() else (0 until msg.parts).filter { it !in msg.sent }
+            val uc = if (msg.kind == "reply") box.codeOf(msg.conv).orEmpty() else ""
+            var missing = false
             for (part in parts) {
                 val raw = box.readPart(msg.id, part) ?: if (msg.filename.isBlank() && part == 0) ByteArray(0) else {
-                    failed = true
+                    missing = true
                     continue
                 }
-                if (publish(who, msg, part, raw)) {
-                    posted++
-                    box.update(msg.id) { cur -> cur.copy(sent = cur.sent + part, state = "sending") }
-                } else {
-                    failed = true
-                }
+                jobs.add(Out(msg.id, part, msg, raw, uc, who))
             }
-            box.update(msg.id) { cur ->
-                val complete = cur.sent.size >= cur.parts
+            if (missing && parts.isEmpty()) {
+                box.update(msg.id) { it.copy(state = "failed", nextTry = now + wait(it.attempts + 1)) }
+            }
+        }
+        return jobs
+    }
+
+    private fun execute(jobs: List<Out>): Map<String, Pair<Set<Int>, Boolean>> {
+        if (jobs.isEmpty()) return emptyMap()
+        val futures = jobs.map { job ->
+            pool.submit<Triple<String, Int, Boolean>> {
+                Triple(job.id, job.part, publish(job.who, job.msg, job.part, job.raw, job.uc))
+            }
+        }
+        val sent = HashMap<String, MutableSet<Int>>()
+        val failed = HashSet<String>()
+        for (future in futures) {
+            val (id, part, ok) = try {
+                future.get(70, TimeUnit.SECONDS)
+            } catch (e: Exception) {
+                continue
+            }
+            if (ok) sent.getOrPut(id) { HashSet() }.add(part) else failed.add(id)
+        }
+        val ids = jobs.map { it.id }.distinct()
+        return ids.associateWith { id -> (sent[id]?.toSet() ?: emptySet()) to (id in failed || id !in sent) }
+    }
+
+    private fun commitJobs(ctx: Context, who: Who, jobs: List<Out>, done: Map<String, Pair<Set<Int>, Boolean>>) {
+        if (jobs.isEmpty()) {
+            sendReads(ctx, who)
+            return
+        }
+        val now = System.currentTimeMillis()
+        val box = db(ctx)
+        var anyOk = false
+        var anyFail = false
+        for (id in jobs.map { it.id }.distinct()) {
+            val (posted, failed) = done[id] ?: (emptySet<Int>() to true)
+            if (posted.isNotEmpty()) anyOk = true
+            if (failed) anyFail = true
+            box.update(id) { cur ->
+                val sentNow = cur.sent + posted
+                val complete = sentNow.size >= cur.parts
                 val attempts = cur.attempts + 1
                 when {
-                    failed && !complete -> cur.copy(state = "failed", attempts = attempts, nextTry = now + wait(attempts))
+                    failed && !complete -> cur.copy(state = "failed", sent = sentNow, attempts = attempts, nextTry = now + wait(attempts))
                     complete && cur.kind == "broadcast" -> cur.copy(
                         state = "sent",
+                        sent = sentNow,
                         attempts = attempts,
                         nextTry = if (attempts >= 8) Long.MAX_VALUE else now + broadcastWait(attempts),
                     )
-                    complete -> cur.copy(state = "sent", attempts = attempts, nextTry = now + wait(attempts.coerceAtMost(6)))
-                    else -> cur.copy(state = "failed", attempts = attempts, nextTry = now + wait(attempts))
+                    complete -> cur.copy(state = "sent", sent = sentNow, attempts = attempts, nextTry = now + wait(attempts.coerceAtMost(6)))
+                    else -> cur.copy(state = "failed", sent = sentNow, attempts = attempts, nextTry = now + wait(attempts))
                 }
             }
-            if (posted > 0) markRelay(ctx, true) else if (failed) markRelay(ctx, false)
         }
+        if (anyOk) noteOk(ctx) else if (anyFail) noteFail(ctx)
         sendReads(ctx, who)
     }
 
-    private fun publish(who: Who, msg: ChatDb.Msg, part: Int, raw: ByteArray): Boolean {
+    private fun publish(who: Who, msg: ChatDb.Msg, part: Int, raw: ByteArray, uc: String): Boolean {
         val aes = if (msg.kind == "broadcast") topicKey(who.topic) else ChatCrypto.b64d(msg.aes)
         val header = JSONObject()
             .put("text", if (part == 0) msg.text else "")
@@ -318,6 +392,7 @@ object ChatEngine {
             .toString().toByteArray(Charsets.UTF_8)
         val sealed = ChatCrypto.encrypt(aes, ChatWire.frame(header, raw)) ?: return false
         val env = base(who, msg, part).put("iv", sealed.first)
+        if (uc.isNotBlank()) env.put("uc", uc)
         if (msg.kind != "broadcast") {
             val pub = if (msg.kind == "user") who.supportPub else msg.peerPub
             env.put("wk", ChatCrypto.wrap(pub, aes) ?: return false)
@@ -325,29 +400,45 @@ object ChatEngine {
         return postSealed(who.topic, env, sealed.second)
     }
 
-    private fun ingest(ctx: Context, who: Who, row: Ntfy.Msg) {
-        val env = runCatching { JSONObject(row.message) }.getOrNull() ?: return
-        if (env.optInt("v") != 3) return
-        when (env.optString("k")) {
-            "a" -> ingestAck(ctx, who, env, row)
-            "d" -> ingestRead(ctx, who, env, row)
+    private fun ingest(ctx: Context, who: Who, row: Ntfy.Msg): String? {
+        val env = runCatching { JSONObject(row.message) }.getOrNull() ?: return null
+        if (env.optInt("v") != 3) return null
+        return when (env.optString("k")) {
+            "a" -> {
+                ingestAck(ctx, who, env, row)
+                null
+            }
+            "d" -> {
+                ingestRead(ctx, who, env, row)
+                null
+            }
             "m" -> ingestMessage(ctx, who, env, row)
+            else -> null
         }
     }
 
-    private fun ingestMessage(ctx: Context, who: Who, env: JSONObject, row: Ntfy.Msg) {
+    private fun ingestMessage(ctx: Context, who: Who, env: JSONObject, row: Ntfy.Msg): String? {
         val id = env.optString("id")
         val role = env.optString("role")
         val from = env.optString("from")
         val to = env.optString("to")
-        if (id.isBlank() || !forMe(who, role, to)) return
+        if (id.isBlank() || !forMe(who, role, to)) return null
         val box = db(ctx)
+        if (!who.pro && env.optString("uc").isNotBlank()) box.saveCode(who.self, env.optString("uc"))
+        if (who.pro && role == "user" && from.length == 64) box.ensureCode(from)
         val existing = box.get(id)
-        if (existing?.outgoing == true) return
+        if (existing?.outgoing == true) return null
         val part = env.optInt("part")
         val n = env.optInt("n", 1).coerceAtLeast(1)
-        if (existing != null && part in existing.have) return
+        if (existing != null && part in existing.have) return null
+        val created = existing == null
         val ctInline = env.optString("ct")
+        if (env.optString("name").isNotBlank()) {
+            box.update(id) { cur ->
+                if (cur.filename.isNotBlank()) cur
+                else cur.copy(filename = env.optString("name"), mime = env.optString("mime"), size = env.optLong("bytes"))
+            }
+        }
         if (existing == null) {
             box.insert(
                 ChatDb.Msg(
@@ -356,9 +447,9 @@ object ChatEngine {
                     kind = role.ifBlank { "user" },
                     outgoing = false,
                     text = "",
-                    filename = "",
-                    mime = "",
-                    size = 0L,
+                    filename = env.optString("name"),
+                    mime = env.optString("mime"),
+                    size = env.optLong("bytes"),
                     at = env.optLong("ts", System.currentTimeMillis() / 1000L),
                     state = "sent",
                     parts = n,
@@ -378,13 +469,15 @@ object ChatEngine {
             )
         }
         if (ctInline.isNotBlank()) {
-            val plain = open(who, env, ChatCrypto.b64d(ctInline)) ?: return
+            val plain = open(who, env, ChatCrypto.b64d(ctInline)) ?: return null
             storePlain(box, id, part, plain)
         } else if (row.attachment.isNotBlank()) {
             box.saveUrl(id, part, row.attachment, env.toString())
         }
-        val saved = box.get(id) ?: return
+        val saved = box.get(id) ?: return null
         if (saved.have.size >= saved.parts && saved.filename.isBlank()) acknowledge(ctx, who, saved)
+        if (!created) return null
+        return saved.text.ifBlank { saved.filename }
     }
 
     private fun storePlain(box: ChatDb, id: String, part: Int, plain: ByteArray) {
@@ -500,9 +593,11 @@ object ChatEngine {
         val bytes = relay.download(saved.first, onProgress) ?: return false
         val env = runCatching { JSONObject(saved.second) }.getOrNull() ?: return false
         val plain = open(who, env, bytes) ?: return false
-        storePlain(box, msg.id, part, plain)
-        val done = box.get(msg.id) ?: return false
-        if (done.have.size >= done.parts && done.kind != "broadcast") acknowledge(ctx, who, done)
+        synchronized(gate) {
+            storePlain(box, msg.id, part, plain)
+            val done = box.get(msg.id) ?: return false
+            if (done.have.size >= done.parts && done.kind != "broadcast") acknowledge(ctx, who, done)
+        }
         return true
     }
 
@@ -554,16 +649,17 @@ object ChatEngine {
             .put("role", msg.kind)
             .put("ts", msg.at)
             .put("pub", if (msg.kind == "user") who.devicePub else "")
+            .put("name", if (part == 0) msg.filename else "")
+            .put("mime", if (part == 0) msg.mime else "")
+            .put("bytes", if (part == 0) msg.size else 0)
     }
 
     private fun postSealed(topic: String, env: JSONObject, ct: ByteArray): Boolean {
-        if (ct.size < 1200) {
-            env.put("ct", ChatCrypto.b64(ct))
-            if (env.toString().toByteArray(Charsets.UTF_8).size <= 3800) {
-                return relay.post(topic, env.toString()) != null
-            }
-            env.remove("ct")
+        env.put("ct", ChatCrypto.b64(ct))
+        if (env.toString().toByteArray(Charsets.UTF_8).size <= 3800) {
+            return relay.post(topic, env.toString()) != null
         }
+        env.remove("ct")
         return relay.postBytes(topic, env.toString(), ct) != null
     }
 
@@ -621,6 +717,19 @@ object ChatEngine {
     private fun broadcastWait(attempt: Int): Long {
         val steps = longArrayOf(60_000, 300_000, 900_000, 3_600_000, 10_800_000, 28_800_000, 43_200_000)
         return steps[(attempt - 1).coerceIn(0, steps.lastIndex)]
+    }
+
+    private fun noteOk(ctx: Context) {
+        fails = 0
+        failAt = 0L
+        markRelay(ctx, true)
+    }
+
+    private fun noteFail(ctx: Context) {
+        val now = System.currentTimeMillis()
+        if (fails == 0) failAt = now
+        fails++
+        if (fails >= 3 && now - failAt >= 12_000L) markRelay(ctx, false)
     }
 
     private fun markRelay(ctx: Context, up: Boolean) {

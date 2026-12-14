@@ -55,7 +55,7 @@ object SupportChat {
         val err = ChatEngine.send(ctx, who, mode, peer, text, filename, mime, stream, length)
         if (err.isNotEmpty()) return err
         thread(name = "vp-chat-out", isDaemon = true) {
-            ChatEngine.sync(ctx.applicationContext, who, force = true)
+            ChatEngine.flushNow(ctx.applicationContext, who)
         }
         ChatEngine.kick(ctx)
         return ""
@@ -67,7 +67,7 @@ object SupportChat {
         val who = ChatEngine.who(ctx) ?: return
         ChatEngine.retry(ctx, id)
         thread(name = "vp-chat-out", isDaemon = true) {
-            ChatEngine.sync(ctx.applicationContext, who, force = true)
+            ChatEngine.flushNow(ctx.applicationContext, who)
         }
     }
 
@@ -94,10 +94,12 @@ object SupportChat {
         ChatEngine.sync(ctx, who, force = false)
     }
 
-    fun follow(ctx: Context) {
+    fun follow(ctx: Context, onIncoming: (String) -> Unit = {}) {
         val who = ChatEngine.who(ctx) ?: return
-        ChatEngine.follow(ctx, who)
+        ChatEngine.follow(ctx, who, onIncoming)
     }
+
+    fun userCode(ctx: Context, device: String): String = ChatEngine.userCode(ctx, device)
 
     fun relayDown(ctx: Context): Boolean = ChatEngine.relayDown(ctx)
 }

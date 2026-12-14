@@ -19,13 +19,14 @@ object Ntfy : Relay {
         return postBody(topic, body, jsonHeader = headerJson)
     }
 
-    override fun poll(topic: String): List<Msg>? {
+    override fun poll(topic: String, since: String): List<Msg>? {
         if (topic.isBlank()) return null
+        val cursor = if (since.isBlank()) "all" else since
         return try {
             val c = open("https://ntfy.sh/$topic/json?poll=1")
-            c.connectTimeout = 15000
-            c.readTimeout = 20000
-            c.setRequestProperty("Since", "all")
+            c.connectTimeout = 8_000
+            c.readTimeout = if (cursor == "all") 20_000 else 10_000
+            c.setRequestProperty("Since", cursor)
             c.useCaches = false
             if (c.responseCode !in 200..299) return null
             val out = ArrayList<Msg>()
@@ -43,28 +44,26 @@ object Ntfy : Relay {
     override fun download(url: String, onProgress: (Int) -> Unit): ByteArray? {
         val host = runCatching { URL(url).host }.getOrNull() ?: return null
         if (!host.equals("ntfy.sh", true) && !host.endsWith(".ntfy.sh")) return null
-        return try {
-            val c = open(url)
-            c.connectTimeout = 20000
-            c.readTimeout = 120000
-            if (c.responseCode !in 200..299) return null
-            val total = c.contentLengthLong
-            c.inputStream.use { input ->
-                val out = ByteArrayOutputStream()
-                val buf = ByteArray(8192)
-                var got = 0L
-                while (true) {
-                    val n = input.read(buf)
-                    if (n < 0) break
-                    out.write(buf, 0, n)
-                    got += n
-                    if (total > 0) onProgress(((got * 100) / total).toInt().coerceIn(0, 100))
-                }
-                out.toByteArray()
+        val out = ByteArrayOutputStream()
+        var offset = 0
+        var attempt = 0
+        while (attempt < 4) {
+            val piece = readFrom(url, offset, onProgress)
+            if (piece == null) {
+                attempt++
+                if (out.size() == 0 && attempt >= 4) return null
+                continue
             }
-        } catch (e: Exception) {
-            null
+            if (piece.fromStart) out.reset()
+            out.write(piece.bytes)
+            offset = out.size()
+            if (piece.complete) {
+                onProgress(100)
+                return out.toByteArray()
+            }
+            attempt++
         }
+        return null
     }
 
     /** Blocks until the stream drops. Returns the newest id, or "" when the cursor was rejected. */
@@ -72,8 +71,8 @@ object Ntfy : Relay {
         if (topic.isBlank()) return since
         return try {
             val c = open("https://ntfy.sh/$topic/json")
-            c.connectTimeout = 15000
-            c.readTimeout = 80000
+            c.connectTimeout = 8_000
+            c.readTimeout = 50_000
             c.setRequestProperty("Since", if (since.isBlank()) "latest" else since)
             val code = c.responseCode
             if (code == 400) return ""
@@ -97,8 +96,8 @@ object Ntfy : Relay {
         return try {
             val c = open("https://ntfy.sh/$topic")
             c.requestMethod = "POST"
-            c.connectTimeout = 20000
-            c.readTimeout = if (jsonHeader == null) 20000 else 120000
+            c.connectTimeout = 8_000
+            c.readTimeout = if (jsonHeader == null) 12_000 else 45_000
             c.doOutput = true
             c.setFixedLengthStreamingMode(body.size)
             c.setRequestProperty("Title", "vp")
@@ -117,6 +116,43 @@ object Ntfy : Relay {
         }
     }
 
+    private data class Piece(val bytes: ByteArray, val complete: Boolean, val fromStart: Boolean)
+
+    /** Continues a broken download from [offset] when the server accepts Range. */
+    private fun readFrom(url: String, offset: Int, onProgress: (Int) -> Unit): Piece? {
+        return try {
+            val c = open(url)
+            c.connectTimeout = 8_000
+            c.readTimeout = 30_000
+            if (offset > 0) c.setRequestProperty("Range", "bytes=$offset-")
+            val code = c.responseCode
+            if (code !in 200..299) return null
+            val fromStart = code != 206
+            val total = if (code == 206) rangeTotal(c.getHeaderField("Content-Range")) else c.contentLengthLong
+            val buf = ByteArray(16 * 1024)
+            val part = ByteArrayOutputStream()
+            var got = if (fromStart) 0L else offset.toLong()
+            c.inputStream.use { input ->
+                while (true) {
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    part.write(buf, 0, n)
+                    got += n
+                    if (total > 0) onProgress(((got * 100) / total).toInt().coerceIn(0, 99))
+                }
+            }
+            val complete = total <= 0 || got >= total
+            Piece(part.toByteArray(), complete, fromStart)
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    private fun rangeTotal(header: String?): Long {
+        val total = header?.substringAfter('/', "")?.toLongOrNull() ?: return -1
+        return total
+    }
+
     private fun open(url: String) = URL(url).openConnection() as HttpURLConnection
 
     private fun parse(line: String): Msg? {
@@ -131,7 +167,7 @@ object Ntfy : Relay {
 interface Relay {
     fun post(topic: String, json: String): String?
     fun postBytes(topic: String, headerJson: String, body: ByteArray): String?
-    fun poll(topic: String): List<Ntfy.Msg>?
+    fun poll(topic: String, since: String): List<Ntfy.Msg>?
     fun download(url: String, onProgress: (Int) -> Unit): ByteArray?
     fun stream(topic: String, since: String, onMessage: (Ntfy.Msg) -> Unit): String
 }

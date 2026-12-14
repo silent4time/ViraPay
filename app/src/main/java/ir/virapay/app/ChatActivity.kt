@@ -109,13 +109,8 @@ class ChatActivity : BaseActivity() {
                 getString(R.string.support_peer_title, LicenseFormat.ltr(peerLabel))
         }
         findViewById<CheckBox>(R.id.chkMeta).visibility = if (mode == MODE_MINE) View.VISIBLE else View.GONE
-        val extra = findViewById<TextView>(R.id.btnChatExtra)
-        if (mode == MODE_PEER) {
-            extra.setText(R.string.copy_device)
-            extra.setOnClickListener { copy(peer) }
-        } else {
-            extra.visibility = View.GONE
-        }
+        findViewById<View>(R.id.btnChatExtra).visibility = View.GONE
+        showUserCode()
         findViewById<View>(R.id.btnAttach).setOnClickListener {
             if (!busy) pickFile.launch("*/*")
         }
@@ -173,6 +168,7 @@ class ChatActivity : BaseActivity() {
     private fun draw(lines: List<SupportChatJson.Line>?) {
         val relay = findViewById<TextView>(R.id.tvRelay)
         relay.visibility = if (SupportChat.relayDown(this)) View.VISIBLE else View.GONE
+        showUserCode()
         val box = findViewById<LinearLayout>(R.id.boxChat)
         box.removeAllViews()
         if (lines == null) {
@@ -224,6 +220,22 @@ class ChatActivity : BaseActivity() {
         }
     }
 
+    private fun showUserCode() {
+        val view = findViewById<TextView>(R.id.tvUserCode) ?: return
+        val device = when (mode) {
+            MODE_PEER -> peer
+            MODE_MINE -> LicenseManager.deviceHash(this)
+            else -> ""
+        }
+        val code = if (device.isBlank()) "" else SupportChat.userCode(this, device)
+        if (code.isBlank()) {
+            view.visibility = View.GONE
+            return
+        }
+        view.visibility = View.VISIBLE
+        view.text = getString(if (BuildConfig.IS_PRO) R.string.user_code_pro else R.string.user_code_yours, code)
+    }
+
     private fun welcomeKey(): String = "welcome_" + mode + "_" + peer
 
     private fun welcomeGone(): Boolean =
@@ -243,7 +255,7 @@ class ChatActivity : BaseActivity() {
             return
         }
         if (mode == MODE_MINE && findViewById<CheckBox>(R.id.chkMeta).isChecked) {
-            text = text + "\n" + versionName() + " · " + Build.MANUFACTURER + " " + Build.MODEL
+            text = withDeviceCode(text, LicenseManager.deviceHash(this))
         }
         busy = true
         findViewById<View>(R.id.btnSendChat).isEnabled = false
@@ -662,5 +674,7 @@ class ChatActivity : BaseActivity() {
         const val MODE_MINE = "mine"
         const val MODE_PEER = "peer"
         const val MODE_BROADCAST = "broadcast"
+
+        fun withDeviceCode(text: String, hash: String): String = text.trim() + "\n" + hash
     }
 }

@@ -184,6 +184,8 @@ class LicenseActivity : BaseActivity() {
                     append("لایسنس ویراپی\n")
                     append("مدت: ").append(months).append(" ماه\n")
                     append("کد گوشی:\n").append(hex).append('\n')
+                    val userCode = ChatEngine.userCode(this@LicenseActivity, hex)
+                    if (userCode.isNotBlank()) append("کد کاربر:\n").append(userCode).append('\n')
                     append("کد لایسنس:\n").append(token)
                 }
                 val tg = token != null && LicenseIssuer.sendArchive("telegram", tgToken, tgChat, note)
