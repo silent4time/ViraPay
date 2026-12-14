@@ -8,6 +8,7 @@ class ViraPayApp : Application() {
         super.onCreate()
         LicenseShop.ensure(this)
         MailWatch.start(this)
+        ChatEngine.wake(this)
     }
 
     override fun attachBaseContext(base: Context) {

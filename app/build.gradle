@@ -45,8 +45,8 @@ android {
         applicationId "ir.virapay.app"
         minSdk 24
         targetSdk 34
-        versionCode 78
-        versionName "2.5.0-beta26"
+        versionCode 79
+        versionName "2.5.0-beta27"
 
         buildConfigField "String", "LICENSE_SERVER_URL", project.ext.virapayLicenseServerUrlField
         buildConfigField "String", "LICENSE_PUBLIC_KEY", project.ext.virapayLicensePublicKeyField
@@ -113,6 +113,7 @@ android {
 
     testOptions {
         unitTests.returnDefaultValues = true
+        unitTests.includeAndroidResources = true
     }
 
     kotlinOptions {
@@ -134,10 +135,13 @@ dependencies {
     implementation 'androidx.appcompat:appcompat:1.6.1'
     implementation 'com.google.android.material:material:1.12.0'
     implementation 'androidx.recyclerview:recyclerview:1.3.2'
+    implementation 'androidx.work:work-runtime-ktx:2.9.1'
     // Offline QR scanner for the destination QR (SPEC §2.2: ZXing embedded, no Google Play services)
     implementation 'com.journeyapps:zxing-android-embedded:4.3.0'
     testImplementation 'junit:junit:4.13.2'
     testImplementation 'org.json:json:20231013'
+    testImplementation 'androidx.work:work-testing:2.9.1'
+    testImplementation 'org.robolectric:robolectric:4.14.1'
 }
 
 // ---------------------------------------------------------------------------

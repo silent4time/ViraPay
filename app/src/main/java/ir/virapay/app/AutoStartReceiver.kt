@@ -15,6 +15,10 @@ class AutoStartReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent?) {
         val action = intent?.action ?: return
+        try {
+            ChatEngine.wake(context)
+        } catch (_: Exception) {
+        }
         val reason = when (action) {
             Intent.ACTION_MY_PACKAGE_REPLACED -> {
                 // An update by any route (in-app, file, store): if the gateway was meant to run, remember it

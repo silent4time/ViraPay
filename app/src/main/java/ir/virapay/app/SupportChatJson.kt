@@ -20,6 +20,8 @@ object SupportChatJson {
         val sentCount: Int = 0,
         val partCount: Int = 1,
         val tried: Long = 0L,
+        val mime: String = "",
+        val size: Long = 0L,
     )
 
     data class Conversation(

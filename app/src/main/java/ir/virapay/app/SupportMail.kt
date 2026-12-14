@@ -254,52 +254,19 @@ object SupportMail {
     internal fun post(body: JSONObject): String? {
         val topic = BuildConfig.SUPPORT_TOPIC.trim()
         if (topic.isEmpty()) return null
-        return try {
-            val c = URL("https://ntfy.sh/$topic").openConnection() as HttpURLConnection
-            c.requestMethod = "POST"
-            c.connectTimeout = 15000
-            c.readTimeout = 20000
-            c.doOutput = true
-            c.setRequestProperty("Title", "vp")
-            c.setRequestProperty("Content-Type", "text/plain; charset=utf-8")
-            c.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
-            if (c.responseCode !in 200..299) return null
-            JSONObject(c.inputStream.bufferedReader().use { it.readText() }).optString("id").ifBlank { null }
-        } catch (e: Exception) {
-            null
-        }
+        return Ntfy.post(topic, body.toString())
     }
 
-    private var pulledAt = 0L
-    private var pulledRows: List<JSONObject> = emptyList()
-
     internal fun pull(): List<JSONObject> {
-        val now = System.currentTimeMillis()
-        if (now - pulledAt < 5000) return pulledRows
         val topic = BuildConfig.SUPPORT_TOPIC.trim()
         if (topic.isEmpty()) return emptyList()
-        return try {
-            val c = URL("https://ntfy.sh/$topic/json?poll=1").openConnection() as HttpURLConnection
-            c.connectTimeout = 15000
-            c.readTimeout = 20000
-            c.setRequestProperty("Since", "all")
-            if (c.responseCode !in 200..299) return emptyList()
-            val out = ArrayList<JSONObject>()
-            c.inputStream.bufferedReader().useLines { lines ->
-                lines.forEach { line ->
-                    if (line.isBlank()) return@forEach
-                    val row = JSONObject(line)
-                    if (row.optString("event") != "message" || row.optString("title") != "vp") return@forEach
-                    val body = runCatching { JSONObject(row.optString("message")) }.getOrNull() ?: return@forEach
-                    out.add(JSONObject().put("id", row.optString("id")).put("body", body))
-                }
-            }
-            pulledRows = out
-            pulledAt = System.currentTimeMillis()
-            out
-        } catch (e: Exception) {
-            emptyList()
+        val rows = Ntfy.poll(topic) ?: return emptyList()
+        val out = ArrayList<JSONObject>()
+        for (row in rows) {
+            val body = runCatching { JSONObject(row.message) }.getOrNull() ?: continue
+            out.add(JSONObject().put("id", row.id).put("body", body))
         }
+        return out
     }
 
     /**

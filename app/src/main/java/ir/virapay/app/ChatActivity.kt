@@ -5,6 +5,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -42,6 +43,8 @@ class ChatActivity : BaseActivity() {
     private var busy = false
     private val ui = Handler(Looper.getMainLooper())
     private val fetching = HashMap<String, Int>()
+    private val thumbs = HashMap<String, android.graphics.Bitmap>()
+    private var drawnCount = -1
     private var watching = false
     private val watch: Runnable = object : Runnable {
         override fun run() {
@@ -122,6 +125,24 @@ class ChatActivity : BaseActivity() {
         load(mark = true)
     }
 
+    override fun onResume() {
+        super.onResume()
+        ui.post(live)
+    }
+
+    override fun onPause() {
+        ui.removeCallbacks(live)
+        super.onPause()
+    }
+
+    private val live: Runnable = object : Runnable {
+        override fun run() {
+            if (isFinishing) return
+            draw(SupportChat.peek(this@ChatActivity, mode, peer))
+            ui.postDelayed(this, 800)
+        }
+    }
+
     override fun onDestroy() {
         pending?.delete()
         super.onDestroy()
@@ -165,7 +186,8 @@ class ChatActivity : BaseActivity() {
         markWelcomeGone()
         for (line in lines) box.addView(bubble(line))
         Fonts.apply(box)
-        if (!watching) {
+        if (lines.size != drawnCount) {
+            drawnCount = lines.size
             findViewById<ScrollView>(R.id.scrollChat).post {
                 val edge = if (mode == MODE_BROADCAST) View.FOCUS_UP else View.FOCUS_DOWN
                 findViewById<ScrollView>(R.id.scrollChat).fullScroll(edge)
@@ -265,8 +287,20 @@ class ChatActivity : BaseActivity() {
     }
 
     private fun fileChip(line: SupportChatJson.Line, mine: Boolean): View {
-        val local = SupportChat.download(this, line.id, line.filename, false, "") != null
+        val localFile = SupportChat.download(this, line.id, line.filename, false, "")
+        val local = localFile != null
         val uploading = line.outgoing && line.filename.isNotBlank() && line.sentCount < line.partCount
+        val wrap = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        if (localFile != null && isImage(line)) {
+            val bmp = thumbs[line.id] ?: decodeThumb(localFile)?.also { thumbs[line.id] = it }
+            if (bmp != null) {
+                wrap.addView(ImageView(this).apply {
+                    setImageBitmap(bmp)
+                    adjustViewBounds = true
+                    layoutParams = LinearLayout.LayoutParams(dp(180), ViewGroup.LayoutParams.WRAP_CONTENT)
+                })
+            }
+        }
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -301,13 +335,40 @@ class ChatActivity : BaseActivity() {
         }
         row.addView(mark)
         row.addView(TextView(this).apply {
-            text = line.filename.ifBlank { getString(R.string.support_attachment) }
+            text = fileLabel(line)
             textSize = 13f
             setTextColor(if (mine) Color.WHITE else getColor(R.color.vp_primary))
             textDirection = View.TEXT_DIRECTION_RTL
             setPadding(dp(6), 0, 0, 0)
         })
-        return row
+        wrap.addView(row)
+        return wrap
+    }
+
+    private fun fileLabel(line: SupportChatJson.Line): String {
+        val name = line.filename.ifBlank { getString(R.string.support_attachment) }
+        if (line.size <= 0L) return name
+        val text = if (line.size < 1024 * 1024) {
+            "${line.size / 1024} KB"
+        } else {
+            String.format("%.1f MB", line.size / (1024.0 * 1024.0))
+        }
+        return name + " · " + Jalali.persianDigits(text)
+    }
+
+    private fun isImage(line: SupportChatJson.Line): Boolean {
+        if (line.mime.startsWith("image/")) return true
+        val name = line.filename.lowercase()
+        return name.endsWith(".jpg") || name.endsWith(".jpeg") || name.endsWith(".png") || name.endsWith(".webp")
+    }
+
+    private fun decodeThumb(file: File): android.graphics.Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.absolutePath, bounds)
+        if (bounds.outWidth <= 0) return null
+        var sample = 1
+        while (bounds.outWidth / sample > 540) sample *= 2
+        return BitmapFactory.decodeFile(file.absolutePath, BitmapFactory.Options().apply { inSampleSize = sample })
     }
 
     private fun beginDownload(line: SupportChatJson.Line) {
@@ -315,17 +376,12 @@ class ChatActivity : BaseActivity() {
         fetching[line.id] = 8
         draw(SupportChat.peek(this, mode, peer))
         thread {
-            var file: java.io.File? = null
-            for (step in intArrayOf(25, 60, 100)) {
-                file = SupportChat.collect(this, line.id)
+            val file = SupportChat.fetch(this, line.id) { pct ->
                 runOnUiThread {
                     if (isFinishing) return@runOnUiThread
-                    fetching[line.id] = step
+                    fetching[line.id] = pct
                     draw(SupportChat.peek(this, mode, peer))
                 }
-                if (file != null) break
-                SupportChat.sync(this)
-                try { Thread.sleep(250) } catch (_: InterruptedException) { break }
             }
             val ready = file
             runOnUiThread {

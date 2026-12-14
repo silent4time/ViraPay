@@ -47,6 +47,11 @@ class InboxActivity : BaseActivity() {
 
     private fun load() {
         val box = findViewById<LinearLayout>(R.id.boxInbox)
+        val cached = SupportChat.peekConversations(this)
+        if (cached.isNotEmpty()) {
+            rows = cached
+            show()
+        }
         thread {
             val loaded = SupportChat.conversations(this)
             runOnUiThread {
@@ -65,16 +70,7 @@ class InboxActivity : BaseActivity() {
     private fun show() {
         val box = findViewById<LinearLayout>(R.id.boxInbox)
         paintFilters()
-        val shown = rows.filter { row ->
-            when (unreadOnly) {
-                true -> row.unread > 0
-                false -> row.unread == 0
-                null -> true
-            }
-        }.sortedWith(
-            compareBy<SupportChatJson.Conversation> { if (it.unread > 0 || it.waiting) 0 else 1 }
-                .thenBy { if (newestFirst) -it.at else it.at }
-        )
+        val shown = ordered(rows, unreadOnly, newestFirst)
         box.removeAllViews()
         if (shown.isEmpty()) box.addView(line(getString(R.string.support_inbox_empty)))
         else for (row in shown) box.addView(card(row))
@@ -181,4 +177,23 @@ class InboxActivity : BaseActivity() {
     }
 
     private fun dp(n: Int): Int = (n * resources.displayMetrics.density).toInt()
+
+    companion object {
+        fun ordered(
+            rows: List<SupportChatJson.Conversation>,
+            unreadOnly: Boolean?,
+            newestFirst: Boolean,
+        ): List<SupportChatJson.Conversation> {
+            return rows.filter { row ->
+                when (unreadOnly) {
+                    true -> row.unread > 0
+                    false -> row.unread == 0
+                    null -> true
+                }
+            }.sortedWith(
+                compareBy<SupportChatJson.Conversation> { if (it.unread > 0 || it.waiting) 0 else 1 }
+                    .thenBy { if (newestFirst) -it.at else it.at }
+            )
+        }
+    }
 }
