@@ -4,8 +4,8 @@ import org.json.JSONObject
 
 /** Parses support-chat JSON. No Android types, so unit tests can run it. */
 object SupportChatJson {
-    const val USER_FILE_MAX = 5 * 1024 * 1024
-    const val BROADCAST_FILE_MAX = 50 * 1024 * 1024
+    const val USER_FILE_MAX = ChatWire.USER_MAX
+    const val BROADCAST_FILE_MAX = ChatWire.BROADCAST_MAX
 
     data class Line(
         val id: String,

@@ -7,9 +7,11 @@ import org.junit.Test
 
 class SupportChatJsonTest {
     @Test
-    fun limits_are_five_and_fifty_megabytes() {
+    fun limits_fit_the_ntfy_relay() {
         assertEquals(5 * 1024 * 1024, SupportChatJson.USER_FILE_MAX)
-        assertEquals(50 * 1024 * 1024, SupportChatJson.BROADCAST_FILE_MAX)
+        assertEquals(12 * 1024 * 1024, SupportChatJson.BROADCAST_FILE_MAX)
+        assertTrue(ChatWire.CHUNK < 2 * 1024 * 1024)
+        assertTrue(ChatWire.USER_MAX + ChatWire.BROADCAST_MAX < 20 * 1024 * 1024)
     }
 
     @Test

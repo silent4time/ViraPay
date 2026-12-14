@@ -1,77 +1,43 @@
 package ir.virapay.app
 
 import android.content.Context
-import org.json.JSONArray
+import android.util.Base64
 import org.json.JSONObject
 import java.io.File
 import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
-import java.security.MessageDigest
+import java.security.SecureRandom
 
 /**
- * Chat between a ViraPay phone and ViraPay Pro, stored on the license server.
- * File bytes are streamed. They are not placed in a JSON string.
+ * Chat between a phone and ViraPay Pro. History stays on the phone.
+ * ntfy.sh only carries a copy until the other side has stored it.
  */
 object SupportChat {
     private const val PREFS = "virapay_chat"
+    private val random = SecureRandom()
+    private val gate = Any()
 
-    fun admin(): Boolean = BuildConfig.IS_PRO && BuildConfig.LICENSE_SHOP_TOKEN.isNotBlank()
-
-    fun cachedUnread(ctx: Context): Int =
-        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getInt("unread", 0)
+    fun cachedUnread(ctx: Context): Int = store(ctx).unreadCount()
 
     fun cachedLatest(ctx: Context): String =
-        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("latest", "").orEmpty()
+        store(ctx).all().lastOrNull { it.dir == "in" && it.unread }?.text.orEmpty()
 
-    /** Null when the server could not be reached. */
     fun refreshUnread(ctx: Context): Int? {
-        if (!AppConfig.licenseServerConfigured()) return null
-        val json = if (admin()) {
-            call("GET", "/support/unread", admin = true, role = "admin")
-        } else {
-            call("GET", "/support/unread", device = device(ctx))
-        }
-        if (json == null) return null
-        val parsed = SupportChatJson.unread(json)
-        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            .putInt("unread", parsed.count)
-            .putString("latest", parsed.latest)
-            .apply()
-        if (admin()) cacheFile(ctx, "conversations").writeText(json)
-        return parsed.count
+        sync(ctx)
+        return store(ctx).unreadCount()
     }
 
     fun conversations(ctx: Context): List<SupportChatJson.Conversation>? {
-        if (!admin()) return emptyList()
-        val json = call("GET", "/support/unread", admin = true, role = "admin")
-        if (json != null) {
-            cacheFile(ctx, "conversations").writeText(json)
-            ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-                .putInt("unread", SupportChatJson.unread(json).count).apply()
-            return SupportChatJson.conversations(json)
-        }
-        val cached = cacheFile(ctx, "conversations")
-        if (!cached.exists()) return null
-        return SupportChatJson.conversations(cached.readText())
+        if (!BuildConfig.IS_PRO) return emptyList()
+        sync(ctx)
+        return store(ctx).conversations()
     }
 
     fun thread(ctx: Context, mode: String, peer: String): List<SupportChatJson.Line>? {
-        val json = when (mode) {
-            ChatActivity.MODE_BROADCAST -> call("GET", "/support/thread?scope=broadcast", admin = true)
-            ChatActivity.MODE_PEER -> {
-                if (!peer.matches(Regex("[0-9a-f]{64}"))) return null
-                call("GET", "/support/thread?device=$peer", admin = true)
-            }
-            else -> call("GET", "/support/thread", device = device(ctx))
-        }
-        if (json != null) {
-            cacheFile(ctx, threadKey(mode, peer)).writeText(json)
-            return SupportChatJson.thread(json)
-        }
-        val cached = cacheFile(ctx, threadKey(mode, peer))
-        if (!cached.exists()) return null
-        return SupportChatJson.thread(cached.readText())
+        if (!SupportMail.ready() && store(ctx).all().isEmpty()) return null
+        sync(ctx)
+        return store(ctx).thread(mode, peer)
     }
 
     fun send(
@@ -84,221 +50,417 @@ object SupportChat {
         stream: InputStream?,
         length: Long,
     ): String {
-        if (!AppConfig.licenseServerConfigured()) return "not_ready"
+        if (!SupportMail.ready()) return "not_ready"
+        val broadcast = mode == ChatActivity.MODE_BROADCAST
+        if (length > ChatWire.limit(broadcast)) return "file_too_big"
         val clean = SupportMask.clean(text).take(4000)
-        if (clean.isBlank() && (stream == null || length <= 0L)) return "empty"
-        val limit = if (mode == ChatActivity.MODE_BROADCAST) {
-            SupportChatJson.BROADCAST_FILE_MAX.toLong()
-        } else {
-            SupportChatJson.USER_FILE_MAX.toLong()
+        if (clean.isBlank() && length <= 0L) return "empty"
+        val self = LicenseManager.deviceHash(ctx)
+        val target = when (mode) {
+            ChatActivity.MODE_PEER -> peer
+            ChatActivity.MODE_BROADCAST -> "*"
+            else -> self
         }
-        if (stream != null && length > limit) return "file_too_big"
-        val timeout = if (mode == ChatActivity.MODE_BROADCAST) 600_000 else 120_000
-        val path = when (mode) {
-            ChatActivity.MODE_BROADCAST -> "/support/broadcast"
-            ChatActivity.MODE_PEER -> "/support/reply"
-            else -> "/support/message"
+        if (mode == ChatActivity.MODE_PEER && target.length != 64) return "not_ready"
+        val theirPub = if (mode == ChatActivity.MODE_PEER) {
+            store(ctx).all().firstOrNull { it.peer == target && it.pub.isNotBlank() }?.pub.orEmpty()
+        } else ""
+        if (mode == ChatActivity.MODE_PEER && theirPub.isBlank()) return "not_ready"
+        val id = hex(16)
+        val parts = ChatWire.partCount(length)
+        val box = store(ctx)
+        if (stream != null && length > 0L) {
+            val whole = File(box.file(id)?.parentFile ?: File(storeRoot(ctx), "files"), "$id.bin")
+            whole.parentFile?.mkdirs()
+            whole.outputStream().use { out -> stream.copyTo(out) }
+            if (whole.length() != length && whole.length() <= 0L) {
+                whole.delete()
+                return "network"
+            }
+            split(whole, id, box)
         }
-        val fields = LinkedHashMap<String, String>()
-        fields["text"] = clean
-        if (mode == ChatActivity.MODE_PEER) fields["device"] = peer
-        if (mode == ChatActivity.MODE_MINE) fields["device"] = device(ctx)
-        if (!filename.isNullOrBlank()) fields["filename"] = filename
-        if (!mime.isNullOrBlank()) fields["mime"] = mime
-        val (code, body) = if (stream == null || length <= 0L) {
-            val json = JSONObject()
-            for ((k, v) in fields) json.put(k, v)
-            callRaw(
-                "POST", path, json.toString(),
-                admin = mode != ChatActivity.MODE_MINE,
-                device = if (mode == ChatActivity.MODE_MINE) device(ctx) else null,
-                readTimeout = timeout,
+        val kind = when (mode) {
+            ChatActivity.MODE_BROADCAST -> "broadcast"
+            ChatActivity.MODE_PEER -> "reply"
+            else -> "user"
+        }
+        box.upsert(
+            ChatStore.Msg(
+                id = id,
+                peer = target,
+                dir = "out",
+                kind = kind,
+                text = clean,
+                filename = if (length > 0L) (filename ?: "file") else "",
+                mime = mime ?: "application/octet-stream",
+                at = System.currentTimeMillis() / 1000L,
+                unread = false,
+                parts = parts,
+                acked = emptySet(),
+                have = (0 until parts).toSet(),
+                pub = theirPub,
+                resend = false,
+                tried = 0L,
             )
-        } else {
-            callMultipart(
-                path, fields, filename ?: "file", mime ?: "application/octet-stream", stream, length,
-                admin = mode != ChatActivity.MODE_MINE,
-                device = if (mode == ChatActivity.MODE_MINE) device(ctx) else null,
-                readTimeout = timeout,
-            )
-        }
-        return errorOf(code, body)
+        )
+        synchronized(gate) { flush(ctx, limitParts = 3) }
+        return ""
     }
 
     fun markRead(ctx: Context, mode: String, ids: List<String>) {
-        if (ids.isEmpty()) return
-        val arr = JSONArray()
-        for (id in ids.take(200)) arr.put(id)
-        val body = JSONObject().put("ids", arr).toString()
-        when (mode) {
-            ChatActivity.MODE_MINE -> callRaw("POST", "/support/seen", body, device = device(ctx))
-            ChatActivity.MODE_PEER -> callRaw("POST", "/support/ack", body, admin = true)
-        }
+        store(ctx).markRead(ids.toSet())
     }
 
-    /** Writes the attachment to app storage and returns the file, or null. */
     fun download(ctx: Context, id: String, filename: String, asAdmin: Boolean, deviceId: String): File? {
-        val slash = id.indexOfFirst { it.isDigit() }
-        if (slash <= 0) return null
-        val kind = id.substring(0, slash)
-        val num = id.substring(slash)
-        if (kind != "m" && kind != "r") return null
-        val dir = File(ctx.filesDir, "support-downloads").apply { mkdirs() }
-        val safe = filename.ifBlank { "file" }.replace(Regex("[^0-9A-Za-z.\\-_\\u0600-\\u06FF ]"), "").take(80).ifBlank { "file" }
-        val dest = File(dir, "$kind-$num-$safe")
-        val (code, _) = callRaw(
-            "GET", "/support/file/$kind/$num", null,
-            admin = asAdmin,
-            device = if (asAdmin) null else deviceId,
-            readTimeout = 600_000,
-            sink = dest,
-        )
-        if (code !in 200..299 || !dest.exists() || dest.length() <= 0L) {
-            dest.delete()
-            return null
-        }
-        return dest
+        return store(ctx).file(id)
     }
 
-    private fun device(ctx: Context) = LicenseManager.deviceHash(ctx)
-
-    private fun threadKey(mode: String, peer: String): String = when (mode) {
-        ChatActivity.MODE_BROADCAST -> "thread-broadcast"
-        ChatActivity.MODE_PEER -> "thread-peer-" + sha(peer).take(16)
-        else -> "thread-mine"
-    }
-
-    private fun cacheFile(ctx: Context, key: String): File {
-        val dir = File(ctx.filesDir, "support-cache").apply { mkdirs() }
-        return File(dir, sha(key).take(24) + ".json")
-    }
-
-    private fun sha(text: String): String =
-        MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8))
-            .joinToString("") { "%02x".format(it) }
-
-    private fun call(
-        method: String,
-        path: String,
-        admin: Boolean = false,
-        role: String? = null,
-        device: String? = null,
-    ): String? {
-        val (code, text) = callRaw(method, path, null, admin, role, device)
-        return if (code in 200..299) text else null
-    }
-
-    private fun errorOf(code: Int, body: String?): String {
-        if (code in 200..299) return ""
-        val err = body?.let { runCatching { JSONObject(it).optString("error") }.getOrNull() }.orEmpty()
-        return when {
-            code == 429 || err == "limited" -> "limited"
-            code == 413 || err == "file_too_big" || err == "too_large" || err == "bad_file" -> "file_too_big"
-            err == "not_ready" -> "not_ready"
-            else -> "network"
+    fun sync(ctx: Context) {
+        if (!SupportMail.ready()) return
+        synchronized(gate) {
+            pull(ctx)
+            maybeAsk(ctx)
+            flush(ctx, limitParts = 3)
         }
     }
 
-    private fun callRaw(
-        method: String,
-        path: String,
-        json: String?,
-        admin: Boolean = false,
-        role: String? = null,
-        device: String? = null,
-        readTimeout: Int = 30_000,
-        sink: File? = null,
-    ): Pair<Int, String?> {
-        return try {
-            val c = open(path, admin, role, device, readTimeout)
-            c.requestMethod = method
-            if (json != null) {
-                c.doOutput = true
-                c.setRequestProperty("Content-Type", "application/json; charset=utf-8")
-                c.outputStream.use { it.write(json.toByteArray(Charsets.UTF_8)) }
-            }
-            finish(c, sink)
-        } catch (e: Exception) {
-            0 to null
-        }
-    }
+    private fun store(ctx: Context) = ChatStore(storeRoot(ctx))
 
-    private fun callMultipart(
-        path: String,
-        fields: Map<String, String>,
-        filename: String,
-        mime: String,
-        stream: InputStream,
-        length: Long,
-        admin: Boolean,
-        device: String?,
-        readTimeout: Int,
-    ): Pair<Int, String?> {
-        val boundary = "vp" + System.nanoTime().toString(16)
-        val safeName = filename.replace("\"", "").replace("\r", "").replace("\n", "").take(80).ifBlank { "file" }
-        val head = StringBuilder()
-        for ((name, value) in fields) {
-            head.append("--").append(boundary).append("\r\n")
-            head.append("Content-Disposition: form-data; name=\"").append(name).append("\"\r\n")
-            head.append("Content-Type: text/plain; charset=utf-8\r\n\r\n")
-            head.append(value).append("\r\n")
-        }
-        head.append("--").append(boundary).append("\r\n")
-        head.append("Content-Disposition: form-data; name=\"file\"; filename=\"").append(safeName).append("\"\r\n")
-        head.append("Content-Type: ").append(mime.ifBlank { "application/octet-stream" }).append("\r\n\r\n")
-        val headBytes = head.toString().toByteArray(Charsets.UTF_8)
-        val tail = "\r\n--$boundary--\r\n".toByteArray(Charsets.UTF_8)
-        val total = headBytes.size.toLong() + length + tail.size
-        return try {
-            val c = open(path, admin, null, device, readTimeout)
-            c.requestMethod = "POST"
-            c.doOutput = true
-            c.setFixedLengthStreamingMode(total)
-            c.setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
-            c.outputStream.use { out ->
-                out.write(headBytes)
-                stream.use { input ->
-                    val buf = ByteArray(64 * 1024)
-                    var sent = 0L
-                    while (sent < length) {
-                        val n = input.read(buf)
-                        if (n < 0) break
-                        val take = minOf(n.toLong(), length - sent).toInt()
-                        out.write(buf, 0, take)
-                        sent += take
-                    }
+    private fun storeRoot(ctx: Context): File = File(ctx.filesDir, "support-history").apply { mkdirs() }
+
+    private fun prefs(ctx: Context) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    private fun split(whole: File, id: String, box: ChatStore) {
+        whole.inputStream().use { input ->
+            var part = 0
+            while (true) {
+                val buf = ByteArray(ChatWire.CHUNK)
+                var filled = 0
+                while (filled < buf.size) {
+                    val n = input.read(buf, filled, buf.size - filled)
+                    if (n < 0) break
+                    filled += n
                 }
-                out.write(tail)
+                if (filled <= 0) break
+                box.savePart(id, part, if (filled == buf.size) buf else buf.copyOf(filled))
+                part++
             }
-            finish(c, null)
+        }
+    }
+
+    private fun flush(ctx: Context, limitParts: Int) {
+        val now = System.currentTimeMillis()
+        var budget = limitParts
+        val box = store(ctx)
+        val self = LicenseManager.deviceHash(ctx)
+        for (msg in box.all()) {
+            if (budget <= 0) return
+            if (msg.dir != "out") continue
+            val missing = (0 until msg.parts).filter { it !in msg.acked }
+            val due = msg.kind == "broadcast" && msg.resend
+            if (missing.isEmpty() && !due) continue
+            if (msg.tried > 0L && now - msg.tried < 45_000L) continue
+            val parts = if (due) (0 until msg.parts).toList() else missing
+            var posted = 0
+            for (part in parts) {
+                if (budget <= 0) break
+                val raw = box.readPart(msg.id, part) ?: if (msg.filename.isBlank() && part == 0) ByteArray(0) else continue
+                if (publishPart(ctx, msg, part, raw, self)) {
+                    budget--
+                    posted++
+                }
+            }
+            box.update(msg.id) { cur ->
+                cur.copy(tried = now, resend = if (due && posted == parts.size) false else cur.resend)
+            }
+        }
+    }
+
+    private fun publishPart(ctx: Context, msg: ChatStore.Msg, part: Int, raw: ByteArray, self: String): Boolean {
+        val headerJson = JSONObject()
+            .put("text", if (part == 0) msg.text else "")
+            .put("name", if (part == 0) msg.filename else "")
+            .put("mime", if (part == 0) msg.mime else "")
+            .toString().toByteArray(Charsets.UTF_8)
+        val plain = ChatWire.frame(headerJson, raw)
+        val dev = if (msg.kind == "reply" || msg.kind == "broadcast") msg.peer else self
+        val env = JSONObject()
+            .put("k", kindKey(msg.kind))
+            .put("id", msg.id)
+            .put("part", part)
+            .put("parts", msg.parts)
+            .put("dev", if (msg.kind == "broadcast") self else dev)
+        if (msg.kind == "user") {
+            val (pub, _) = SupportMail.deviceKeys(ctx)
+            env.put("pub", pub)
+        }
+        val key = when (msg.kind) {
+            "broadcast" -> SupportMail.topicKey()
+            "reply" -> ChatCrypto.newKey()
+            else -> ChatCrypto.newKey()
+        }
+        if (msg.kind == "reply") {
+            val wk = ChatCrypto.wrap(msg.pub, key) ?: return false
+            env.put("wk", wk)
+        } else if (msg.kind == "user") {
+            val wk = ChatCrypto.wrap(BuildConfig.SUPPORT_PUBLIC_KEY, key) ?: return false
+            env.put("wk", wk)
+        }
+        val sealed = ChatCrypto.encrypt(key, plain) ?: return false
+        env.put("iv", sealed.first)
+        return post(env, sealed.second)
+    }
+
+    private fun kindKey(kind: String): String = when (kind) {
+        "reply" -> "r"
+        "broadcast" -> "g"
+        else -> "u"
+    }
+
+    private fun post(header: JSONObject, ct: ByteArray): Boolean {
+        val topic = BuildConfig.SUPPORT_TOPIC.trim()
+        if (topic.isEmpty()) return false
+        val asText = ct.size < 2500
+        return try {
+            val c = URL("https://ntfy.sh/$topic").openConnection() as HttpURLConnection
+            c.requestMethod = "POST"
+            c.connectTimeout = 20000
+            c.readTimeout = 60000
+            c.doOutput = true
+            c.setRequestProperty("Title", "vp")
+            if (asText) {
+                header.put("ct", Base64.encodeToString(ct, Base64.NO_WRAP))
+                val body = header.toString().toByteArray(Charsets.UTF_8)
+                if (body.size > 3800) return postRaw(header, ct)
+                c.setRequestProperty("Content-Type", "text/plain; charset=utf-8")
+                c.outputStream.use { it.write(body) }
+            } else {
+                return postRaw(header, ct)
+            }
+            c.responseCode in 200..299
         } catch (e: Exception) {
-            0 to null
+            false
         }
     }
 
-    private fun open(path: String, admin: Boolean, role: String?, device: String?, readTimeout: Int): HttpURLConnection {
-        val c = URL(AppConfig.LICENSE_SERVER_URL.trimEnd('/') + path).openConnection() as HttpURLConnection
-        c.connectTimeout = 20_000
-        c.readTimeout = readTimeout
-        c.instanceFollowRedirects = false
-        c.setRequestProperty("Accept", "application/json")
-        c.setRequestProperty("User-Agent", "ViraPay/" + BuildConfig.VERSION_NAME)
-        if (admin) {
-            c.setRequestProperty("Authorization", "Bearer " + BuildConfig.LICENSE_SHOP_TOKEN.trim())
-            if (!role.isNullOrBlank()) c.setRequestProperty("X-ViraPay-Role", role)
+    private fun postRaw(header: JSONObject, ct: ByteArray): Boolean {
+        val topic = BuildConfig.SUPPORT_TOPIC.trim()
+        header.remove("ct")
+        val message = header.toString()
+        if (message.toByteArray(Charsets.UTF_8).size > 3500) return false
+        return try {
+            val c = URL("https://ntfy.sh/$topic").openConnection() as HttpURLConnection
+            c.requestMethod = "POST"
+            c.connectTimeout = 20000
+            c.readTimeout = 120000
+            c.doOutput = true
+            c.setFixedLengthStreamingMode(ct.size)
+            c.setRequestProperty("Title", "vp")
+            c.setRequestProperty("Message", message)
+            c.setRequestProperty("X-Message", message)
+            c.setRequestProperty("Content-Type", "application/octet-stream")
+            c.outputStream.use { it.write(ct) }
+            c.responseCode in 200..299
+        } catch (e: Exception) {
+            false
         }
-        if (!device.isNullOrBlank()) c.setRequestProperty("X-Device", device)
-        return c
     }
 
-    private fun finish(c: HttpURLConnection, sink: File?): Pair<Int, String?> {
-        val code = c.responseCode
-        val stream = if (code in 200..299) c.inputStream else c.errorStream
-        if (sink != null && code in 200..299 && stream != null) {
-            sink.outputStream().use { out -> stream.use { input -> input.copyTo(out) } }
-            return code to null
+    private fun pull(ctx: Context) {
+        val topic = BuildConfig.SUPPORT_TOPIC.trim()
+        if (topic.isEmpty()) return
+        val since = prefs(ctx).getString("since", "").orEmpty().ifBlank { "latest" }
+        try {
+            val c = URL("https://ntfy.sh/$topic/json?poll=1&since=$since").openConnection() as HttpURLConnection
+            c.connectTimeout = 20000
+            c.readTimeout = 60000
+            c.setRequestProperty("Since", since)
+            if (c.responseCode !in 200..299) return
+            var last = since
+            c.inputStream.bufferedReader().useLines { lines ->
+                lines.forEach { line ->
+                    if (line.isBlank()) return@forEach
+                    val row = runCatching { JSONObject(line) }.getOrNull() ?: return@forEach
+                    if (row.optString("event") != "message" || row.optString("title") != "vp") return@forEach
+                    val id = row.optString("id")
+                    if (id.isNotBlank()) last = id
+                    val message = row.optString("message")
+                    val header = runCatching { JSONObject(message) }.getOrNull() ?: return@forEach
+                    val attachment = row.optJSONObject("attachment")?.optString("url").orEmpty()
+                    val ct = when {
+                        header.has("ct") -> Base64.decode(header.optString("ct"), Base64.NO_WRAP)
+                        attachment.isNotBlank() -> download(attachment)
+                        else -> return@forEach
+                    } ?: return@forEach
+                    ingest(ctx, header, ct)
+                }
+            }
+            if (last.isNotBlank() && last != "latest") prefs(ctx).edit().putString("since", last).apply()
+        } catch (e: Exception) {
         }
-        val text = stream?.bufferedReader()?.use { it.readText() }
-        return code to text
+    }
+
+    private fun download(url: String): ByteArray? {
+        if (!url.startsWith("https://")) return null
+        return try {
+            val c = URL(url).openConnection() as HttpURLConnection
+            c.connectTimeout = 20000
+            c.readTimeout = 120000
+            if (c.responseCode !in 200..299) return null
+            c.inputStream.use { it.readBytes() }
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    private fun ingest(ctx: Context, header: JSONObject, ct: ByteArray) {
+        val k = header.optString("k")
+        val id = header.optString("id")
+        val part = header.optInt("part")
+        val dev = header.optString("dev")
+        val self = LicenseManager.deviceHash(ctx)
+        when (k) {
+            "a" -> {
+                if (dev.isBlank() || id.isBlank()) return
+                store(ctx).update(id) { msg ->
+                    if (msg.dir != "out") msg else msg.copy(acked = msg.acked + part)
+                }
+            }
+            "y" -> if (BuildConfig.IS_PRO) noteSync(ctx, header)
+            "u" -> if (BuildConfig.IS_PRO && take(ctx, header, ct, dev, "user")) ack(id, part, dev)
+            "r" -> if (!BuildConfig.IS_PRO && dev == self && take(ctx, header, ct, self, "reply")) ack(id, part, self)
+            "g" -> if (!BuildConfig.IS_PRO && take(ctx, header, ct, "*", "broadcast")) ack(id, part, self)
+        }
+    }
+
+    private fun take(
+        ctx: Context,
+        header: JSONObject,
+        ct: ByteArray,
+        peer: String,
+        kind: String,
+    ): Boolean {
+        val plain = open(ctx, header, ct, kind) ?: return false
+        val framed = ChatWire.unframe(plain) ?: return false
+        val meta = runCatching { JSONObject(String(framed.first, Charsets.UTF_8)) }.getOrNull() ?: JSONObject()
+        val part = header.optInt("part")
+        val parts = header.optInt("parts").coerceAtLeast(1)
+        val id = header.optString("id")
+        if (id.isBlank()) return false
+        val box = store(ctx)
+        if (framed.second.isNotEmpty()) box.savePart(id, part, framed.second)
+        val existing = box.get(id)
+        val have = (existing?.have ?: emptySet()) + part
+        val text = meta.optString("text").ifBlank { existing?.text.orEmpty() }
+        val filename = meta.optString("name").ifBlank { existing?.filename.orEmpty() }
+        val mime = meta.optString("mime").ifBlank { existing?.mime.orEmpty() }
+        val pub = header.optString("pub").ifBlank { existing?.pub.orEmpty() }
+        box.upsert(
+            ChatStore.Msg(
+                id = id,
+                peer = if (kind == "broadcast") "*" else peer,
+                dir = "in",
+                kind = kind,
+                text = text,
+                filename = filename,
+                mime = mime.ifBlank { "application/octet-stream" },
+                at = existing?.at ?: (System.currentTimeMillis() / 1000L),
+                unread = existing?.unread ?: true,
+                parts = parts,
+                acked = existing?.acked ?: emptySet(),
+                have = have,
+                pub = pub,
+                resend = false,
+                tried = existing?.tried ?: 0L,
+            )
+        )
+        if (filename.isNotBlank() && have.containsAll((0 until parts).toList())) box.assemble(id, parts)
+        return true
+    }
+
+    private fun open(ctx: Context, header: JSONObject, ct: ByteArray, kind: String): ByteArray? {
+        val iv = header.optString("iv")
+        if (iv.isBlank()) return null
+        val key = when (kind) {
+            "broadcast" -> SupportMail.topicKey()
+            "reply" -> {
+                val (_, priv) = SupportMail.deviceKeys(ctx)
+                ChatCrypto.unwrap(priv, header.optString("wk")) ?: return null
+            }
+            else -> ChatCrypto.unwrap(BuildConfig.SUPPORT_PRIVATE_KEY, header.optString("wk")) ?: return null
+        }
+        return ChatCrypto.decrypt(key, iv, ct)
+    }
+
+    private fun ack(id: String, part: Int, dev: String) {
+        if (id.isBlank()) return
+        val body = JSONObject().put("k", "a").put("id", id).put("part", part).put("dev", dev)
+        val sealed = SupportMail.sealAes(SupportMail.topicKey(), body.toString()) ?: return
+        val env = JSONObject().put("k", "a").put("id", id).put("part", part).put("dev", dev)
+            .put("iv", sealed.iv).put("ct", sealed.ct)
+        // Ack is a short text message. The fields above are enough; ct is the sealed copy.
+        try {
+            val topic = BuildConfig.SUPPORT_TOPIC.trim()
+            val c = URL("https://ntfy.sh/$topic").openConnection() as HttpURLConnection
+            c.requestMethod = "POST"
+            c.connectTimeout = 15000
+            c.readTimeout = 20000
+            c.doOutput = true
+            c.setRequestProperty("Title", "vp")
+            c.setRequestProperty("Content-Type", "text/plain; charset=utf-8")
+            val bytes = env.toString().toByteArray(Charsets.UTF_8)
+            c.outputStream.use { it.write(bytes) }
+            c.responseCode
+        } catch (e: Exception) {
+        }
+    }
+
+    private fun maybeAsk(ctx: Context) {
+        if (BuildConfig.IS_PRO) return
+        val now = System.currentTimeMillis()
+        val last = prefs(ctx).getLong("asked", 0L)
+        if (now - last < 10 * 60 * 1000L) return
+        val ids = org.json.JSONArray()
+        for (msg in store(ctx).all()) if (msg.kind == "broadcast") ids.put(msg.id)
+        val (pub, _) = SupportMail.deviceKeys(ctx)
+        val plain = JSONObject()
+            .put("ids", ids)
+            .put("dev", LicenseManager.deviceHash(ctx))
+            .put("pub", pub)
+            .toString()
+        val box = SupportMail.seal(BuildConfig.SUPPORT_PUBLIC_KEY, plain) ?: return
+        val env = JSONObject().put("k", "y").put("iv", box.iv).put("ct", box.ct).put("wk", box.wk)
+            .put("dev", LicenseManager.deviceHash(ctx)).put("pub", pub)
+        try {
+            val topic = BuildConfig.SUPPORT_TOPIC.trim()
+            val c = URL("https://ntfy.sh/$topic").openConnection() as HttpURLConnection
+            c.requestMethod = "POST"
+            c.connectTimeout = 15000
+            c.readTimeout = 20000
+            c.doOutput = true
+            c.setRequestProperty("Title", "vp")
+            c.setRequestProperty("Content-Type", "text/plain; charset=utf-8")
+            c.outputStream.use { it.write(env.toString().toByteArray(Charsets.UTF_8)) }
+            if (c.responseCode in 200..299) prefs(ctx).edit().putLong("asked", now).apply()
+        } catch (e: Exception) {
+        }
+    }
+
+    private fun noteSync(ctx: Context, header: JSONObject) {
+        val plain = open(ctx, header, Base64.decode(header.optString("ct"), Base64.NO_WRAP), "user") ?: return
+        val o = runCatching { JSONObject(String(plain, Charsets.UTF_8)) }.getOrNull() ?: return
+        val have = HashSet<String>()
+        val arr = o.optJSONArray("ids")
+        if (arr != null) for (i in 0 until arr.length()) have.add(arr.optString(i))
+        val box = store(ctx)
+        for (msg in box.all()) {
+            if (msg.kind != "broadcast" || msg.id in have) continue
+            box.update(msg.id) { it.copy(resend = true, acked = emptySet()) }
+        }
+    }
+
+    private fun hex(n: Int): String {
+        val bytes = ByteArray(n).also { random.nextBytes(it) }
+        return bytes.joinToString("") { "%02x".format(it) }
     }
 }

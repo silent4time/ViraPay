@@ -193,11 +193,11 @@
     <string name="message_builder">پیام به ویراپی</string>
     <string name="message_hint">پیام شما</string>
     <string name="message_empty">متن پیام را بنویسید</string>
-    <string name="support_disclosure">پیام و پیوست در صندوق ویراپی می‌ماند تا هر دو طرف تاریخچه را ببینند. شمارهٔ کارت و متن پیامک بانک ذخیره نمی‌شود.</string>
+    <string name="support_disclosure">پیام روی همین گوشی و گوشی ویراپی پرو می‌ماند و از سرور ویراپی رد نمی‌شود. شمارهٔ کارت و متن پیامک بانک فرستاده نمی‌شود.</string>
     <string name="support_attach">ضمیمه کردن نسخه و مدل گوشی</string>
     <string name="support_file">پیوست فایل (حداکثر ۵ مگابایت)</string>
     <string name="support_file_5">پیوست تا ۵ مگابایت. فایل با گیره نشان داده می‌شود و گیرنده می‌تواند آن را بگیرد.</string>
-    <string name="support_file_50">پیام همگانی می‌تواند فایل تا ۵۰ مگابایت داشته باشد.</string>
+    <string name="support_file_50">پیام همگانی می‌تواند فایل تا ۱۲ مگابایت داشته باشد.</string>
     <string name="support_file_big">حجم فایل از سقف مجاز بیشتر است</string>
     <string name="support_sent_plain">پیام برای ویراپی پرو فرستاده شد.</string>
     <string name="support_not_ready">ارسال پیام الان ممکن نیست. اتصال به سرور ویراپی را بررسی کنید.</string>

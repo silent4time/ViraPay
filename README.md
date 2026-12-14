@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <img alt="Version" src="https://img.shields.io/badge/version-2.5.0--beta20-2563EB">
+  <img alt="Version" src="https://img.shields.io/badge/version-2.5.0--beta22-2563EB">
   <img alt="Android" src="https://img.shields.io/badge/Android-7%2B-3DDC84">
   <img alt="Kotlin" src="https://img.shields.io/badge/Kotlin-1.9-7F52FF">
 </p>
@@ -100,6 +100,12 @@
 ---
 
 ## تغییرات
+
+### 2.5.0-beta22 (۱۴ دسامبر ۲۰۲۶)
+
+- گفتگو دیگر از سرور لایسنس رد نمی‌شود. تاریخچه روی خود گوشی می‌ماند.
+- صندوق نسخهٔ معمولی، گفتگوی هر کاربر در پرو، پیام همگانی، و دریافت پیوست مثل بتا۲۱ است.
+- پیوست عادی تا ۵ مگابایت و پیام همگانی تا ۱۲ مگابایت است.
 
 ### 2.5.0-beta21 (۱۴ دسامبر ۲۰۲۶)
 

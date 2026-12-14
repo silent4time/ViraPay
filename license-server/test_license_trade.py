@@ -164,22 +164,12 @@ class LicenseTradeTests(unittest.TestCase):
         self.assertNotIn("6037991234567890", inbox[0]["text"])
         self.assertNotIn("6037991234567890", inbox[0]["logs"])
         self.assertTrue(inbox[0]["has_file"])
-        mid = first.get_json()["id"]
-        downloaded = self.c.get("/support/file/%s/%s" % (mid[0], mid[1:]), headers={"X-Device": DEVICE})
-        self.assertEqual(downloaded.status_code, 200)
-        self.assertEqual(downloaded.data, b"jpeg")
         for i in range(4):
             again = dict(body, text="پیام %d" % i)
             self.assertEqual(self.c.post("/support/message", json=again).status_code, 200)
-        self.assertEqual(server.SUPPORT_USER_FILE_MAX, 5 * 1024 * 1024)
-        self.assertEqual(server.SUPPORT_BROADCAST_FILE_MAX, 50 * 1024 * 1024)
-        old_max = server.SUPPORT_USER_FILE_MAX
-        server.SUPPORT_USER_FILE_MAX = 8
-        try:
-            huge = dict(body, text="بزرگ", file_b64=base64.b64encode(b"x" * 9).decode())
-            self.assertEqual(self.c.post("/support/message", json=huge).status_code, 400)
-        finally:
-            server.SUPPORT_USER_FILE_MAX = old_max
+        self.assertEqual(self.c.post("/support/message", json=dict(body, text="ششم")).status_code, 429)
+        huge = dict(body, text="بزرگ", file_b64=base64.b64encode(b"x" * (2 * 1024 * 1024 + 1)).decode())
+        self.assertEqual(self.c.post("/support/message", json=huge).status_code, 400)
         reply = self.c.post("/support/reply", json={"ticket": stored, "text": "رسید دیده شد"},
                             headers={"Authorization": "Bearer " + SHOP})
         self.assertEqual(reply.status_code, 200)
@@ -188,88 +178,6 @@ class LicenseTradeTests(unittest.TestCase):
         self.assertEqual(cast.status_code, 200)
         notes = self.c.get("/support/inbox", headers={"Authorization": "Bearer " + SHOP}).get_json()["replies"]
         self.assertEqual({n["ticket"] for n in notes}, {stored, "*"})
-
-    def test_chat_history_files_and_unread(self):
-        from io import BytesIO
-        other = hashlib.sha256(b"other-phone").hexdigest()
-        sent = self.c.post("/support/message", data={
-            "device": DEVICE,
-            "text": "سلام 6037991234567890",
-            "filename": "note.txt",
-            "file": (BytesIO(b"hello-file"), "note.txt"),
-        }, headers={"X-Device": DEVICE})
-        self.assertEqual(sent.status_code, 200)
-        mid = sent.get_json()["id"]
-        self.assertTrue(mid.startswith("m"))
-        admin = {"Authorization": "Bearer " + SHOP, "X-ViraPay-Role": "admin"}
-        unread = self.c.get("/support/unread", headers=admin).get_json()
-        self.assertEqual(unread["unread"], 1)
-        self.assertNotIn("6037991234567890", unread["latest"])
-        conv = unread["conversations"]
-        self.assertEqual(conv[0]["device"], DEVICE)
-        self.assertEqual(conv[0]["label"], DEVICE[:8])
-        self.assertEqual(conv[0]["unread"], 1)
-        thread = self.c.get("/support/thread", query_string={"device": DEVICE}, headers=admin).get_json()
-        self.assertEqual(thread["messages"][0]["kind"], "user")
-        self.assertTrue(thread["messages"][0]["has_file"])
-        self.assertNotIn("6037991234567890", thread["messages"][0]["text"])
-        got = self.c.get("/support/file/" + mid.replace("m", "m/"), headers={"X-Device": DEVICE})
-        self.assertEqual(got.status_code, 200)
-        self.assertEqual(got.data, b"hello-file")
-        denied = self.c.get("/support/file/" + mid.replace("m", "m/"), headers={"X-Device": other})
-        self.assertEqual(denied.status_code, 404)
-        stranger = self.c.get("/support/thread", headers={"X-Device": other}).get_json()
-        self.assertEqual(stranger["messages"], [])
-        reply = self.c.post("/support/reply", data={
-            "device": DEVICE,
-            "text": "پاسخ",
-            "file": (BytesIO(b"reply-bin"), "back.txt"),
-        }, headers=admin)
-        self.assertEqual(reply.status_code, 200)
-        cast = self.c.post("/support/broadcast", data={
-            "text": "اطلاع",
-            "filename": "all.bin",
-            "file": (BytesIO(b"cast-bin"), "all.bin"),
-        }, headers=admin)
-        self.assertEqual(cast.status_code, 200)
-        cast_id = cast.get_json()["id"]
-        mine = self.c.get("/support/thread", headers={"X-Device": DEVICE}).get_json()["messages"]
-        kinds = [row["kind"] for row in mine]
-        self.assertEqual(kinds, ["user", "reply", "broadcast"])
-        user_unread = self.c.get("/support/unread", headers={"X-Device": DEVICE}).get_json()
-        self.assertEqual(user_unread["unread"], 2)
-        reply_file = next(row["id"] for row in mine if row["kind"] == "reply")
-        got_reply = self.c.get("/support/file/" + reply_file.replace("r", "r/"), headers={"X-Device": DEVICE})
-        self.assertEqual(got_reply.data, b"reply-bin")
-        got_cast = self.c.get("/support/file/" + cast_id.replace("r", "r/"), headers={"X-Device": other})
-        self.assertEqual(got_cast.data, b"cast-bin")
-        no_auth = self.c.get("/support/file/" + cast_id.replace("r", "r/"))
-        self.assertEqual(no_auth.status_code, 403)
-        seen = self.c.post("/support/seen", json={"ids": [row["id"] for row in mine if row["kind"] != "user"]},
-                           headers={"X-Device": DEVICE})
-        self.assertEqual(seen.status_code, 200)
-        self.assertEqual(self.c.get("/support/unread", headers={"X-Device": DEVICE}).get_json()["unread"], 0)
-        ack = self.c.post("/support/ack", json={"ids": [mid]}, headers=admin)
-        self.assertEqual(ack.status_code, 200)
-        self.assertEqual(self.c.get("/support/unread", headers=admin).get_json()["unread"], 0)
-        board = self.c.get("/support/thread", query_string={"scope": "broadcast"}, headers=admin).get_json()
-        self.assertEqual(len(board["messages"]), 1)
-        self.assertEqual(board["messages"][0]["filename"], "all.bin")
-        old = server.SUPPORT_PER_HOUR
-        old_cast = server.SUPPORT_BROADCAST_FILE_MAX
-        server.SUPPORT_PER_HOUR = 1
-        server.SUPPORT_BROADCAST_FILE_MAX = 4
-        try:
-            again = self.c.post("/support/message", json={"device": DEVICE, "text": "دوم"})
-            self.assertEqual(again.status_code, 429)
-            big = self.c.post("/support/broadcast", data={
-                "text": "زیاد",
-                "file": (BytesIO(b"12345"), "x.bin"),
-            }, headers=admin)
-            self.assertEqual(big.status_code, 400)
-        finally:
-            server.SUPPORT_PER_HOUR = old
-            server.SUPPORT_BROADCAST_FILE_MAX = old_cast
 
     def test_renewal_adds_months_to_the_current_expiry(self):
         self.desk()

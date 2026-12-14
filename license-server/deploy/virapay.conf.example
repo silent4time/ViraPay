@@ -7,9 +7,7 @@
 
     ProxyRequests Off
     ProxyPreserveHost On
-    ProxyTimeout 600
-    # 52 MiB. Broadcast attachments are capped at 50 MiB in the app; this leaves room for the multipart wrapper.
-    LimitRequestBody 54525952
+    ProxyTimeout 120
 
     # The backend trusts X-Real-IP only from 127.0.0.1; always overwrite any value the client sent.
     RequestHeader set X-Real-IP "%{REMOTE_ADDR}s"
