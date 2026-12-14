@@ -17,6 +17,7 @@ class AutoStartReceiver : BroadcastReceiver() {
         val action = intent?.action ?: return
         try {
             ChatEngine.wake(context)
+            BackupWorker.schedule(context)
         } catch (_: Exception) {
         }
         val reason = when (action) {

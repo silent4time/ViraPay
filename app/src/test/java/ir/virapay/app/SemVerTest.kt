@@ -24,22 +24,29 @@ class SemVerTest {
         assertFalse(SemVer.isNewer("latest", "1.9.7"))
     }
     @Test fun releaseParse() {
-        val base = "https://lic.example.ir"
         val sha = "a".repeat(64)
-        val json = """{"ok":true,"version":"1.9.9","body":"x","name":"ViraPay-1.9.9.apk","size":123,
-          "sha256":"${sha.uppercase()}","expires":1700000000,"url":"/update/download?t=abc.def"}"""
-        val r = Updater.parseRelease(json, base)!!
-        assertEquals("1.9.9", r.version)
-        assertEquals("$base/update/download?t=abc.def", r.apkUrl)
+        val json = githubRelease("v2.5.0", "ViraPay-2.5.0.apk", sha)
+        val r = Updater.parseRelease(json, pro = false)!!
+        assertEquals("2.5.0", r.version)
+        assertTrue(r.apkUrl.startsWith("https://github.com/silent4time/ViraPay-releases/releases/download/v2.5.0/"))
         assertEquals(123L, r.apkSize)
         assertEquals(sha, r.sha256)
-        assertEquals(1700000000L, r.expires)
-        assertEquals(null, Updater.parseRelease(json.replace("\"ok\":true", "\"ok\":false"), base))
-        assertEquals(null, Updater.parseRelease(json.replace("ViraPay-1.9.9.apk", "evil.apk"), base))
-        // a link to any other host is refused
-        assertEquals(null, Updater.parseRelease(json.replace("/update/download", "https://evil.com/x"), base))
-        assertEquals(null, Updater.parseRelease(json.replace("\"1.9.9\"", "\"latest\""), base))
+        assertTrue(SemVer.isNewer(r.version, "2.4.9"))
+        assertFalse(SemVer.isNewer(r.version, "2.5.0"))
+        assertEquals(null, Updater.parseRelease(json.replace("\"prerelease\":false", "\"prerelease\":true"), pro = false))
+        assertEquals(null, Updater.parseRelease(json.replace("ViraPay-2.5.0.apk", "evil.apk"), pro = false))
+        assertEquals(null, Updater.parseRelease(json.replace("https://github.com/silent4time/ViraPay-releases/releases/download/", "https://evil.com/"), pro = false))
+        assertEquals(null, Updater.parseRelease(json.replace("\"v2.5.0\"", "\"latest\""), pro = false))
+        val pro = Updater.parseRelease(githubRelease("v2.5.0", "ViraPayPro-2.5.0.zip", sha), pro = true)
+        assertEquals("ViraPayPro-2.5.0.zip", pro!!.apkUrl.substringAfterLast('/'))
+        assertEquals(null, Updater.parseRelease(githubRelease("v2.5.0", "ViraPayPro-2.5.0.zip", sha), pro = false))
     }
+
+    private fun githubRelease(tag: String, asset: String, sha: String) = """
+        {"tag_name":"$tag","draft":false,"prerelease":false,"body":"x","assets":[
+          {"name":"$asset","size":123,"digest":"sha256:$sha",
+           "browser_download_url":"https://github.com/silent4time/ViraPay-releases/releases/download/$tag/$asset"}]}
+    """.trimIndent()
 
     @Test fun statusMapping() {
         assertEquals(Updater.Status.LICENSE_REQUIRED, Updater.statusFor(403, "license_required"))
@@ -63,14 +70,14 @@ class SemVerTest {
         assertEquals("https://virapay.silentping.site", BuildConfig.LICENSE_SERVER_URL)
         assertTrue(AppConfig.licenseServerConfigured())
         assertTrue(AppConfig.licensePublicKeyConfigured())
-        assertEquals("https://virapay.silentping.site/update/latest", Updater.apiUrl)
+        assertEquals("https://api.github.com/repos/silent4time/ViraPay-releases/releases/latest", Updater.apiUrl)
         assertFalse(AppConfig.isUsableServerUrl("https://UPDATE-HOST.invalid"))
     }
 
     @Test fun lookalikeHostRefused() {
-        val base = "https://updates.invalid"
-        val json = """{"ok":true,"version":"2.0.3","name":"ViraPay-2.0.3.apk","size":1,
-          "url":"https://updates.invalid.evil.com/update/download?t=a"}"""
-        assertEquals(null, Updater.parseRelease(json, base))
+        val json = """{"tag_name":"v2.0.3","draft":false,"prerelease":false,"assets":[
+          {"name":"ViraPay-2.0.3.apk","size":1,
+           "browser_download_url":"https://github.com/silent4time/ViraPay-releases.evil/releases/download/v2.0.3/ViraPay-2.0.3.apk"}]}"""
+        assertEquals(null, Updater.parseRelease(json, pro = false))
     }
 }

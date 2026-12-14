@@ -127,34 +127,30 @@ jobs:
           name: ViraPay-release-apk
           path: dist/*.apk
 
-      - name: Publish GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && github.event.inputs.release == 'true')
-        uses: softprops/action-gh-release@v3
-        with:
-          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('v{0}', steps.ver.outputs.version) }}
-          target_commitish: ${{ github.sha }}
-          name: ViraPay ${{ steps.ver.outputs.version }}
-          body_path: whats_new.md
-          files: dist/ViraPay-*.apk
-          overwrite_files: true
-          prerelease: ${{ (github.event_name == 'workflow_dispatch' && github.event.inputs.prerelease == 'true') || contains(github.ref_name, '-rc') || contains(github.ref_name, '-beta') }}
-          make_latest: ${{ ((github.event_name == 'workflow_dispatch' && github.event.inputs.prerelease == 'true') || contains(github.ref_name, '-rc') || contains(github.ref_name, '-beta')) && 'false' || 'true' }}
-          fail_on_unmatched_files: true
-
-      - name: Keep the Pro APK off the public release
-        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && github.event.inputs.release == 'true')
+      - name: Publish the public release
+        if: startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-beta') && !contains(github.ref_name, '-rc')
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.VIRAPAY_RELEASES_TOKEN }}
+          PRO_ZIP_PASSWORD: ${{ secrets.PRO_ZIP_PASSWORD }}
+          VERSION: ${{ steps.ver.outputs.version }}
         run: |
-          PRO=$(ls dist/ViraPayPro-*.apk 2>/dev/null || true)
-          if [ -z "$PRO" ]; then
-            echo "No Pro APK. Nothing private to publish."
-            exit 0
+          if [ -z "$GH_TOKEN" ] || [ -z "$PRO_ZIP_PASSWORD" ]; then
+            echo "VIRAPAY_RELEASES_TOKEN and PRO_ZIP_PASSWORD must both be set before a final release."
+            exit 1
           fi
-          TAG="pro-v${{ steps.ver.outputs.version }}"
-          NOTES="نسخهٔ پرو. در فهرست آخرین نسخهٔ عمومی قرار نمی‌گیرد."
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" $PRO --clobber
+          python3 -m pip install --disable-pip-version-check -q pyzipper
+          python3 -c 'import os,pyzipper; v=os.environ["VERSION"]; src="dist/ViraPayPro-%s.apk"%v; dest="dist/ViraPayPro-%s.zip"%v
+import os.path
+if not os.path.exists(src):
+    raise SystemExit("Pro APK is missing")
+zf=pyzipper.AESZipFile(dest,"w",compression=pyzipper.ZIP_DEFLATED,encryption=pyzipper.WZ_AES)
+zf.setpassword(os.environ["PRO_ZIP_PASSWORD"].encode()); zf.setencryption(pyzipper.WZ_AES, nbits=256)
+zf.write(src, "ViraPayPro-%s.apk"%v); zf.close()'
+          TAG="v${VERSION}"
+          REPO="silent4time/ViraPay-releases"
+          if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
+            gh release upload "$TAG" "dist/ViraPay-${VERSION}.apk" "dist/ViraPayPro-${VERSION}.zip" --repo "$REPO" --clobber
           else
-            gh release create "$TAG" $PRO --prerelease --title "ViraPay Pro ${{ steps.ver.outputs.version }}" --notes "$NOTES"
+            gh release create "$TAG" "dist/ViraPay-${VERSION}.apk" "dist/ViraPayPro-${VERSION}.zip" \
+              --repo "$REPO" --title "ViraPay ${VERSION}" --notes-file whats_new.md --latest
           fi

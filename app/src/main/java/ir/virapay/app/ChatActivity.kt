@@ -108,7 +108,9 @@ class ChatActivity : BaseActivity() {
                 getString(R.string.support_peer_title, LicenseFormat.ltr(peerLabel))
         }
         findViewById<View>(R.id.btnChatExtra).visibility = View.GONE
-        findViewById<View>(R.id.btnCopyDevice).setOnClickListener { copy(peer) }
+        findViewById<View>(R.id.btnCopyDevice).setOnClickListener {
+            if (peer.length == 64) copy(peer)
+        }
         showUserCode()
         findViewById<View>(R.id.btnAttach).setOnClickListener {
             if (!busy) pickFile.launch("*/*")
@@ -220,25 +222,28 @@ class ChatActivity : BaseActivity() {
     }
 
     private fun showUserCode() {
-        val view = findViewById<TextView>(R.id.tvUserCode) ?: return
-        val device = when (mode) {
-            MODE_PEER -> peer
-            MODE_MINE -> LicenseManager.deviceHash(this)
-            else -> ""
+        val subtitle = findViewById<TextView>(R.id.tvSubtitle)
+        val copyBtn = findViewById<View>(R.id.btnCopyDevice)
+        if (mode == MODE_PEER) {
+            subtitle.visibility = View.GONE
+            val code = if (peer.length == 64) SupportChat.userCode(this, peer) else ""
+            if (code.isNotBlank()) {
+                findViewById<TextView>(R.id.tvTitle).text =
+                    getString(R.string.support_peer_title, LicenseFormat.ltr(code))
+            }
+            val ready = peer.length == 64
+            copyBtn.visibility = if (ready) View.VISIBLE else View.GONE
+            copyBtn.isEnabled = ready
+            return
         }
-        val code = if (device.isBlank()) "" else SupportChat.userCode(this, device)
+        copyBtn.visibility = View.GONE
+        val self = if (mode == MODE_MINE) LicenseManager.deviceHash(this) else ""
+        val code = if (self.isBlank()) "" else SupportChat.userCode(this, self)
         if (code.isBlank()) {
-            view.visibility = View.GONE
+            subtitle.visibility = View.GONE
         } else {
-            view.visibility = View.VISIBLE
-            view.text = getString(if (BuildConfig.IS_PRO) R.string.user_code_pro else R.string.user_code_yours, code)
-        }
-        val row = findViewById<View>(R.id.rowDevice)
-        if (mode == MODE_PEER && peer.length == 64) {
-            row.visibility = View.VISIBLE
-            findViewById<TextView>(R.id.tvDeviceId).text = peer
-        } else {
-            row.visibility = View.GONE
+            subtitle.visibility = View.VISIBLE
+            subtitle.text = getString(R.string.user_code_yours, code)
         }
     }
 

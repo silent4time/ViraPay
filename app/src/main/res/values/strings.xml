@@ -5,6 +5,23 @@
     <string name="app_tagline">درگاه هوشمند تایید کارت‌به‌کارت</string>
     <string name="back">بازگشت</string>
     <string name="settings">تنظیمات</string>
+    <string name="data_backup">پشتیبان</string>
+    <string name="data_restore">بازیابی</string>
+    <string name="data_backup_password">رمز</string>
+    <string name="data_backup_password_again">تکرار رمز</string>
+    <string name="data_backup_saved">ذخیره شد</string>
+    <string name="data_backup_fail">نشد</string>
+    <string name="data_restore_ok">بازیابی شد</string>
+    <string name="data_backup_wrong_password">رمز نادرست است</string>
+    <string name="data_backup_wrong_edition">نسخهٔ دیگر</string>
+    <string name="data_backup_corrupt">فایل خراب است</string>
+    <string name="data_backup_newer">نسخهٔ جدیدتر</string>
+    <string name="data_backup_password_short">رمز کوتاه است</string>
+    <string name="data_backup_password_mismatch">رمز یکسان نیست</string>
+    <string name="pro_zip_password">رمز فایل پرو</string>
+    <string name="pro_zip_saved">ذخیره شد</string>
+    <string name="update_need_zip_password">رمز فایل پرو نیست</string>
+    <string name="update_zip_wrong">رمز فایل پرو نادرست است</string>
     <string name="status_running">فعال</string>
     <string name="status_stopped">متوقف</string>
 
@@ -196,6 +213,7 @@
     <string name="support_disclosure">پیام روی همین گوشی و گوشی ویراپی پرو می‌ماند و از سرور ویراپی رد نمی‌شود. شمارهٔ کارت و متن پیامک بانک فرستاده نمی‌شود.</string>
     <string name="support_attach">فرستادن کد گوشی</string>
     <string name="copy">کپی</string>
+    <string name="copy_user_device">کپی شناسهٔ دستگاه کاربر</string>
     <string name="user_code_yours">کد کاربری شما: %1$s</string>
     <string name="user_code_pro">کد کاربر: %1$s</string>
     <string name="support_file">پیوست فایل (حداکثر ۵ مگابایت)</string>

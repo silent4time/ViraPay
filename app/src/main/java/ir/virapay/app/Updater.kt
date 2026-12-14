@@ -19,15 +19,14 @@ import java.net.URL
 import java.security.MessageDigest
 
 /**
- * In-app updater. Version info and the APK come ONLY from ViraPay's own server
- * (AppConfig.LICENSE_SERVER_URL + /update/latest, see license-server/server.py), which reads the
- * private GitHub Releases with a server-side token. The app never talks to api.github.com and
- * holds no token. Draft / pre-release are filtered by the server; SemVer compare with
- * BuildConfig.VERSION_NAME here. Result is cached 6h (failure 1h).
- * APK asset must be named ViraPay-<version>.apk; size and sha256 (GitHub "digest") are verified,
- * and the APK must be signed with the same certificate as the installed app.
+ * In-app updater. Both editions read the public release list at [apiUrl].
+ * No token is shipped in the APK. Regular downloads the APK. Pro downloads a
+ * password zip and opens it with the password stored in Android Keystore.
+ * The APK certificate SHA-256 must match [PINNED_CERT_SHA256] and the installed app.
  */
 object Updater {
+    const val RELEASES_REPO = "silent4time/ViraPay-releases"
+    const val PINNED_CERT_SHA256 = "1aadcb93167f387e12067c057e82f90e880622981411d7867dc357fc1a64e292"
     data class Release(
         val version: String,
         val body: String,
@@ -53,28 +52,33 @@ object Updater {
     private const val FAIL_TTL = 3600_000L
     private const val CHANNEL_ID = "virapay_updates"
     private const val NOTIF_ID = 4107
-    private val APK_RE = if (BuildConfig.IS_PRO) Regex("^ViraPayPro-.+\\.apk$") else Regex("^ViraPay-.+\\.apk$")
 
-    private val base: String get() = AppConfig.LICENSE_SERVER_URL.trimEnd('/')
+    val apiUrl: String get() = "https://api.github.com/repos/$RELEASES_REPO/releases/latest"
 
-    val apiUrl: String get() = "$base/update/latest"
+    fun configured(): Boolean = true
 
-    fun configured(): Boolean = AppConfig.licenseServerConfigured()
+    fun pinnedCert(sha256: String): Boolean = sha256.equals(PINNED_CERT_SHA256, ignoreCase = true)
 
-    /** Parses the server's /update/latest JSON; null when not ok / no valid APK. */
-    fun parseRelease(json: String, baseUrl: String = base): Release? {
-        val o = JSONObject(json)
-        if (!o.optBoolean("ok")) return null
-        val version = SemVer.normalize(o.optString("version"))
+    /** Parses a public GitHub release. Drafts and pre-releases are ignored. */
+    fun parseRelease(json: String, pro: Boolean = BuildConfig.IS_PRO): Release? {
+        val o = runCatching { JSONObject(json) }.getOrNull() ?: return null
+        if (o.optBoolean("draft") || o.optBoolean("prerelease")) return null
+        val version = SemVer.normalize(o.optString("tag_name").ifBlank { o.optString("version") })
         if (!SemVer.isValid(version)) return null
-        val name = o.optString("name", "ViraPay-$version.apk")
-        if (!APK_RE.matches(name)) return null
-        val url = o.optString("url")
-        if (url.isEmpty()) return null
-        val abs = if (url.startsWith("/")) baseUrl.trimEnd('/') + url else url
-        if (!abs.startsWith(baseUrl.trimEnd('/') + "/")) return null // only our own server
-        val sha = o.optString("sha256", "").lowercase().takeIf { Regex("^[0-9a-f]{64}$").matches(it) }
-        return Release(version, o.optString("body", ""), "", abs, o.optLong("size", -1), sha, o.optLong("expires", 0))
+        val assets = o.optJSONArray("assets") ?: return null
+        val want = if (pro) Regex("^ViraPayPro-.+\\.zip$") else Regex("^ViraPay-(?!Pro).+\\.apk$")
+        val prefix = "https://github.com/$RELEASES_REPO/releases/download/"
+        for (i in 0 until assets.length()) {
+            val asset = assets.optJSONObject(i) ?: continue
+            val name = asset.optString("name")
+            if (!want.matches(name)) continue
+            val url = asset.optString("browser_download_url").ifBlank { asset.optString("url") }
+            if (!url.startsWith(prefix)) return null
+            val digest = asset.optString("digest").removePrefix("sha256:").lowercase()
+            val sha = digest.takeIf { Regex("^[0-9a-f]{64}$").matches(it) }
+            return Release(version, o.optString("body", ""), o.optString("html_url"), url, asset.optLong("size", -1), sha, 0)
+        }
+        return null
     }
 
     /** Maps server error codes/HTTP status to a Status. */
@@ -101,10 +105,6 @@ object Updater {
     /** Blocking. Uses the cache unless [force]. Call off the main thread. */
     fun check(ctx: Context, force: Boolean = false): Result {
         purgeLegacy(ctx)
-        val pro = BuildConfig.IS_PRO
-        // A customer build needs a license. Pro authenticates with the shop token and may see betas.
-        if (!pro && LicenseManager.storedToken(ctx).isNullOrBlank()) return Result(Status.LICENSE_REQUIRED, null)
-        if (pro && BuildConfig.LICENSE_SHOP_TOKEN.isBlank()) return Result(Status.NOT_CONFIGURED, null)
         val p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val now = System.currentTimeMillis()
         if (!force && now < p.getLong("expires", 0)) {
@@ -114,22 +114,14 @@ object Updater {
                 return Result(st, raw?.let { runCatching { parseRelease(it) }.getOrNull() })
             }
         }
-        if (!configured()) return Result(Status.NOT_CONFIGURED, null)
         var json: String? = null
         val status = try {
             val c = URL(apiUrl).openConnection() as HttpURLConnection
             c.connectTimeout = 15000
             c.readTimeout = 20000
             c.instanceFollowRedirects = false
-            c.setRequestProperty("Accept", "application/json")
+            c.setRequestProperty("Accept", "application/vnd.github+json")
             c.setRequestProperty("User-Agent", "ViraPay/" + BuildConfig.VERSION_NAME)
-            c.setRequestProperty("X-Device", LicenseManager.deviceHash(ctx))
-            c.setRequestProperty("X-License", LicenseManager.storedToken(ctx) ?: "")
-            c.setRequestProperty("X-App-Version", BuildConfig.VERSION_NAME)
-            c.setRequestProperty("X-Update-Channel", BuildConfig.UPDATE_CHANNEL)
-            if (BuildConfig.IS_PRO) {
-                c.setRequestProperty("Authorization", "Bearer " + BuildConfig.LICENSE_SHOP_TOKEN.trim())
-            }
             val code = c.responseCode
             if (code == 200) {
                 json = c.inputStream.bufferedReader().use { it.readText() }
@@ -193,24 +185,21 @@ object Updater {
         }
     }
 
-    /** Blocking download + verification. Returns the verified file or throws with a Persian message. */
+    /** Blocking download + verification. Returns the verified APK or throws with a Persian message. */
     fun download(ctx: Context, rel: Release, progress: (Int) -> Unit): File {
+        if (!rel.apkUrl.startsWith("https://github.com/$RELEASES_REPO/releases/download/")) {
+            throw IllegalStateException(ctx.getString(R.string.update_err_download))
+        }
         val dir = File(ctx.cacheDir, "updates").apply { mkdirs() }
         dir.listFiles()?.forEach { it.delete() }
-        val out = File(dir, "ViraPay-${rel.version}.apk")
-        val c = URL(rel.apkUrl).openConnection() as HttpURLConnection
-        c.connectTimeout = 15000
-        c.readTimeout = 60000
-        c.instanceFollowRedirects = false // the server streams the file itself
-        c.setRequestProperty("Accept", "application/octet-stream")
-        c.setRequestProperty("User-Agent", "ViraPay/" + BuildConfig.VERSION_NAME)
-        if (c.responseCode != 200) throw IllegalStateException(ctx.getString(R.string.update_err_download))
+        val packed = File(dir, if (BuildConfig.IS_PRO) "update.zip" else "update.apk")
+        val c = openDownload(rel.apkUrl)
         val total = if (rel.apkSize > 0) rel.apkSize else c.contentLengthLong
         val md = MessageDigest.getInstance("SHA-256")
         var done = 0L
         var last = -1
         c.inputStream.use { input ->
-            out.outputStream().use { o ->
+            packed.outputStream().use { o ->
                 val buf = ByteArray(64 * 1024)
                 while (true) {
                     val n = input.read(buf)
@@ -225,11 +214,84 @@ object Updater {
                 }
             }
         }
-        if (rel.apkSize > 0 && out.length() != rel.apkSize) fail(out, ctx, R.string.update_err_verify)
+        if (rel.apkSize > 0 && packed.length() != rel.apkSize) fail(packed, ctx, R.string.update_err_verify)
         val sha = md.digest().joinToString("") { "%02x".format(it) }
-        if (rel.sha256 != null && sha != rel.sha256) fail(out, ctx, R.string.update_err_verify)
-        if (!sameSigner(ctx, out)) fail(out, ctx, R.string.update_err_signer)
-        return out
+        if (rel.sha256 != null && sha != rel.sha256) fail(packed, ctx, R.string.update_err_verify)
+        val apk = if (BuildConfig.IS_PRO) openZip(ctx, packed, dir) else packed
+        if (!trustedApk(ctx, apk)) fail(apk, ctx, R.string.update_err_signer)
+        return apk
+    }
+
+    /** Opens the Pro update zip. A wrong password is not a network error. */
+    fun openZip(ctx: Context, zip: File, dir: File): File {
+        val password = ZipSecret.load(ctx) ?: throw IllegalStateException(ctx.getString(R.string.update_need_zip_password))
+        return try {
+            unzip(zip, password, dir)
+        } catch (e: IllegalStateException) {
+            throw e
+        } catch (e: Exception) {
+            throw IllegalStateException(ctx.getString(R.string.update_zip_wrong))
+        }
+    }
+
+    fun unzip(zip: File, password: String, dir: File): File {
+        val archive = net.lingala.zip4j.ZipFile(zip, password.toCharArray())
+        archive.extractAll(dir.absolutePath)
+        return dir.listFiles()?.firstOrNull { it.isFile && it.name.endsWith(".apk") && it != zip }
+            ?: throw IllegalStateException("no apk")
+    }
+
+    fun trustedApk(ctx: Context, apk: File): Boolean {
+        val sha = apkCertSha256(apk) ?: return false
+        return pinnedCert(sha) && sameSigner(ctx, apk)
+    }
+
+    fun apkCertSha256(apk: File): String? {
+        return try {
+            java.util.jar.JarFile(apk).use { jar ->
+                val entry = jar.entries().asSequence().firstOrNull {
+                    val n = it.name.uppercase()
+                    n.startsWith("META-INF/") && (n.endsWith(".RSA") || n.endsWith(".EC") || n.endsWith(".DSA"))
+                } ?: return null
+                val certs = java.security.cert.CertificateFactory.getInstance("X.509")
+                    .generateCertificates(jar.getInputStream(entry))
+                val cert = certs.firstOrNull() ?: return null
+                MessageDigest.getInstance("SHA-256").digest(cert.encoded).joinToString("") { "%02x".format(it) }
+            }
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    private fun openDownload(url: String): HttpURLConnection {
+        var current = url
+        repeat(5) {
+            if (!allowedDownload(current, first = current == url)) {
+                throw IllegalStateException("download")
+            }
+            val c = URL(current).openConnection() as HttpURLConnection
+            c.instanceFollowRedirects = false
+            c.connectTimeout = 15000
+            c.readTimeout = 60000
+            c.setRequestProperty("Accept", "application/octet-stream")
+            c.setRequestProperty("User-Agent", "ViraPay/" + BuildConfig.VERSION_NAME)
+            val code = c.responseCode
+            if (code in 300..399) {
+                val loc = c.getHeaderField("Location") ?: throw IllegalStateException("download")
+                c.disconnect()
+                current = URL(URL(current), loc).toString()
+                return@repeat
+            }
+            if (code != 200) throw IllegalStateException("download")
+            return c
+        }
+        throw IllegalStateException("download")
+    }
+
+    private fun allowedDownload(url: String, first: Boolean): Boolean {
+        val host = runCatching { URL(url).host.lowercase() }.getOrNull() ?: return false
+        if (first) return url.startsWith("https://github.com/$RELEASES_REPO/releases/download/")
+        return host == "github.com" || host.endsWith(".githubusercontent.com")
     }
 
     private fun fail(f: File, ctx: Context, msg: Int): Nothing {

@@ -2,11 +2,15 @@ package ir.virapay.app
 
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
+import android.text.InputType
 import android.view.LayoutInflater
 import android.view.View
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.activity.result.contract.ActivityResultContracts
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.textfield.TextInputEditText
 import kotlin.concurrent.thread
@@ -21,6 +25,11 @@ class SettingsActivity : BaseActivity() {
     )
 
     private lateinit var llItems: LinearLayout
+
+    private val pickBackup = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@registerForActivityResult
+        askPassword(confirm = false) { password -> restore(uri, password) }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -74,6 +83,20 @@ class SettingsActivity : BaseActivity() {
                 startActivity(Intent(this, target))
             }
         )
+        items.add(Item("💾", R.string.data_backup, { "" }) {
+            askPassword(confirm = true) { password -> manualBackup(password) }
+        })
+        items.add(Item("📥", R.string.data_restore, { "" }) {
+            pickBackup.launch(arrayOf("*/*"))
+        })
+        if (BuildConfig.IS_PRO) {
+            items.add(Item("🔒", R.string.pro_zip_password, { "" }) {
+                askPassword(confirm = false) { password ->
+                    ZipSecret.save(this, password)
+                    toast(R.string.pro_zip_saved)
+                }
+            })
+        }
         items.add(
             Item("ℹ️", R.string.about_title, { getString(R.string.settings_about_sub) }) {
                 startActivity(Intent(this, AboutActivity::class.java))
@@ -90,6 +113,113 @@ class SettingsActivity : BaseActivity() {
             llItems.addView(v)
         }
         Fonts.apply(llItems)
+    }
+
+    private fun askPassword(confirm: Boolean, onReady: (String) -> Unit) {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            val pad = (16 * resources.displayMetrics.density).toInt()
+            setPadding(pad, pad, pad, 0)
+        }
+        val first = EditText(this).apply {
+            hint = getString(R.string.data_backup_password)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        val second = EditText(this).apply {
+            hint = getString(R.string.data_backup_password_again)
+            inputType = first.inputType
+            visibility = if (confirm) View.VISIBLE else View.GONE
+        }
+        box.addView(first)
+        box.addView(second)
+        val dialog = MaterialAlertDialogBuilder(this)
+            .setTitle(if (confirm) R.string.data_backup else R.string.data_restore)
+            .setView(box)
+            .setPositiveButton(R.string.save, null)
+            .setNegativeButton(R.string.cancel, null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val password = first.text?.toString().orEmpty()
+                when {
+                    password.length < 4 -> toast(R.string.data_backup_password_short)
+                    confirm && password != second.text?.toString().orEmpty() -> toast(R.string.data_backup_password_mismatch)
+                    else -> {
+                        dialog.dismiss()
+                        onReady(password)
+                    }
+                }
+            }
+        }
+        showWithFont(dialog)
+    }
+
+    private fun manualBackup(password: String) {
+        thread {
+            val bytes = try {
+                Backup.export(this, password)
+            } catch (e: Exception) {
+                null
+            }
+            if (bytes == null) {
+                runOnUiThread { if (!isFinishing) toast(R.string.data_backup_fail) }
+                return@thread
+            }
+            Backup.rememberPassword(this, password)
+            if (BuildConfig.IS_PRO) BackupWorker.schedule(this)
+            val name = Backup.filename(BuildConfig.IS_PRO, System.currentTimeMillis())
+            val saved = Backup.saveToDownloads(this, name, bytes)
+            runOnUiThread {
+                if (isFinishing) return@runOnUiThread
+                if (saved) toast(R.string.data_backup_saved) else saveWithPicker(name, bytes)
+            }
+        }
+    }
+
+    private fun saveWithPicker(name: String, bytes: ByteArray) {
+        pendingBytes = bytes
+        createBackup.launch(name)
+    }
+
+    private var pendingBytes: ByteArray? = null
+
+    private val createBackup = registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        val bytes = pendingBytes
+        pendingBytes = null
+        if (uri == null || bytes == null) {
+            toast(R.string.data_backup_fail)
+            return@registerForActivityResult
+        }
+        thread {
+            val ok = try {
+                contentResolver.openOutputStream(uri)?.use { it.write(bytes) } != null
+            } catch (e: Exception) {
+                false
+            }
+            runOnUiThread { if (!isFinishing) toast(if (ok) R.string.data_backup_saved else R.string.data_backup_fail) }
+        }
+    }
+
+    private fun restore(uri: Uri, password: String) {
+        thread {
+            val bytes = try {
+                contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            } catch (e: Exception) {
+                null
+            }
+            val status = if (bytes == null) Backup.Status.CORRUPT else Backup.import(this, bytes, password)
+            runOnUiThread {
+                if (isFinishing) return@runOnUiThread
+                toast(when (status) {
+                    Backup.Status.OK -> R.string.data_restore_ok
+                    Backup.Status.WRONG_PASSWORD -> R.string.data_backup_wrong_password
+                    Backup.Status.WRONG_EDITION -> R.string.data_backup_wrong_edition
+                    Backup.Status.NEWER -> R.string.data_backup_newer
+                    else -> R.string.data_backup_corrupt
+                })
+                if (status == Backup.Status.OK) render()
+            }
+        }
     }
 
     /** PIN: 4 to 6 digits; the current PIN is required to change it. */

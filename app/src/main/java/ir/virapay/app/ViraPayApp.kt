@@ -9,6 +9,7 @@ class ViraPayApp : Application() {
         LicenseShop.ensure(this)
         MailWatch.start(this)
         ChatEngine.wake(this)
+        BackupWorker.schedule(this)
     }
 
     override fun attachBaseContext(base: Context) {
