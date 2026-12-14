@@ -28,7 +28,9 @@ class AboutActivity : BaseActivity() {
         findViewById<TextView>(R.id.tvBuilder).text = AppConfig.BUILDER_NAME
 
         findViewById<MaterialButton>(R.id.btnReport).setOnClickListener { showReportDialog() }
-        findViewById<MaterialButton>(R.id.btnMessage).setOnClickListener {
+        val btnMessage = findViewById<MaterialButton>(R.id.btnMessage)
+        if (!pro) btnMessage.setText(R.string.support_ticket)
+        btnMessage.setOnClickListener {
             val target = if (pro) InboxActivity::class.java else ChatActivity::class.java
             startActivity(Intent(this, target))
         }

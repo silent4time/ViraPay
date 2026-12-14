@@ -65,7 +65,7 @@ class SettingsActivity : BaseActivity() {
             }) { startActivity(Intent(this, LicenseActivity::class.java)) }
         )
         items.add(
-            Item("✉️", R.string.support_inbox, {
+            Item("✉️", if (BuildConfig.IS_PRO) R.string.support_inbox else R.string.support_ticket, {
                 val n = SupportChat.cachedUnread(this)
                 if (n > 0) getString(R.string.support_unread_count, Jalali.persianDigits(n.toString()))
                 else getString(R.string.support_inbox_sub)

@@ -21,8 +21,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.FileProvider
-import com.google.android.material.button.MaterialButton
-import com.google.android.material.textfield.TextInputEditText
+import android.widget.EditText
 import java.io.File
 import kotlin.concurrent.thread
 
@@ -83,31 +82,20 @@ class ChatActivity : BaseActivity() {
             when (mode) {
                 MODE_BROADCAST -> R.string.support_broadcasts
                 MODE_PEER -> R.string.support_inbox
-                else -> R.string.support_inbox
+                else -> if (BuildConfig.IS_PRO) R.string.support_inbox else R.string.support_ticket
             }
         )
         if (mode == MODE_PEER) {
             findViewById<TextView>(R.id.tvTitle).text =
                 getString(R.string.support_peer_title, LicenseFormat.ltr(peerLabel))
         }
-        val hint = findViewById<TextView>(R.id.tvChatHint)
-        hint.text = when (mode) {
-            MODE_BROADCAST -> getString(R.string.support_file_50)
-            else -> getString(R.string.support_disclosure) + "\n" + getString(R.string.support_file_5)
-        }
-        val meta = findViewById<CheckBox>(R.id.chkMeta)
-        meta.visibility = if (mode == MODE_MINE) View.VISIBLE else View.GONE
+        findViewById<CheckBox>(R.id.chkMeta).visibility = if (mode == MODE_MINE) View.VISIBLE else View.GONE
         val extra = findViewById<TextView>(R.id.btnChatExtra)
-        when (mode) {
-            MODE_MINE -> {
-                extra.setText(R.string.open_telegram)
-                extra.setOnClickListener { open("https://t.me/" + AppConfig.CONTACT_TELEGRAM) }
-            }
-            MODE_PEER -> {
-                extra.setText(R.string.copy_device)
-                extra.setOnClickListener { copy(peer) }
-            }
-            else -> extra.visibility = View.GONE
+        if (mode == MODE_PEER) {
+            extra.setText(R.string.copy_device)
+            extra.setOnClickListener { copy(peer) }
+        } else {
+            extra.visibility = View.GONE
         }
         findViewById<View>(R.id.btnAttach).setOnClickListener {
             if (!busy) pickFile.launch("*/*")
@@ -133,9 +121,10 @@ class ChatActivity : BaseActivity() {
                     return@runOnUiThread
                 }
                 if (lines.isEmpty()) {
-                    box.addView(note(getString(R.string.support_inbox_empty), true))
+                    if (!welcomeGone()) box.addView(welcome())
                     return@runOnUiThread
                 }
+                markWelcomeGone()
                 for (line in lines) box.addView(bubble(line))
                 Fonts.apply(box)
                 findViewById<ScrollView>(R.id.scrollChat).post {
@@ -156,9 +145,41 @@ class ChatActivity : BaseActivity() {
         }
     }
 
+    private fun welcome(): View {
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            )
+            addView(ImageView(this@ChatActivity).apply {
+                setImageResource(if (BuildConfig.IS_PRO) R.drawable.virapay_logo_pro else R.drawable.virapay_logo)
+                layoutParams = LinearLayout.LayoutParams(dp(120), dp(120))
+            })
+            addView(TextView(this@ChatActivity).apply {
+                text = getString(R.string.support_welcome)
+                textSize = 16f
+                gravity = Gravity.CENTER
+                setTextColor(getColor(R.color.vp_text))
+                textDirection = View.TEXT_DIRECTION_RTL
+                setPadding(dp(24), dp(16), dp(24), 0)
+            })
+        }
+    }
+
+    private fun welcomeKey(): String = "welcome_" + mode + "_" + peer
+
+    private fun welcomeGone(): Boolean =
+        getSharedPreferences("virapay_chat", Context.MODE_PRIVATE).getBoolean(welcomeKey(), false)
+
+    private fun markWelcomeGone() {
+        getSharedPreferences("virapay_chat", Context.MODE_PRIVATE).edit().putBoolean(welcomeKey(), true).apply()
+    }
+
     private fun send() {
         if (busy) return
-        val field = findViewById<TextInputEditText>(R.id.etChat)
+        val field = findViewById<EditText>(R.id.etChat)
         var text = field.text?.toString().orEmpty().trim()
         val file = pending
         if (text.isEmpty() && file == null) {
@@ -223,7 +244,7 @@ class ChatActivity : BaseActivity() {
             val pad = dp(12)
             setPadding(pad, dp(8), pad, dp(8))
             background = GradientDrawable().apply {
-                cornerRadius = dp(14).toFloat()
+                cornerRadius = dp(18).toFloat()
                 setColor(getColor(if (mine) R.color.vp_primary else R.color.vp_card))
             }
         }
@@ -256,7 +277,8 @@ class ChatActivity : BaseActivity() {
             box.addView(row)
         }
         val whenAt = if (line.at > 0) Jalali.format(line.at * 1000L) else ""
-        if (whenAt.isNotBlank()) box.addView(small(whenAt, mine))
+        val ticks = if (!line.outgoing) "" else if (line.acked) " ✓✓" else " ✓"
+        if (whenAt.isNotBlank() || ticks.isNotBlank()) box.addView(small(whenAt + ticks, mine))
         val license = licenseIn(line.text)
         if (license != null) {
             box.addView(link(getString(R.string.copy_license), mine) { copy(license) })
@@ -420,14 +442,6 @@ class ChatActivity : BaseActivity() {
         val clip = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         clip.setPrimaryClip(ClipData.newPlainText("virapay", value))
         toast(R.string.copied)
-    }
-
-    private fun open(url: String) {
-        try {
-            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-        } catch (e: ActivityNotFoundException) {
-            toast(R.string.no_app_found)
-        }
     }
 
     private fun versionName(): String = try {

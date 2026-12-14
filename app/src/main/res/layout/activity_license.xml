@@ -101,19 +101,17 @@
                 android:textSize="14sp"
                 android:visibility="gone" />
 
-            <TextView
+            <com.google.android.material.button.MaterialButton
                 android:id="@+id/btnGetFull"
+                style="@style/Widget.Material3.Button"
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
-                android:paddingTop="6dp"
-                android:paddingBottom="6dp"
+                android:layout_height="52dp"
+                android:layout_marginTop="8dp"
                 android:text="@string/license_get_full"
-                android:textAlignment="viewStart"
-                android:textColor="@color/vp_gold"
-                android:textDirection="rtl"
-                android:textSize="14sp"
-                android:visibility="gone" />
+                android:textColor="#14213D"
+                android:visibility="gone"
+                app:backgroundTint="@color/vp_gold"
+                app:cornerRadius="14dp" />
 
             <LinearLayout
                 android:id="@+id/panelBuy"

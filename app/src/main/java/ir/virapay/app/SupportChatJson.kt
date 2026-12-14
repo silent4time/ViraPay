@@ -15,6 +15,8 @@ object SupportChatJson {
         val hasFile: Boolean,
         val at: Long,
         val unread: Boolean,
+        val outgoing: Boolean = false,
+        val acked: Boolean = false,
     )
 
     data class Conversation(

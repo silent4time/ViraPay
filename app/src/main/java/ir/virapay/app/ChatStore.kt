@@ -125,6 +125,8 @@ class ChatStore(private val root: File) {
                 hasFile = msg.filename.isNotBlank() && (msg.dir == "out" || ready),
                 at = msg.at,
                 unread = msg.unread,
+                outgoing = msg.dir == "out",
+                acked = (0 until msg.parts).all { it in msg.acked },
             )
         }
     }
