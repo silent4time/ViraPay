@@ -33,6 +33,37 @@
         android:textStyle="bold"
         android:visibility="gone" />
 
+    <LinearLayout
+        android:id="@+id/rowDevice"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="16dp"
+        android:paddingEnd="16dp"
+        android:paddingBottom="4dp"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/tvDeviceId"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:textColor="@color/vp_text_secondary"
+            android:textDirection="ltr"
+            android:textIsSelectable="true"
+            android:textSize="12sp" />
+
+        <TextView
+            android:id="@+id/btnCopyDevice"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:paddingStart="8dp"
+            android:text="@string/copy"
+            android:textColor="@color/vp_gold"
+            android:textSize="13sp" />
+    </LinearLayout>
+
     <ScrollView
         android:id="@+id/scrollChat"
         android:layout_width="match_parent"
@@ -68,19 +99,6 @@
             android:textSize="13sp"
             android:visibility="gone"
             app:drawableStartCompat="@drawable/ic_clip" />
-
-        <CheckBox
-            android:id="@+id/chkMeta"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:checked="true"
-            android:minHeight="0dp"
-            android:paddingTop="0dp"
-            android:paddingBottom="4dp"
-            android:text="@string/support_attach"
-            android:textDirection="rtl"
-            android:textSize="12sp"
-            android:visibility="gone" />
 
         <LinearLayout
             android:layout_width="match_parent"

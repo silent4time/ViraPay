@@ -45,8 +45,8 @@ android {
         applicationId "ir.virapay.app"
         minSdk 24
         targetSdk 34
-        versionCode 80
-        versionName "2.5.0-beta28"
+        versionCode 81
+        versionName "2.5.0-beta29"
 
         buildConfigField "String", "LICENSE_SERVER_URL", project.ext.virapayLicenseServerUrlField
         buildConfigField "String", "LICENSE_PUBLIC_KEY", project.ext.virapayLicensePublicKeyField

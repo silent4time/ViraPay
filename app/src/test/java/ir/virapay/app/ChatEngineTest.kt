@@ -211,15 +211,24 @@ class ChatEngineTest {
     }
 
     @Test
-    fun device_tick_sends_the_license_hash() {
+    fun first_message_gives_pro_the_license_hash_without_showing_it() {
         Settings.Secure.putString(ctx.contentResolver, Settings.Secure.ANDROID_ID, "device-1")
         val hash = LicenseManager.deviceHash(ctx)
         val expect = MessageDigest.getInstance("SHA-256")
             .digest("device-1|${ctx.packageName}".toByteArray())
             .joinToString("") { "%02x".format(it) }
-        assertEquals(64, hash.length)
         assertEquals(expect, hash)
-        assertEquals("سلام\n$hash", ChatActivity.withDeviceCode("سلام", hash))
+        val phone = user.copy(self = hash)
+        assertEquals("", send(phone, "user", ChatActivity.MODE_MINE, "", "سلام"))
+        val env = JSONObject((ChatEngine.relay as FakeRelay).snapshot().first { JSONObject(it.message).optString("k") == "m" }.message)
+        assertEquals(hash, env.getString("dh"))
+        assertFalse(env.optString("ct").contains("سلام"))
+        ChatEngine.slot = "pro"
+        ChatEngine.sync(ctx, pro, force = false)
+        val line = ChatEngine.lines(ctx, ChatActivity.MODE_PEER, hash).single()
+        assertEquals("سلام", line.text)
+        assertFalse(line.text.contains(hash))
+        assertEquals(hash, ChatEngine.conversations(ctx).single { it.device == hash }.device)
     }
 
     @Test

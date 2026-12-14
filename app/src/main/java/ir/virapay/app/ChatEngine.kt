@@ -420,7 +420,8 @@ object ChatEngine {
     private fun ingestMessage(ctx: Context, who: Who, env: JSONObject, row: Ntfy.Msg): String? {
         val id = env.optString("id")
         val role = env.optString("role")
-        val from = env.optString("from")
+        val claimed = env.optString("dh")
+        val from = if (claimed.length == 64) claimed else env.optString("from")
         val to = env.optString("to")
         if (id.isBlank() || !forMe(who, role, to)) return null
         val box = db(ctx)
@@ -638,7 +639,7 @@ object ChatEngine {
             "user" -> who.self
             else -> msg.conv
         }
-        return JSONObject()
+        val env = JSONObject()
             .put("v", 3)
             .put("k", "m")
             .put("id", msg.id)
@@ -652,6 +653,8 @@ object ChatEngine {
             .put("name", if (part == 0) msg.filename else "")
             .put("mime", if (part == 0) msg.mime else "")
             .put("bytes", if (part == 0) msg.size else 0)
+        if (msg.kind == "user") env.put("dh", who.self)
+        return env
     }
 
     private fun postSealed(topic: String, env: JSONObject, ct: ByteArray): Boolean {

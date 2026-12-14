@@ -20,7 +20,6 @@ import android.provider.OpenableColumns
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
-import android.widget.CheckBox
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -108,8 +107,8 @@ class ChatActivity : BaseActivity() {
             findViewById<TextView>(R.id.tvTitle).text =
                 getString(R.string.support_peer_title, LicenseFormat.ltr(peerLabel))
         }
-        findViewById<CheckBox>(R.id.chkMeta).visibility = if (mode == MODE_MINE) View.VISIBLE else View.GONE
         findViewById<View>(R.id.btnChatExtra).visibility = View.GONE
+        findViewById<View>(R.id.btnCopyDevice).setOnClickListener { copy(peer) }
         showUserCode()
         findViewById<View>(R.id.btnAttach).setOnClickListener {
             if (!busy) pickFile.launch("*/*")
@@ -230,10 +229,17 @@ class ChatActivity : BaseActivity() {
         val code = if (device.isBlank()) "" else SupportChat.userCode(this, device)
         if (code.isBlank()) {
             view.visibility = View.GONE
-            return
+        } else {
+            view.visibility = View.VISIBLE
+            view.text = getString(if (BuildConfig.IS_PRO) R.string.user_code_pro else R.string.user_code_yours, code)
         }
-        view.visibility = View.VISIBLE
-        view.text = getString(if (BuildConfig.IS_PRO) R.string.user_code_pro else R.string.user_code_yours, code)
+        val row = findViewById<View>(R.id.rowDevice)
+        if (mode == MODE_PEER && peer.length == 64) {
+            row.visibility = View.VISIBLE
+            findViewById<TextView>(R.id.tvDeviceId).text = peer
+        } else {
+            row.visibility = View.GONE
+        }
     }
 
     private fun welcomeKey(): String = "welcome_" + mode + "_" + peer
@@ -248,14 +254,11 @@ class ChatActivity : BaseActivity() {
     private fun send() {
         if (busy) return
         val field = findViewById<EditText>(R.id.etChat)
-        var text = field.text?.toString().orEmpty().trim()
+        val text = field.text?.toString().orEmpty().trim()
         val file = pending
         if (text.isEmpty() && file == null) {
             toast(R.string.message_empty)
             return
-        }
-        if (mode == MODE_MINE && findViewById<CheckBox>(R.id.chkMeta).isChecked) {
-            text = withDeviceCode(text, LicenseManager.deviceHash(this))
         }
         busy = true
         findViewById<View>(R.id.btnSendChat).isEnabled = false
@@ -674,7 +677,5 @@ class ChatActivity : BaseActivity() {
         const val MODE_MINE = "mine"
         const val MODE_PEER = "peer"
         const val MODE_BROADCAST = "broadcast"
-
-        fun withDeviceCode(text: String, hash: String): String = text.trim() + "\n" + hash
     }
 }
