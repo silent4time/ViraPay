@@ -202,6 +202,8 @@
     <string name="support_sent_plain">پیام برای ویراپی پرو فرستاده شد.</string>
     <string name="support_not_ready">ارسال پیام الان ممکن نیست. اتصال به سرور ویراپی را بررسی کنید.</string>
     <string name="support_fail">پیام فرستاده نشد. اتصال را بررسی کنید یا از تلگرام ویراپی بفرستید.</string>
+    <string name="support_relay_down">ارتباط پیام برقرار نیست. با وصل شدن، دوباره فرستاده می‌شود.</string>
+    <string name="support_send_failed">نشد. برای تلاش دوباره بزنید</string>
     <string name="support_limit">در این ساعت پیام‌های زیادی فرستاده شده است. کمی بعد دوباره تلاش کنید.</string>
     <string name="support_share">ارسال با برنامه‌ای دیگر</string>
     <string name="support_inbox">صندوق پیام‌ها</string>

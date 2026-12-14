@@ -128,6 +128,7 @@ class ChatActivity : BaseActivity() {
     }
 
     private fun load(mark: Boolean) {
+        draw(SupportChat.peek(this, mode, peer))
         thread {
             val lines = SupportChat.thread(this, mode, peer)
             runOnUiThread {
@@ -149,6 +150,8 @@ class ChatActivity : BaseActivity() {
     }
 
     private fun draw(lines: List<SupportChatJson.Line>?) {
+        val relay = findViewById<TextView>(R.id.tvRelay)
+        relay.visibility = if (SupportChat.relayDown(this)) View.VISIBLE else View.GONE
         val box = findViewById<LinearLayout>(R.id.boxChat)
         box.removeAllViews()
         if (lines == null) {
@@ -365,8 +368,21 @@ class ChatActivity : BaseActivity() {
         if (line.text.isNotBlank()) box.addView(body(line.text, mine))
         if (line.filename.isNotBlank()) box.addView(fileChip(line, mine))
         val whenAt = if (line.at > 0) Jalali.format(line.at * 1000L) else ""
-        val ticks = if (!line.outgoing) "" else if (line.acked) " ✓✓" else " ✓"
+        val failed = line.outgoing && line.tried > 0L && line.sentCount < line.partCount
+        val ticks = when {
+            !line.outgoing -> ""
+            line.acked -> " ✓✓"
+            line.sentCount >= line.partCount -> " ✓"
+            failed -> ""
+            else -> " ⏱"
+        }
         if (whenAt.isNotBlank() || ticks.isNotBlank()) box.addView(small(whenAt + ticks, mine))
+        if (failed) {
+            box.addView(link(getString(R.string.support_send_failed), mine) {
+                SupportChat.retry(this, line.id)
+                watchProgress()
+            }.apply { setTextColor(getColor(R.color.vp_error)) })
+        }
         val license = licenseIn(line.text)
         if (license != null) {
             box.addView(link(getString(R.string.copy_license), mine) { copy(license) })

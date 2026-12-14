@@ -19,6 +19,7 @@ object SupportChatJson {
         val acked: Boolean = false,
         val sentCount: Int = 0,
         val partCount: Int = 1,
+        val tried: Long = 0L,
     )
 
     data class Conversation(

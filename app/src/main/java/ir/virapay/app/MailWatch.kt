@@ -23,6 +23,19 @@ object MailWatch {
         if (started) return
         started = true
         val app = ctx.applicationContext
+        thread(name = "vp-mail-stream", isDaemon = true) {
+            while (true) {
+                try {
+                    SupportChat.follow(app)
+                } catch (_: Exception) {
+                }
+                try {
+                    Thread.sleep(3_000)
+                } catch (_: InterruptedException) {
+                    return@thread
+                }
+            }
+        }
         thread(name = "vp-mail", isDaemon = true) {
             val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             while (true) {

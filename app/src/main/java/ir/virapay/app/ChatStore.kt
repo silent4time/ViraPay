@@ -135,6 +135,7 @@ class ChatStore(private val root: File) {
                 acked = (0 until msg.parts).all { it in msg.acked },
                 sentCount = msg.sent.size,
                 partCount = msg.parts,
+                tried = msg.tried,
             )
         }
     }

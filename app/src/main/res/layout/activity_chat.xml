@@ -8,6 +8,18 @@
 
     <include layout="@layout/view_topbar" />
 
+    <TextView
+        android:id="@+id/tvRelay"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@color/vp_error"
+        android:padding="8dp"
+        android:text="@string/support_relay_down"
+        android:textColor="@android:color/white"
+        android:textDirection="rtl"
+        android:textSize="13sp"
+        android:visibility="gone" />
+
     <ScrollView
         android:id="@+id/scrollChat"
         android:layout_width="match_parent"

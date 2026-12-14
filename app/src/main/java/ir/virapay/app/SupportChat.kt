@@ -234,7 +234,7 @@ object SupportChat {
         }
         val sealed = ChatCrypto.encrypt(key, plain) ?: return false
         env.put("iv", sealed.first)
-        return post(env, sealed.second)
+        return post(ctx, env, sealed.second)
     }
 
     private fun kindKey(kind: String): String = when (kind) {
@@ -243,30 +243,26 @@ object SupportChat {
         else -> "u"
     }
 
-    private fun post(header: JSONObject, ct: ByteArray): Boolean {
-        val topic = BuildConfig.SUPPORT_TOPIC.trim()
-        if (topic.isEmpty()) return false
-        val asText = ct.size < 2500
-        return try {
-            val c = URL("https://ntfy.sh/$topic").openConnection() as HttpURLConnection
-            c.requestMethod = "POST"
-            c.connectTimeout = 20000
-            c.readTimeout = 60000
-            c.doOutput = true
-            c.setRequestProperty("Title", "vp")
+    private fun post(ctx: Context, header: JSONObject, ct: ByteArray): Boolean {
+        if (BuildConfig.SUPPORT_TOPIC.trim().isEmpty()) return false
+        val asText = ct.size < 1200
+        val ok = try {
             if (asText) {
                 header.put("ct", Base64.encodeToString(ct, Base64.NO_WRAP))
-                val body = header.toString().toByteArray(Charsets.UTF_8)
-                if (body.size > 3800) return postRaw(header, ct)
-                c.setRequestProperty("Content-Type", "text/plain; charset=utf-8")
-                c.outputStream.use { it.write(body) }
+                if (header.toString().toByteArray(Charsets.UTF_8).size <= 3800) {
+                    SupportMail.post(header) != null
+                } else {
+                    header.remove("ct")
+                    postRaw(header, ct)
+                }
             } else {
-                return postRaw(header, ct)
+                postRaw(header, ct)
             }
-            c.responseCode in 200..299
         } catch (e: Exception) {
             false
         }
+        markRelay(ctx, ok)
+        return ok
     }
 
     private fun postRaw(header: JSONObject, ct: ByteArray): Boolean {
@@ -274,56 +270,106 @@ object SupportChat {
         header.remove("ct")
         val message = header.toString()
         if (message.toByteArray(Charsets.UTF_8).size > 3500) return false
-        return try {
-            val c = URL("https://ntfy.sh/$topic").openConnection() as HttpURLConnection
-            c.requestMethod = "POST"
-            c.connectTimeout = 20000
-            c.readTimeout = 120000
-            c.doOutput = true
-            c.setFixedLengthStreamingMode(ct.size)
-            c.setRequestProperty("Title", "vp")
-            c.setRequestProperty("Message", message)
-            c.setRequestProperty("X-Message", message)
-            c.setRequestProperty("Content-Type", "application/octet-stream")
-            c.outputStream.use { it.write(ct) }
-            c.responseCode in 200..299
-        } catch (e: Exception) {
-            false
-        }
+        val c = URL("https://ntfy.sh/$topic").openConnection() as HttpURLConnection
+        c.requestMethod = "POST"
+        c.connectTimeout = 20000
+        c.readTimeout = 120000
+        c.doOutput = true
+        c.setFixedLengthStreamingMode(ct.size)
+        c.setRequestProperty("Title", "vp")
+        c.setRequestProperty("Message", message)
+        c.setRequestProperty("X-Message", message)
+        c.setRequestProperty("X-Filename", "part.bin")
+        c.setRequestProperty("Content-Type", "application/octet-stream")
+        c.outputStream.use { it.write(ct) }
+        return c.responseCode in 200..299
     }
 
+    /** Same receive cursor as beta20: header Since=all, not since=latest. */
     private fun pull(ctx: Context) {
         val topic = BuildConfig.SUPPORT_TOPIC.trim()
         if (topic.isEmpty()) return
-        val since = prefs(ctx).getString("since", "").orEmpty().ifBlank { "latest" }
         try {
-            val c = URL("https://ntfy.sh/$topic/json?poll=1&since=$since").openConnection() as HttpURLConnection
-            c.connectTimeout = 20000
-            c.readTimeout = 60000
-            c.setRequestProperty("Since", since)
-            if (c.responseCode !in 200..299) return
-            var last = since
+            val c = URL("https://ntfy.sh/$topic/json?poll=1").openConnection() as HttpURLConnection
+            c.connectTimeout = 15000
+            c.readTimeout = 20000
+            c.setRequestProperty("Since", "all")
+            if (c.responseCode !in 200..299) {
+                markRelay(ctx, false)
+                return
+            }
             c.inputStream.bufferedReader().useLines { lines ->
                 lines.forEach { line ->
                     if (line.isBlank()) return@forEach
                     val row = runCatching { JSONObject(line) }.getOrNull() ?: return@forEach
-                    if (row.optString("event") != "message" || row.optString("title") != "vp") return@forEach
-                    val id = row.optString("id")
-                    if (id.isNotBlank()) last = id
-                    val message = row.optString("message")
-                    val header = runCatching { JSONObject(message) }.getOrNull() ?: return@forEach
-                    val attachment = row.optJSONObject("attachment")?.optString("url").orEmpty()
-                    val ct = when {
-                        header.has("ct") -> Base64.decode(header.optString("ct"), Base64.NO_WRAP)
-                        attachment.isNotBlank() -> download(attachment)
-                        else -> return@forEach
-                    } ?: return@forEach
-                    ingest(ctx, header, ct)
+                    ingestRow(ctx, row)
                 }
             }
-            if (last.isNotBlank() && last != "latest") prefs(ctx).edit().putString("since", last).apply()
+            markRelay(ctx, true)
         } catch (e: Exception) {
+            markRelay(ctx, false)
         }
+    }
+
+    /** Live stream, same shape as beta20 MailWatch. Does not use since=latest. */
+    fun follow(ctx: Context) {
+        if (!SupportMail.ready()) return
+        val topic = BuildConfig.SUPPORT_TOPIC.trim()
+        val since = prefs(ctx).getString("stream_since", "").orEmpty()
+        val c = URL("https://ntfy.sh/$topic/json").openConnection() as HttpURLConnection
+        c.connectTimeout = 15000
+        c.readTimeout = 80000
+        c.setRequestProperty("Since", if (since.isBlank()) "all" else since)
+        val code = c.responseCode
+        if (code == 400) {
+            prefs(ctx).edit().remove("stream_since").apply()
+            return
+        }
+        if (code !in 200..299) {
+            markRelay(ctx, false)
+            return
+        }
+        c.inputStream.bufferedReader().useLines { lines ->
+            lines.forEach { line ->
+                if (line.isBlank()) return@forEach
+                val row = runCatching { JSONObject(line) }.getOrNull() ?: return@forEach
+                if (row.optString("event") != "message" || row.optString("title") != "vp") return@forEach
+                val id = row.optString("id")
+                if (id.isNotBlank()) prefs(ctx).edit().putString("stream_since", id).apply()
+                ingestRow(ctx, row)
+            }
+        }
+        markRelay(ctx, true)
+    }
+
+    fun relayDown(ctx: Context): Boolean = prefs(ctx).getBoolean("relay_down", false)
+
+    fun retry(ctx: Context, id: String) {
+        store(ctx).update(id) { it.copy(tried = 0L, cancelled = false) }
+        thread(name = "vp-chat-out", isDaemon = true) {
+            synchronized(gate) { flush(ctx, limitParts = 8) }
+        }
+    }
+
+    private fun markRelay(ctx: Context, ok: Boolean) {
+        prefs(ctx).edit().putBoolean("relay_down", !ok).apply()
+    }
+
+    private fun ingestRow(ctx: Context, row: JSONObject) {
+        if (row.optString("event").isNotBlank() && row.optString("event") != "message") return
+        if (row.optString("title").isNotBlank() && row.optString("title") != "vp") return
+        val message = row.optString("message")
+        val header = runCatching { JSONObject(message) }.getOrNull() ?: return
+        val id = header.optString("id")
+        val part = header.optInt("part")
+        if (id.isNotBlank() && store(ctx).get(id)?.have?.contains(part) == true && header.optString("k") != "a") return
+        val attachment = row.optJSONObject("attachment")?.optString("url").orEmpty()
+        val ct = when {
+            header.has("ct") -> Base64.decode(header.optString("ct"), Base64.NO_WRAP)
+            attachment.isNotBlank() -> download(attachment)
+            else -> return
+        } ?: return
+        ingest(ctx, header, ct)
     }
 
     private fun download(url: String): ByteArray? {
