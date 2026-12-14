@@ -25,6 +25,8 @@ class ChatStore(private val root: File) {
         val pub: String,
         val resend: Boolean,
         val tried: Long,
+        val sent: Set<Int> = emptySet(),
+        val cancelled: Boolean = false,
     )
 
     init {
@@ -110,6 +112,7 @@ class ChatStore(private val root: File) {
 
     fun thread(mode: String, peer: String): List<SupportChatJson.Line> {
         val rows = all().filter { msg ->
+            if (msg.cancelled) return@filter false
             when (mode) {
                 ChatActivity.MODE_BROADCAST -> msg.kind == "broadcast"
                 ChatActivity.MODE_PEER -> msg.peer == peer && msg.kind != "broadcast"
@@ -130,6 +133,8 @@ class ChatStore(private val root: File) {
                 unread = msg.unread,
                 outgoing = msg.dir == "out",
                 acked = (0 until msg.parts).all { it in msg.acked },
+                sentCount = msg.sent.size,
+                partCount = msg.parts,
             )
         }
     }
@@ -159,6 +164,8 @@ class ChatStore(private val root: File) {
                     pub = o.optString("pub"),
                     resend = o.optBoolean("resend"),
                     tried = o.optLong("tried"),
+                    sent = ints(o.optString("sent")),
+                    cancelled = o.optBoolean("cancelled"),
                 )
             )
         }
@@ -185,6 +192,8 @@ class ChatStore(private val root: File) {
                     .put("pub", msg.pub)
                     .put("resend", msg.resend)
                     .put("tried", msg.tried)
+                    .put("sent", msg.sent.joinToString(","))
+                    .put("cancelled", msg.cancelled)
             )
         }
         val tmp = File(root, "messages.json.tmp")

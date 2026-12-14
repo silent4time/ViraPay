@@ -5,8 +5,13 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.RectF
 import android.graphics.drawable.GradientDrawable
+import android.os.Handler
+import android.os.Looper
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -35,6 +40,17 @@ class ChatActivity : BaseActivity() {
     private var pendingName: String = ""
     private var pendingMime: String = "application/octet-stream"
     private var busy = false
+    private val ui = Handler(Looper.getMainLooper())
+    private val fetching = HashMap<String, Int>()
+    private var watching = false
+    private val watch: Runnable = object : Runnable {
+        override fun run() {
+            val lines = SupportChat.peek(this@ChatActivity, mode, peer)
+            draw(lines)
+            val pending = lines.any { it.outgoing && it.filename.isNotBlank() && it.sentCount < it.partCount }
+            if (pending) ui.postDelayed(this, 400) else watching = false
+        }
+    }
 
     private val pickFile = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri == null) return@registerForActivityResult
@@ -100,7 +116,9 @@ class ChatActivity : BaseActivity() {
         findViewById<View>(R.id.btnAttach).setOnClickListener {
             if (!busy) pickFile.launch("*/*")
         }
-        findViewById<View>(R.id.btnSendChat).setOnClickListener { send() }
+        val sendBtn = findViewById<View>(R.id.btnSendChat)
+        sendBtn.bringToFront()
+        sendBtn.setOnClickListener { send() }
         load(mark = true)
     }
 
@@ -110,27 +128,11 @@ class ChatActivity : BaseActivity() {
     }
 
     private fun load(mark: Boolean) {
-        val box = findViewById<LinearLayout>(R.id.boxChat)
         thread {
             val lines = SupportChat.thread(this, mode, peer)
             runOnUiThread {
                 if (isFinishing) return@runOnUiThread
-                box.removeAllViews()
-                if (lines == null) {
-                    box.addView(note(getString(R.string.support_not_ready), true))
-                    return@runOnUiThread
-                }
-                if (lines.isEmpty()) {
-                    if (!BuildConfig.IS_PRO && !welcomeGone()) box.addView(welcome())
-                    return@runOnUiThread
-                }
-                markWelcomeGone()
-                for (line in lines) box.addView(bubble(line))
-                Fonts.apply(box)
-                findViewById<ScrollView>(R.id.scrollChat).post {
-                    val edge = if (mode == MODE_BROADCAST) View.FOCUS_UP else View.FOCUS_DOWN
-                    findViewById<ScrollView>(R.id.scrollChat).fullScroll(edge)
-                }
+                draw(lines)
             }
             if (mark && lines != null) {
                 val ids = when (mode) {
@@ -144,6 +146,34 @@ class ChatActivity : BaseActivity() {
                 }
             }
         }
+    }
+
+    private fun draw(lines: List<SupportChatJson.Line>?) {
+        val box = findViewById<LinearLayout>(R.id.boxChat)
+        box.removeAllViews()
+        if (lines == null) {
+            box.addView(note(getString(R.string.support_not_ready), true))
+            return
+        }
+        if (lines.isEmpty()) {
+            if (!BuildConfig.IS_PRO && !welcomeGone()) box.addView(welcome())
+            return
+        }
+        markWelcomeGone()
+        for (line in lines) box.addView(bubble(line))
+        Fonts.apply(box)
+        if (!watching) {
+            findViewById<ScrollView>(R.id.scrollChat).post {
+                val edge = if (mode == MODE_BROADCAST) View.FOCUS_UP else View.FOCUS_DOWN
+                findViewById<ScrollView>(R.id.scrollChat).fullScroll(edge)
+            }
+        }
+    }
+
+    private fun watchProgress() {
+        if (watching) return
+        watching = true
+        ui.post(watch)
     }
 
     private fun welcome(): View {
@@ -195,12 +225,16 @@ class ChatActivity : BaseActivity() {
         val name = pendingName
         val mime = pendingMime
         thread {
-            val err = if (file == null) {
-                SupportChat.send(this, mode, peer, text, null, null, null, 0L)
-            } else {
-                file.inputStream().use { input ->
-                    SupportChat.send(this, mode, peer, text, name, mime, input, file.length())
+            val err = try {
+                if (file == null) {
+                    SupportChat.send(this, mode, peer, text, null, null, null, 0L)
+                } else {
+                    file.inputStream().use { input ->
+                        SupportChat.send(this, mode, peer, text, name, mime, input, file.length())
+                    }
                 }
+            } catch (e: Exception) {
+                "network"
             }
             runOnUiThread {
                 if (isFinishing) return@runOnUiThread
@@ -213,6 +247,7 @@ class ChatActivity : BaseActivity() {
                     findViewById<View>(R.id.tvPendingFile).visibility = View.GONE
                     toast(if (mode == MODE_BROADCAST) R.string.support_broadcast_ok else R.string.support_sent_plain)
                     load(mark = false)
+                    watchProgress()
                 } else {
                     toast(when (err) {
                         "limited" -> R.string.support_limit
@@ -222,6 +257,80 @@ class ChatActivity : BaseActivity() {
                         else -> R.string.support_fail
                     })
                 }
+            }
+        }
+    }
+
+    private fun fileChip(line: SupportChatJson.Line, mine: Boolean): View {
+        val local = SupportChat.download(this, line.id, line.filename, false, "") != null
+        val uploading = line.outgoing && line.filename.isNotBlank() && line.sentCount < line.partCount
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(4), 0, 0)
+        }
+        val mark = FileMark(this)
+        when {
+            uploading -> {
+                mark.mode = FileMark.UPLOAD
+                mark.percent = if (line.partCount == 0) 0 else line.sentCount * 100 / line.partCount
+                mark.light = mine
+                mark.setOnClickListener {
+                    SupportChat.cancel(this, line.id)
+                    draw(SupportChat.peek(this, mode, peer))
+                }
+            }
+            fetching.containsKey(line.id) -> {
+                mark.mode = FileMark.DOWN
+                mark.percent = fetching[line.id] ?: 0
+                mark.light = mine
+            }
+            !local -> {
+                mark.mode = FileMark.ARROW
+                mark.light = mine
+                mark.setOnClickListener { beginDownload(line) }
+            }
+            else -> {
+                mark.mode = FileMark.FILE
+                mark.light = mine
+                mark.setOnClickListener { download(line) }
+            }
+        }
+        row.addView(mark)
+        row.addView(TextView(this).apply {
+            text = line.filename.ifBlank { getString(R.string.support_attachment) }
+            textSize = 13f
+            setTextColor(if (mine) Color.WHITE else getColor(R.color.vp_primary))
+            textDirection = View.TEXT_DIRECTION_RTL
+            setPadding(dp(6), 0, 0, 0)
+        })
+        return row
+    }
+
+    private fun beginDownload(line: SupportChatJson.Line) {
+        if (fetching.containsKey(line.id)) return
+        fetching[line.id] = 8
+        draw(SupportChat.peek(this, mode, peer))
+        thread {
+            var file: java.io.File? = null
+            for (step in intArrayOf(25, 60, 100)) {
+                file = SupportChat.collect(this, line.id)
+                runOnUiThread {
+                    if (isFinishing) return@runOnUiThread
+                    fetching[line.id] = step
+                    draw(SupportChat.peek(this, mode, peer))
+                }
+                if (file != null) break
+                SupportChat.sync(this)
+                try { Thread.sleep(250) } catch (_: InterruptedException) { break }
+            }
+            val ready = file
+            runOnUiThread {
+                if (isFinishing) return@runOnUiThread
+                fetching.remove(line.id)
+                draw(SupportChat.peek(this, mode, peer))
+                if (ready != null) openFile(ready, pendingMimeOf(line.filename))
+                else toast(R.string.support_download_fail)
             }
         }
     }
@@ -254,29 +363,7 @@ class ChatActivity : BaseActivity() {
         }
         if (!mine && line.unread) box.addView(small(getString(R.string.support_new), mine))
         if (line.text.isNotBlank()) box.addView(body(line.text, mine))
-        if (line.hasFile) {
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(0, dp(4), 0, 0)
-                setOnClickListener { download(line) }
-            }
-            row.addView(ImageView(this).apply {
-                setImageResource(R.drawable.ic_clip)
-                imageTintList = android.content.res.ColorStateList.valueOf(
-                    if (mine) Color.WHITE else getColor(R.color.vp_primary)
-                )
-                layoutParams = LinearLayout.LayoutParams(dp(18), dp(18))
-            })
-            row.addView(TextView(this).apply {
-                text = line.filename.ifBlank { getString(R.string.support_attachment) }
-                textSize = 13f
-                setTextColor(if (mine) Color.WHITE else getColor(R.color.vp_primary))
-                textDirection = View.TEXT_DIRECTION_RTL
-                setPadding(dp(6), 0, 0, 0)
-            })
-            box.addView(row)
-        }
+        if (line.filename.isNotBlank()) box.addView(fileChip(line, mine))
         val whenAt = if (line.at > 0) Jalali.format(line.at * 1000L) else ""
         val ticks = if (!line.outgoing) "" else if (line.acked) " ✓✓" else " ✓"
         if (whenAt.isNotBlank() || ticks.isNotBlank()) box.addView(small(whenAt + ticks, mine))
@@ -452,6 +539,49 @@ class ChatActivity : BaseActivity() {
     }
 
     private fun dp(n: Int): Int = (n * resources.displayMetrics.density).toInt()
+
+    private class FileMark(context: Context) : View(context) {
+        var mode = FILE
+        var percent = 0
+        var light = false
+
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            val s = (36 * resources.displayMetrics.density).toInt()
+            setMeasuredDimension(s, s)
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+            val stroke = 2.5f * resources.displayMetrics.density
+            val oval = RectF(stroke, stroke, width - stroke, height - stroke)
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = stroke
+            paint.color = if (light) Color.argb(90, 255, 255, 255) else Color.argb(70, 20, 33, 61)
+            canvas.drawArc(oval, 0f, 360f, false, paint)
+            if (mode == UPLOAD || mode == DOWN) {
+                paint.color = if (light) Color.WHITE else Color.parseColor("#3390EC")
+                canvas.drawArc(oval, -90f, percent.coerceIn(0, 100) * 3.6f, false, paint)
+            }
+            paint.style = Paint.Style.FILL
+            paint.textAlign = Paint.Align.CENTER
+            paint.textSize = 14f * resources.displayMetrics.density
+            paint.color = if (light) Color.WHITE else Color.parseColor("#3390EC")
+            val label = when (mode) {
+                UPLOAD -> "×"
+                ARROW -> "↓"
+                DOWN -> percent.toString()
+                else -> "📎"
+            }
+            canvas.drawText(label, width / 2f, height / 2f + paint.textSize / 3f, paint)
+        }
+
+        companion object {
+            const val FILE = 0
+            const val UPLOAD = 1
+            const val ARROW = 2
+            const val DOWN = 3
+        }
+    }
 
     companion object {
         const val EXTRA_MODE = "mode"

@@ -62,6 +62,7 @@
             android:layout_height="wrap_content"
             android:background="@drawable/bg_chat_bar"
             android:gravity="center_vertical"
+            android:layoutDirection="ltr"
             android:orientation="horizontal"
             android:paddingStart="4dp"
             android:paddingTop="4dp"
@@ -69,12 +70,14 @@
             android:paddingBottom="4dp">
 
             <ImageButton
-                android:id="@+id/btnSendChat"
+                android:id="@+id/btnAttach"
                 android:layout_width="48dp"
                 android:layout_height="48dp"
-                android:background="@drawable/bg_send"
-                android:contentDescription="@string/send"
-                android:src="@drawable/ic_send" />
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:clickable="true"
+                android:contentDescription="@string/support_attachment"
+                android:focusable="true"
+                android:src="@drawable/ic_clip" />
 
             <EditText
                 android:id="@+id/etChat"
@@ -94,12 +97,16 @@
                 android:textSize="15sp" />
 
             <ImageButton
-                android:id="@+id/btnAttach"
-                android:layout_width="40dp"
-                android:layout_height="40dp"
-                android:background="?attr/selectableItemBackgroundBorderless"
-                android:contentDescription="@string/support_attachment"
-                android:src="@drawable/ic_clip" />
+                android:id="@+id/btnSendChat"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:background="@drawable/bg_send"
+                android:clickable="true"
+                android:contentDescription="@string/send"
+                android:elevation="4dp"
+                android:focusable="true"
+                android:rotation="-35"
+                android:src="@drawable/ic_send" />
         </LinearLayout>
 
         <TextView

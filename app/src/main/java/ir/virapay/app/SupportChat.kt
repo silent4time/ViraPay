@@ -8,6 +8,7 @@ import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.SecureRandom
+import kotlin.concurrent.thread
 
 /**
  * Chat between a phone and ViraPay Pro. History stays on the phone.
@@ -103,8 +104,27 @@ object SupportChat {
                 tried = 0L,
             )
         )
-        synchronized(gate) { flush(ctx, limitParts = 3) }
+        thread(name = "vp-chat-out", isDaemon = true) {
+            synchronized(gate) { flush(ctx, limitParts = 8) }
+        }
         return ""
+    }
+
+    fun cancel(ctx: Context, id: String) {
+        store(ctx).update(id) { it.copy(cancelled = true) }
+    }
+
+    fun peek(ctx: Context, mode: String, peer: String): List<SupportChatJson.Line> =
+        store(ctx).thread(mode, peer)
+
+    /** Assemble a received file once every part is stored. */
+    fun collect(ctx: Context, id: String): File? {
+        val box = store(ctx)
+        box.file(id)?.let { return it }
+        val msg = box.get(id) ?: return null
+        if (msg.filename.isBlank()) return null
+        if ((0 until msg.parts).all { it in msg.have } && box.assemble(id, msg.parts)) return box.file(id)
+        return null
     }
 
     fun markRead(ctx: Context, mode: String, ids: List<String>) {
@@ -155,23 +175,29 @@ object SupportChat {
         val self = LicenseManager.deviceHash(ctx)
         for (msg in box.all()) {
             if (budget <= 0) return
-            if (msg.dir != "out") continue
+            if (msg.dir != "out" || msg.cancelled) continue
             val missing = (0 until msg.parts).filter { it !in msg.acked }
             val due = msg.kind == "broadcast" && msg.resend
             if (missing.isEmpty() && !due) continue
             if (msg.tried > 0L && now - msg.tried < 45_000L) continue
             val parts = if (due) (0 until msg.parts).toList() else missing
             var posted = 0
+            var sentNow = msg.sent
             for (part in parts) {
                 if (budget <= 0) break
                 val raw = box.readPart(msg.id, part) ?: if (msg.filename.isBlank() && part == 0) ByteArray(0) else continue
                 if (publishPart(ctx, msg, part, raw, self)) {
                     budget--
                     posted++
+                    sentNow = sentNow + part
                 }
             }
             box.update(msg.id) { cur ->
-                cur.copy(tried = now, resend = if (due && posted == parts.size) false else cur.resend)
+                cur.copy(
+                    tried = now,
+                    sent = sentNow,
+                    resend = if (due && posted == parts.size) false else cur.resend,
+                )
             }
         }
     }
@@ -374,7 +400,6 @@ object SupportChat {
                 tried = existing?.tried ?: 0L,
             )
         )
-        if (filename.isNotBlank() && have.containsAll((0 until parts).toList())) box.assemble(id, parts)
         return true
     }
 

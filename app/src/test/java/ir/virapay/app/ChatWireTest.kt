@@ -55,6 +55,15 @@ class ChatWireTest {
         store.savePart("file1", 0, byteArrayOf(9, 9, 9))
         assertTrue(store.assemble("file1", 1))
         assertTrue(store.file("file1")!!.readBytes().contentEquals(byteArrayOf(9, 9, 9)))
+        store.upsert(
+            ChatStore.Msg("new", "*", "out", "broadcast", "تازه", "", "", 20, false, 1, emptySet(), setOf(0), "", false, 0L)
+        )
+        store.upsert(
+            ChatStore.Msg("old", "*", "out", "broadcast", "کهنه", "", "", 5, false, 1, emptySet(), setOf(0), "", false, 0L)
+        )
+        val board = store.thread(ChatActivity.MODE_BROADCAST, "")
+        assertEquals("new", board.first().id)
+        assertEquals("old", board.last().id)
         root.deleteRecursively()
     }
 }

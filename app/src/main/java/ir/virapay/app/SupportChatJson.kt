@@ -17,6 +17,8 @@ object SupportChatJson {
         val unread: Boolean,
         val outgoing: Boolean = false,
         val acked: Boolean = false,
+        val sentCount: Int = 0,
+        val partCount: Int = 1,
     )
 
     data class Conversation(
