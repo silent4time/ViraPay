@@ -123,6 +123,31 @@ sudo bash -c 'set -a; . /etc/virapay-server.env; curl -s -X POST http://127.0.0.
 
 آدرس سرور در برنامه فعلاً `https://UPDATE-HOST.invalid` است. این فقط جای‌نگهدار است و برنامه با آن هیچ درخواستی نمی‌فرستد. بعد از انتخاب دامنه، آن را با `-PVIRAPAY_LICENSE_SERVER_URL=https://<DOMAIN>` بدهید یا در `gradle.properties` عوض کنید.
 
+## ۹. صندوق پیام (نسخهٔ ۲.۵.۰-بتا۲۱ به بعد)
+
+پیام کاربر و ویراپی پرو، و فایل پیوست، روی همین سرور ذخیره می‌شود. دیگر از ntfy برای گفتگو استفاده نمی‌شود. بدون این به‌روزرسانی، ارسال پیام در برنامه شکست می‌خورد.
+
+پیام عادی و پاسخ مدیر حداکثر ۵ مگابایت پیوست دارند. پیام همگانی حداکثر ۵۰ مگابایت. فایل روی دیسک کنار پایگاه‌داده نوشته می‌شود و داخل SQLite یا حافظهٔ پروسه نمی‌ماند، برای همین سقف حافظهٔ ۲۵۶ مگابایت سرویس عوض نشده است. مهلت gunicorn و Apache از ۱۲۰ ثانیه به ۶۰۰ ثانیه رسیده تا آپلود کند روی لینک ضعیف قطع نشود. ۵۰ مگابایت در ۶۰۰ ثانیه حدود ۰٫۷ مگابیت بر ثانیه لازم دارد. PHP در این مسیر نیست و `upload_max_filesize` اثری ندارد. اگر روزی nginx جلوی Apache باشد، `client_max_body_size 55m` و `proxy_read_timeout 600s` لازم است.
+
+روی سرور، بعد از گرفتن `server.py` تازه:
+
+```bash
+sudo cp server.py /opt/virapay-server/server.py
+sudo cp virapay-server.service /etc/systemd/system/virapay-server.service
+sudo systemctl daemon-reload
+sudo systemctl restart virapay-server
+```
+
+در فایل سایت Apache مقدار `ProxyTimeout` را ۶۰۰ و `LimitRequestBody` را ۵۴۵۲۵۹۵۲ بگذارید (همان قالب `virapay.conf.example`). سپس فقط reload کنید، restart نکنید:
+
+```bash
+sudo apache2ctl configtest && sudo systemctl reload apache2
+```
+
+پوشهٔ فایل‌ها خودش کنار پایگاه‌داده ساخته می‌شود، با نام `licenses-support-files` اگر نام پایگاه `licenses.db` باشد. مالک آن باید کاربر `virapay` باشد. این پوشه را در لاگ ننویسید و نسخهٔ پشتیبانش را کنار نسخهٔ پایگاه نگه دارید. فایل‌ها پاک نمی‌شوند؛ تاریخچهٔ گفتگو باید بماند، پس جای دیسک را نگاه کنید.
+
+درخواست‌های دیگر (فعال‌سازی و لایسنس) همچنان بدنهٔ بزرگ را رد می‌کنند. فقط مسیر پیام همگانی تا حدود ۵۲ مگابایت قبول می‌شود.
+
 ## بررسی نهایی
 
 - `curl -I https://<DOMAIN>/update/latest` باید کد ۴۰۰ بدهد، چون شناسهٔ دستگاه نفرستاده‌ایم.

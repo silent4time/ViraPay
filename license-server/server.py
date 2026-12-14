@@ -37,7 +37,7 @@ Rules
   * Keys are stored only as SHA-256 hashes.
   * The token is signed with ECDSA P-256; the app verifies it offline with the public key.
 """
-import base64, hashlib, hmac, json, os, re, secrets, sqlite3, time
+import base64, hashlib, hmac, io, json, os, re, secrets, sqlite3, tempfile, time, urllib.parse
 import urllib.error, urllib.request
 from collections import defaultdict, deque
 
@@ -70,6 +70,14 @@ PRO_APK_RE = re.compile(r"^ViraPayPro-[0-9A-Za-z.\-]+\.apk$")
 LICENSE_PLANS = ((1, 5_000_000), (3, 12_000_000), (6, 20_000_000), (12, 35_000_000))
 LICENSE_MONTH_SECONDS = 30 * 86400
 LICENSE_ORDER_TTL = 30 * 60
+# Chat. User and reply files are 5 MiB. A broadcast file may be 50 MiB because it is
+# streamed to disk beside the database, not held in SQLite or in a JSON body.
+# deploy/ raises gunicorn and Apache timeouts to 600s so that upload can finish.
+# PHP is not on this path. 50 MiB in 600s needs about 0.7 Mbit/s.
+SUPPORT_TEXT_MAX = 4000
+SUPPORT_USER_FILE_MAX = 5 * 1024 * 1024
+SUPPORT_BROADCAST_FILE_MAX = 50 * 1024 * 1024
+SUPPORT_PER_HOUR = 40
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -169,12 +177,34 @@ def pick_best(releases, allow_prerelease=False, pro=False):
 
 def create_app(db_path=DB_PATH, private_key=None, admin_token=None, github=None, link_secret=None, shop_token=None):
     app = Flask(__name__)
+    # Backstop. before_request below is stricter on every path except broadcast.
+    app.config["MAX_CONTENT_LENGTH"] = SUPPORT_BROADCAST_FILE_MAX + 2 * 1024 * 1024
     admin_token = admin_token or os.environ.get("ADMIN_TOKEN", "")
     shop_token = (shop_token if shop_token is not None else os.environ.get("LICENSE_SHOP_TOKEN", "")).strip()
     if private_key is None:
         with open(KEY_PATH, "rb") as f:
             private_key = serialization.load_pem_private_key(f.read(), password=None)
     hits = defaultdict(deque)
+
+    @app.before_request
+    def cap_body():
+        length = request.content_length
+        if not length or length < 0:
+            return None
+        path = request.path or ""
+        if path == "/support/broadcast":
+            cap = SUPPORT_BROADCAST_FILE_MAX + 1024 * 1024
+        elif path in ("/support/message", "/support/reply"):
+            cap = SUPPORT_USER_FILE_MAX + 2 * 1024 * 1024
+        else:
+            cap = 256 * 1024
+        if length > cap:
+            return jsonify(ok=False, error="too_large"), 413
+        return None
+
+    @app.errorhandler(413)
+    def too_large(_err):
+        return jsonify(ok=False, error="too_large"), 413
 
     def client_ip():
         remote = request.remote_addr or "?"
@@ -206,6 +236,24 @@ def create_app(db_path=DB_PATH, private_key=None, admin_token=None, github=None,
         con.execute("""CREATE TABLE IF NOT EXISTS support_replies(
             id INTEGER PRIMARY KEY AUTOINCREMENT, ticket TEXT NOT NULL,
             body TEXT NOT NULL, created_at INTEGER NOT NULL)""")
+        con.execute("""CREATE TABLE IF NOT EXISTS support_seen(
+            device TEXT NOT NULL, reply_id INTEGER NOT NULL,
+            PRIMARY KEY (device, reply_id))""")
+        for table, name, ddl in (
+            ("support_messages", "file_rel", "TEXT"),
+            ("support_messages", "size", "INTEGER DEFAULT 0"),
+            ("support_messages", "read_admin", "INTEGER DEFAULT 0"),
+            ("support_replies", "device", "TEXT"),
+            ("support_replies", "filename", "TEXT"),
+            ("support_replies", "mime", "TEXT"),
+            ("support_replies", "file", "BLOB"),
+            ("support_replies", "file_rel", "TEXT"),
+            ("support_replies", "size", "INTEGER DEFAULT 0"),
+        ):
+            have = {row[1] for row in con.execute("PRAGMA table_info(%s)" % table)}
+            if name not in have:
+                con.execute("ALTER TABLE %s ADD COLUMN %s %s" % (table, name, ddl))
+        con.execute("CREATE INDEX IF NOT EXISTS idx_support_msg_device ON support_messages(device, id)")
         return con
 
     def limited():
@@ -808,44 +856,276 @@ def create_app(db_path=DB_PATH, private_key=None, admin_token=None, github=None,
         con.commit()
         return jsonify(ok=True, result="rejected")
 
+    # ------------------------------------------------------------------ support chat
+    def files_dir():
+        parent = os.path.dirname(os.path.abspath(db_path)) or "."
+        base = os.path.splitext(os.path.basename(db_path))[0]
+        folder = os.path.join(parent, base + "-support-files")
+        os.makedirs(folder, exist_ok=True)
+        return folder
+
+    def safe_filename(raw):
+        name = re.sub(r"[^0-9A-Za-z.\-_ \u0600-\u06FF]", "", str(raw or ""))[:80].strip(" .")
+        return name or "file"
+
+    def same_text(a, b):
+        a, b = str(a or ""), str(b or "")
+        if not a or len(a) != len(b):
+            return False
+        return hmac.compare_digest(a, b)
+
+    def discard_file(tmp):
+        if tmp and os.path.exists(tmp):
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+
+    def spool_file(stream, limit):
+        folder = files_dir()
+        fd, tmp = tempfile.mkstemp(prefix="up-", dir=folder)
+        size = 0
+        try:
+            with os.fdopen(fd, "wb") as out:
+                while True:
+                    chunk = stream.read(64 * 1024)
+                    if not chunk:
+                        break
+                    size += len(chunk)
+                    if size > limit:
+                        raise OverflowError("file_too_big")
+                    out.write(chunk)
+        except Exception:
+            discard_file(tmp)
+            raise
+        if size <= 0:
+            discard_file(tmp)
+            return None, 0
+        return tmp, size
+
+    def keep_file(tmp, rel):
+        if not re.fullmatch(r"[mr]-[0-9]+", rel):
+            discard_file(tmp)
+            raise ValueError("bad_rel")
+        os.replace(tmp, os.path.join(files_dir(), rel))
+        return rel
+
+    def stored_path(rel):
+        if not rel or not re.fullmatch(r"[mr]-[0-9]+", str(rel)):
+            return None
+        path = os.path.join(files_dir(), str(rel))
+        return path if os.path.isfile(path) else None
+
+    def form_values():
+        ctype = (request.content_type or "").lower()
+        if "multipart/form-data" in ctype:
+            return request.form
+        return request.get_json(silent=True) or {}
+
+    def take_upload(limit, allow_b64):
+        """None when there is no file. A string is an error code. Else (name, mime, tmp, size)."""
+        ctype = (request.content_type or "").lower()
+        if "multipart/form-data" in ctype:
+            upload = request.files.get("file")
+            if upload is None:
+                return None
+            try:
+                tmp, size = spool_file(upload.stream, limit)
+            except OverflowError:
+                return "file_too_big"
+            if tmp is None:
+                return None
+            name = safe_filename(request.form.get("filename") or upload.filename)
+            mime = str(request.form.get("mime") or upload.mimetype or "application/octet-stream")[:60]
+            return name, mime, tmp, size
+        if not allow_b64:
+            return None
+        raw = (request.get_json(silent=True) or {}).get("file_b64")
+        if not raw:
+            return None
+        try:
+            blob = base64.b64decode(str(raw), validate=False)
+        except Exception:
+            return "bad_file"
+        if len(blob) > limit:
+            return "file_too_big"
+        if len(blob) == 0:
+            return None
+        tmp, size = spool_file(io.BytesIO(blob), limit)
+        if tmp is None:
+            return None
+        data = request.get_json(silent=True) or {}
+        return safe_filename(data.get("filename")), str(data.get("mime") or "application/octet-stream")[:60], tmp, size
+
+    def has_stored(row):
+        return bool(row["file_rel"]) or row["file"] is not None
+
+    def line_from_message(row):
+        return {
+            "id": "m%d" % int(row["id"]),
+            "kind": "user",
+            "text": row["body"] or "",
+            "filename": row["filename"] or "",
+            "has_file": has_stored(row),
+            "created_at": int(row["created_at"]),
+            "unread": int(row["read_admin"] or 0) == 0,
+        }
+
+    def line_from_reply(row, seen_ids):
+        kind = "broadcast" if row["ticket"] == "*" else "reply"
+        return {
+            "id": "r%d" % int(row["id"]),
+            "kind": kind,
+            "text": row["body"] or "",
+            "filename": row["filename"] or "",
+            "has_file": has_stored(row),
+            "created_at": int(row["created_at"]),
+            "unread": int(row["id"]) not in seen_ids,
+        }
+
+    def user_lines(con, device, include_broadcast):
+        rows = con.execute(
+            "SELECT id, body, filename, created_at, read_admin, file, file_rel "
+            "FROM support_messages WHERE device=? ORDER BY id",
+            (device,),
+        ).fetchall()
+        replies = con.execute(
+            "SELECT id, ticket, device, body, filename, created_at, file, file_rel FROM support_replies "
+            "WHERE ticket!='*' AND (device=? OR ticket IN "
+            "(SELECT ticket FROM support_messages WHERE device=? AND ticket!='')) ORDER BY id",
+            (device, device),
+        ).fetchall()
+        if include_broadcast:
+            replies = list(replies) + list(con.execute(
+                "SELECT id, ticket, device, body, filename, created_at, file, file_rel "
+                "FROM support_replies WHERE ticket='*' ORDER BY id"
+            ).fetchall())
+        seen_ids = {int(s["reply_id"]) for s in con.execute(
+            "SELECT reply_id FROM support_seen WHERE device=?", (device,))}
+        lines = [line_from_message(r) for r in rows]
+        used = set()
+        for row in replies:
+            if int(row["id"]) in used:
+                continue
+            used.add(int(row["id"]))
+            lines.append(line_from_reply(row, seen_ids))
+        lines.sort(key=lambda item: (item["created_at"], item["id"]))
+        return lines
+
+    def conversation_rows(con):
+        devices = con.execute(
+            "SELECT device, SUM(CASE WHEN COALESCE(read_admin,0)=0 THEN 1 ELSE 0 END) AS unread, "
+            "MAX(created_at) AS at FROM support_messages GROUP BY device"
+        ).fetchall()
+        out = []
+        for row in devices:
+            device = row["device"]
+            last = con.execute(
+                "SELECT body, filename, created_at FROM support_messages WHERE device=? ORDER BY id DESC LIMIT 1",
+                (device,),
+            ).fetchone()
+            reply = con.execute(
+                "SELECT body, filename, created_at FROM support_replies WHERE device=? AND ticket!='*' "
+                "ORDER BY id DESC LIMIT 1",
+                (device,),
+            ).fetchone()
+            preview, filename, at = "", "", int(row["at"] or 0)
+            if last is not None:
+                preview, filename, at = last["body"] or "", last["filename"] or "", int(last["created_at"])
+            if reply is not None and int(reply["created_at"]) >= at:
+                preview, filename, at = reply["body"] or "", reply["filename"] or "", int(reply["created_at"])
+            out.append({
+                "device": device,
+                "label": device[:8],
+                "preview": (preview or "")[:180],
+                "filename": filename or "",
+                "created_at": at,
+                "unread": int(row["unread"] or 0),
+            })
+        out.sort(key=lambda item: item["created_at"], reverse=True)
+        return out
+
+    def send_stored(row):
+        name = (row["filename"] or "file").replace('"', "").replace("\r", "").replace("\n", "")
+        ascii_name = name.encode("ascii", "ignore").decode().strip() or "file"
+        quoted = urllib.parse.quote(name, safe="")
+        mime = row["mime"] or "application/octet-stream"
+        headers = {
+            "Content-Disposition": "attachment; filename=\"%s\"; filename*=UTF-8''%s" % (ascii_name, quoted),
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+        }
+        path = stored_path(row["file_rel"])
+        if path:
+            size = os.path.getsize(path)
+            headers["Content-Length"] = str(size)
+
+            def gen():
+                with open(path, "rb") as handle:
+                    while True:
+                        chunk = handle.read(64 * 1024)
+                        if not chunk:
+                            break
+                        yield chunk
+
+            return Response(gen(), mimetype=mime, headers=headers)
+        if row["file"] is None:
+            return jsonify(ok=False, error="not_found"), 404
+        return Response(row["file"], mimetype=mime, headers=headers)
+
+    def device_header():
+        return str(request.headers.get("X-Device") or "")
+
+    def valid_device(value):
+        return re.fullmatch(r"[0-9a-f]{64}", str(value or "")) is not None
+
     @app.post("/support/message")
     def support_message():
-        d = request.get_json(silent=True) or {}
+        upload = take_upload(SUPPORT_USER_FILE_MAX, allow_b64=True)
+        if isinstance(upload, str):
+            return jsonify(ok=False, error=upload), 400
+        d = form_values()
         device = str(d.get("device") or "")
-        if not re.fullmatch(r"[0-9a-f]{64}", device):
+        if not valid_device(device):
+            if isinstance(upload, tuple):
+                discard_file(upload[2])
             return jsonify(ok=False, error="bad_request"), 400
         text = mask_support(str(d.get("text") or "").strip())
-        if not text or len(text) > 2000:
+        if not text and upload is None:
             return jsonify(ok=False, error="bad_request"), 400
+        if len(text) > SUPPORT_TEXT_MAX:
+            text = text[:SUPPORT_TEXT_MAX]
         logs = mask_support(d.get("logs") or "")
         note = mask_support(str(d.get("license_note") or ""))[:300]
-        filename = re.sub(r"[^0-9A-Za-z.\-_ \u0600-\u06FF]", "", str(d.get("filename") or ""))[:80]
-        blob = None
-        if d.get("file_b64"):
-            try:
-                blob = base64.b64decode(str(d.get("file_b64")), validate=False)
-            except Exception:
-                return jsonify(ok=False, error="bad_file"), 400
-            if len(blob) > 2 * 1024 * 1024:
-                return jsonify(ok=False, error="file_too_big"), 400
-            if not filename:
-                filename = "receipt"
+        filename, mime, tmp, size = ("", "", None, 0)
+        if isinstance(upload, tuple):
+            filename, mime, tmp, size = upload
         now = int(time.time())
         con = db()
-        day = con.execute(
+        hour = con.execute(
             "SELECT COUNT(*) AS n FROM support_messages WHERE device=? AND created_at>?",
-            (device, now - 86400)).fetchone()["n"]
-        if int(day) >= 5:
+            (device, now - 3600)).fetchone()["n"]
+        if int(hour) >= SUPPORT_PER_HOUR:
+            discard_file(tmp)
             return jsonify(ok=False, error="limited"), 429
-        cur = con.execute(
-            "INSERT INTO support_messages(ticket, device, body, logs, license_note, filename, mime, file, created_at) "
-            "VALUES('', ?, ?, ?, ?, ?, ?, ?, ?)",
-            (device, text, logs, note, filename, str(d.get("mime") or "")[:60], blob, now))
-        mid = int(cur.lastrowid)
-        ticket = "VP-%d" % (1000 + mid)
-        con.execute("UPDATE support_messages SET ticket=? WHERE id=?", (ticket, mid))
-        con.commit()
-        return jsonify(ok=True, ticket=ticket)
+        try:
+            cur = con.execute(
+                "INSERT INTO support_messages(ticket, device, body, logs, license_note, filename, mime, "
+                "file, file_rel, size, created_at, delivered, read_admin) "
+                "VALUES('', ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, 0, 0)",
+                (device, text, logs, note, filename, mime, int(size), now))
+            mid = int(cur.lastrowid)
+            ticket = "VP-%d" % (1000 + mid)
+            rel = None
+            if tmp:
+                rel = keep_file(tmp, "m-%d" % mid)
+                tmp = None
+            con.execute("UPDATE support_messages SET ticket=?, file_rel=? WHERE id=?", (ticket, rel, mid))
+            con.commit()
+        except Exception:
+            discard_file(tmp)
+            raise
+        return jsonify(ok=True, ticket=ticket, id="m%d" % mid)
 
     @app.get("/support/inbox")
     def support_inbox():
@@ -854,55 +1134,137 @@ def create_app(db_path=DB_PATH, private_key=None, admin_token=None, github=None,
         con = db()
         rows = con.execute(
             "SELECT id, ticket, device, body, logs, license_note, filename, created_at, delivered, "
-            "CASE WHEN file IS NULL THEN 0 ELSE 1 END AS has_file FROM support_messages ORDER BY id DESC LIMIT 30"
+            "file, file_rel, read_admin FROM support_messages ORDER BY id DESC LIMIT 200"
         ).fetchall()
         replies = con.execute(
-            "SELECT ticket, body, created_at FROM support_replies ORDER BY id DESC LIMIT 50"
+            "SELECT ticket, body, created_at FROM support_replies ORDER BY id DESC LIMIT 200"
         ).fetchall()
         return jsonify(ok=True, messages=[
             {"id": int(r["id"]), "ticket": r["ticket"], "device": r["device"][:8],
              "text": r["body"], "logs": r["logs"] or "", "license_note": r["license_note"] or "",
-             "filename": r["filename"] or "", "has_file": bool(r["has_file"]),
-             "created_at": int(r["created_at"]), "delivered": int(r["delivered"] or 0)}
+             "filename": r["filename"] or "", "has_file": has_stored(r),
+             "created_at": int(r["created_at"]), "delivered": int(r["delivered"] or 0),
+             "unread": int(r["read_admin"] or 0) == 0}
             for r in rows
         ], replies=[
             {"ticket": r["ticket"], "text": r["body"], "created_at": int(r["created_at"])}
             for r in replies
-        ])
+        ], conversations=conversation_rows(con))
+
+    @app.get("/support/thread")
+    def support_thread():
+        con = db()
+        if shop_bearer_ok() and request.args.get("scope") == "broadcast":
+            rows = con.execute(
+                "SELECT id, ticket, device, body, filename, created_at, file, file_rel "
+                "FROM support_replies WHERE ticket='*' ORDER BY id"
+            ).fetchall()
+            return jsonify(ok=True, messages=[line_from_reply(r, set()) for r in rows])
+        if shop_bearer_ok() and request.args.get("device"):
+            device = str(request.args.get("device") or "")
+            if not valid_device(device):
+                return jsonify(ok=False, error="bad_request"), 400
+            return jsonify(ok=True, messages=user_lines(con, device, False))
+        device = device_header()
+        if not valid_device(device):
+            return jsonify(ok=False, error="bad_request"), 400
+        return jsonify(ok=True, messages=user_lines(con, device, True))
+
+    @app.get("/support/unread")
+    def support_unread():
+        if shop_bearer_ok() and request.headers.get("X-ViraPay-Role") == "admin":
+            conv = conversation_rows(db())
+            pending = [c for c in conv if c["unread"]]
+            latest = pending[0]["preview"] if pending else ""
+            return jsonify(ok=True, unread=sum(c["unread"] for c in conv), latest=latest[:180], conversations=conv)
+        device = device_header()
+        if not valid_device(device):
+            return jsonify(ok=False, error="bad_request"), 400
+        pending = [ln for ln in user_lines(db(), device, True) if ln["kind"] != "user" and ln["unread"]]
+        latest = pending[-1]["text"] if pending else ""
+        return jsonify(ok=True, unread=len(pending), latest=(latest or "")[:180])
 
     @app.post("/support/reply")
     def support_reply():
         if not shop_bearer_ok():
             return jsonify(ok=False, error="forbidden"), 403
-        d = request.get_json(silent=True) or {}
+        upload = take_upload(SUPPORT_USER_FILE_MAX, allow_b64=True)
+        if isinstance(upload, str):
+            return jsonify(ok=False, error=upload), 400
+        d = form_values()
         ticket = str(d.get("ticket") or "")
+        device = str(d.get("device") or "")
         text = mask_support(str(d.get("text") or "").strip())
-        if not re.fullmatch(r"VP-\d+", ticket) or not text or len(text) > 2000:
+        if upload is None and (not text or len(text) > SUPPORT_TEXT_MAX):
             return jsonify(ok=False, error="bad_request"), 400
+        text = text[:SUPPORT_TEXT_MAX]
         con = db()
-        row = con.execute("SELECT id FROM support_messages WHERE ticket=?", (ticket,)).fetchone()
-        if row is None:
-            return jsonify(ok=False, error="not_found"), 404
-        con.execute(
-            "INSERT INTO support_replies(ticket, body, created_at) VALUES(?, ?, ?)",
-            (ticket, text, int(time.time())))
-        con.commit()
-        return jsonify(ok=True)
+        if re.fullmatch(r"VP-\d+", ticket):
+            row = con.execute("SELECT id, device FROM support_messages WHERE ticket=?", (ticket,)).fetchone()
+            if row is None:
+                if isinstance(upload, tuple):
+                    discard_file(upload[2])
+                return jsonify(ok=False, error="not_found"), 404
+            device = row["device"]
+        elif not valid_device(device):
+            if isinstance(upload, tuple):
+                discard_file(upload[2])
+            return jsonify(ok=False, error="bad_request"), 400
+        filename, mime, tmp, size = ("", "", None, 0)
+        if isinstance(upload, tuple):
+            filename, mime, tmp, size = upload
+        if not text and not filename:
+            discard_file(tmp)
+            return jsonify(ok=False, error="bad_request"), 400
+        try:
+            cur = con.execute(
+                "INSERT INTO support_replies(ticket, body, created_at, device, filename, mime, file_rel, size) "
+                "VALUES(?, ?, ?, ?, ?, ?, NULL, ?)",
+                (ticket or "", text, int(time.time()), device, filename, mime, int(size)))
+            rid = int(cur.lastrowid)
+            rel = None
+            if tmp:
+                rel = keep_file(tmp, "r-%d" % rid)
+                tmp = None
+                con.execute("UPDATE support_replies SET file_rel=? WHERE id=?", (rel, rid))
+            con.commit()
+        except Exception:
+            discard_file(tmp)
+            raise
+        return jsonify(ok=True, id="r%d" % rid)
 
     @app.post("/support/broadcast")
     def support_broadcast():
         if not shop_bearer_ok():
             return jsonify(ok=False, error="forbidden"), 403
-        d = request.get_json(silent=True) or {}
-        text = mask_support(str(d.get("text") or "").strip())
-        if not text or len(text) > 2000:
+        upload = take_upload(SUPPORT_BROADCAST_FILE_MAX, allow_b64=False)
+        if isinstance(upload, str):
+            return jsonify(ok=False, error=upload), 400
+        d = form_values()
+        text = mask_support(str(d.get("text") or "").strip())[:SUPPORT_TEXT_MAX]
+        filename, mime, tmp, size = ("", "", None, 0)
+        if isinstance(upload, tuple):
+            filename, mime, tmp, size = upload
+        if not text and not filename:
+            discard_file(tmp)
             return jsonify(ok=False, error="bad_request"), 400
         con = db()
-        con.execute(
-            "INSERT INTO support_replies(ticket, body, created_at) VALUES('*', ?, ?)",
-            (text, int(time.time())))
-        con.commit()
-        return jsonify(ok=True)
+        try:
+            cur = con.execute(
+                "INSERT INTO support_replies(ticket, body, created_at, device, filename, mime, file_rel, size) "
+                "VALUES('*', ?, ?, '*', ?, ?, NULL, ?)",
+                (text, int(time.time()), filename, mime, int(size)))
+            rid = int(cur.lastrowid)
+            rel = None
+            if tmp:
+                rel = keep_file(tmp, "r-%d" % rid)
+                tmp = None
+                con.execute("UPDATE support_replies SET file_rel=? WHERE id=?", (rel, rid))
+            con.commit()
+        except Exception:
+            discard_file(tmp)
+            raise
+        return jsonify(ok=True, id="r%d" % rid)
 
     @app.post("/support/ack")
     def support_ack():
@@ -911,27 +1273,90 @@ def create_app(db_path=DB_PATH, private_key=None, admin_token=None, github=None,
         d = request.get_json(silent=True) or {}
         ids = d.get("ids") if isinstance(d.get("ids"), list) else []
         con = db()
-        for raw in ids[:50]:
+        for raw in ids[:200]:
+            text = str(raw)
+            if text.startswith("m"):
+                text = text[1:]
             try:
-                mid = int(raw)
+                mid = int(text)
             except (TypeError, ValueError):
                 continue
-            con.execute("UPDATE support_messages SET delivered=1 WHERE id=?", (mid,))
+            con.execute("UPDATE support_messages SET delivered=1, read_admin=1 WHERE id=?", (mid,))
         con.commit()
         return jsonify(ok=True)
+
+    @app.post("/support/seen")
+    def support_seen():
+        device = device_header()
+        if not valid_device(device):
+            return jsonify(ok=False, error="bad_request"), 400
+        d = request.get_json(silent=True) or {}
+        ids = d.get("ids") if isinstance(d.get("ids"), list) else []
+        con = db()
+        for raw in ids[:200]:
+            text = str(raw)
+            if not text.startswith("r"):
+                continue
+            try:
+                rid = int(text[1:])
+            except ValueError:
+                continue
+            row = con.execute("SELECT ticket, device FROM support_replies WHERE id=?", (rid,)).fetchone()
+            if row is None:
+                continue
+            allowed = row["ticket"] == "*" or same_text(row["device"], device)
+            if not allowed and row["ticket"]:
+                allowed = con.execute(
+                    "SELECT 1 FROM support_messages WHERE device=? AND ticket=?",
+                    (device, row["ticket"])).fetchone() is not None
+            if not allowed:
+                continue
+            con.execute("INSERT OR IGNORE INTO support_seen(device, reply_id) VALUES(?, ?)", (device, rid))
+        con.commit()
+        return jsonify(ok=True)
+
+    @app.get("/support/file/<kind>/<int:fid>")
+    def support_file_v2(kind, fid):
+        if kind not in ("m", "r"):
+            return jsonify(ok=False, error="not_found"), 404
+        admin = shop_bearer_ok()
+        device = device_header()
+        if not admin and not valid_device(device):
+            return jsonify(ok=False, error="forbidden"), 403
+        con = db()
+        if kind == "m":
+            row = con.execute(
+                "SELECT device, filename, mime, file, file_rel FROM support_messages WHERE id=?", (fid,)
+            ).fetchone()
+            if row is None or not has_stored(row):
+                return jsonify(ok=False, error="not_found"), 404
+            if not admin and not same_text(row["device"], device):
+                return jsonify(ok=False, error="not_found"), 404
+            return send_stored(row)
+        row = con.execute(
+            "SELECT ticket, device, filename, mime, file, file_rel FROM support_replies WHERE id=?", (fid,)
+        ).fetchone()
+        if row is None or not has_stored(row):
+            return jsonify(ok=False, error="not_found"), 404
+        if not admin:
+            allowed = row["ticket"] == "*" or same_text(row["device"], device)
+            if not allowed and row["ticket"]:
+                allowed = con.execute(
+                    "SELECT 1 FROM support_messages WHERE device=? AND ticket=?",
+                    (device, row["ticket"])).fetchone() is not None
+            if not allowed:
+                return jsonify(ok=False, error="not_found"), 404
+        return send_stored(row)
 
     @app.get("/support/file/<int:mid>")
     def support_file(mid):
         if not shop_bearer_ok():
             return jsonify(ok=False, error="forbidden"), 403
         row = db().execute(
-            "SELECT filename, mime, file FROM support_messages WHERE id=?", (mid,)).fetchone()
-        if row is None or row["file"] is None:
+            "SELECT filename, mime, file, file_rel FROM support_messages WHERE id=?", (mid,)).fetchone()
+        if row is None or not has_stored(row):
             return jsonify(ok=False, error="not_found"), 404
-        name = row["filename"] or "file"
-        return Response(row["file"], mimetype=row["mime"] or "application/octet-stream", headers={
-            "Content-Disposition": "attachment; filename=\"%s\"" % name.replace('"', ""),
-        })
+        return send_stored(row)
 
     return app
 

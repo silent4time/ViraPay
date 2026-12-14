@@ -2,16 +2,10 @@ package ir.virapay.app
 
 import android.content.ActivityNotFoundException
 import android.content.Intent
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.provider.OpenableColumns
-import android.widget.CheckBox
 import android.widget.TextView
-import androidx.activity.result.contract.ActivityResultContracts
 import com.google.android.material.button.MaterialButton
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
-import com.google.android.material.textfield.TextInputEditText
 import kotlin.concurrent.thread
 
 /** About: builder, bug report, message to the builder. No extra permissions are needed. */
@@ -34,12 +28,9 @@ class AboutActivity : BaseActivity() {
         findViewById<TextView>(R.id.tvBuilder).text = AppConfig.BUILDER_NAME
 
         findViewById<MaterialButton>(R.id.btnReport).setOnClickListener { showReportDialog() }
-        val btnMessage = findViewById<MaterialButton>(R.id.btnMessage)
-        if (pro) {
-            btnMessage.setText(R.string.support_inbox)
-            btnMessage.setOnClickListener { startActivity(Intent(this, InboxActivity::class.java)) }
-        } else {
-            btnMessage.setOnClickListener { showMessageDialog() }
+        findViewById<MaterialButton>(R.id.btnMessage).setOnClickListener {
+            val target = if (pro) InboxActivity::class.java else ChatActivity::class.java
+            startActivity(Intent(this, target))
         }
 
         tvUpdateStatus = findViewById(R.id.tvUpdateStatus)
@@ -53,27 +44,8 @@ class AboutActivity : BaseActivity() {
             startActivity(Intent(this, LicenseActivity::class.java))
         }
         runCheck(force = false)
-        if (intent.getBooleanExtra(EXTRA_SUPPORT, false)) showMessageDialog()
-    }
-
-    private var fileLabel: TextView? = null
-    private var attachedName: String? = null
-    private var attachedBytes: ByteArray? = null
-    private val pickFile = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        if (uri == null) return@registerForActivityResult
-        thread {
-            val name = fileName(uri)
-            val bytes = runCatching { contentResolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull()
-            runOnUiThread {
-                if (bytes == null) return@runOnUiThread
-                if (bytes.size > MAX_FILE) {
-                    toast(R.string.support_file_big)
-                    return@runOnUiThread
-                }
-                attachedName = name
-                attachedBytes = bytes
-                fileLabel?.text = name
-            }
+        if (intent.getBooleanExtra(EXTRA_SUPPORT, false)) {
+            startActivity(Intent(this, ChatActivity::class.java))
         }
     }
 
@@ -88,6 +60,11 @@ class AboutActivity : BaseActivity() {
 
     override fun onResume() {
         super.onResume()
+        showMessageBadge(SupportChat.cachedUnread(this))
+        thread {
+            val n = SupportChat.refreshUnread(this)
+            runOnUiThread { if (!isFinishing && n != null) showMessageBadge(n) }
+        }
         // Returning from the "install unknown apps" screen: continue if allowed now.
         val f = downloaded
         if (f != null && f.exists() && Updater.canInstall(this)) launchInstaller(f)
@@ -210,116 +187,26 @@ class AboutActivity : BaseActivity() {
     private fun showReportDialog() {
         thread {
             val logs = LogBus.snapshot().takeLast(2500)
-            val ok = SupportMail.send(this, deviceInfo() + "\n\n" + logs, 3500)
+            val text = SupportMask.clean(deviceInfo() + "\n\n" + logs).take(4000)
+            val err = if (text.isBlank()) "empty" else SupportChat.send(this, ChatActivity.MODE_MINE, "", text, null, null, null, 0L)
             runOnUiThread {
                 if (isFinishing) return@runOnUiThread
-                toast(if (ok) R.string.report_sent else R.string.report_fail)
+                toast(if (err.isEmpty()) R.string.report_sent else R.string.report_fail)
             }
         }
     }
 
-    private fun showMessageDialog() {
-        attachedName = null
-        attachedBytes = null
-        val view = layoutInflater.inflate(R.layout.dialog_message, null)
-        val et = view.findViewById<TextInputEditText>(R.id.etMessage)
-        val attach = view.findViewById<CheckBox>(R.id.chkAttach)
-        fileLabel = view.findViewById(R.id.tvFileName)
-        view.findViewById<android.view.View>(R.id.btnAttachFile).setOnClickListener { pickFile.launch("*/*") }
-        val dialog = MaterialAlertDialogBuilder(this)
-            .setTitle(R.string.message_builder)
-            .setView(view)
-            .setPositiveButton(R.string.send, null)
-            .setNeutralButton(R.string.open_telegram) { _, _ -> open("https://t.me/" + AppConfig.CONTACT_TELEGRAM) }
-            .setNegativeButton(R.string.cancel, null)
-            .create()
-        view.findViewById<android.view.View>(R.id.btnShareFallback).setOnClickListener {
-            val text = et.text?.toString().orEmpty().trim()
-            if (text.isEmpty()) toast(R.string.message_empty)
-            else share(getString(R.string.message_builder), text + "\n\n— " + deviceInfo())
+    private fun showMessageBadge(n: Int) {
+        val badge = findViewById<TextView>(R.id.tvMessageBadge)
+        if (n <= 0) {
+            badge.visibility = android.view.View.GONE
+            return
         }
-        val replies = view.findViewById<TextView>(R.id.tvSupportReplies)
-        thread {
-            val lines = SupportMail.mine(this)
-            runOnUiThread {
-                if (isFinishing || replies == null) return@runOnUiThread
-                replies.text = if (lines.isNullOrEmpty()) "" else
-                    lines.joinToString("\n\n") { getString(R.string.support_reply) + ": " + it }
-                replies.setTextIsSelectable(true)
-            }
-        }
-        dialog.setOnShowListener {
-            dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                val text = SupportMask.clean(et.text?.toString().orEmpty().trim()).take(2000)
-                if (text.isEmpty()) {
-                    toast(R.string.message_empty)
-                    return@setOnClickListener
-                }
-                var outgoing = text
-                if (attach.isChecked) {
-                    outgoing = outgoing + "\n" + versionName() + " · " + Build.MANUFACTURER + " " + Build.MODEL
-                }
-                if (attachedBytes != null) {
-                    outgoing = outgoing + "\n" + (attachedName ?: "")
-                }
-                if (!SupportMail.ready()) {
-                    toast(R.string.support_not_ready)
-                    return@setOnClickListener
-                }
-                dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE).isEnabled = false
-                thread {
-                    val ok = SupportMail.send(this, outgoing)
-                    runOnUiThread {
-                        if (isFinishing) return@runOnUiThread
-                        if (ok) {
-                            toast(R.string.support_sent_plain)
-                            dialog.dismiss()
-                        } else {
-                            dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE).isEnabled = true
-                            toast(R.string.support_fail)
-                        }
-                    }
-                }
-            }
-        }
-        dialog.setOnDismissListener { fileLabel = null }
-        showWithFont(dialog)
-    }
-
-    private fun fileName(uri: Uri): String {
-        val cursor = contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
-        cursor?.use {
-            if (it.moveToFirst()) {
-                val name = it.getString(0)
-                if (!name.isNullOrBlank()) return name.take(80)
-            }
-        }
-        return "file"
-    }
-
-    private fun share(subject: String, body: String) {
-        val send = Intent(Intent.ACTION_SEND).apply {
-            type = "text/plain"
-            putExtra(Intent.EXTRA_SUBJECT, "ViraPay - $subject")
-            putExtra(Intent.EXTRA_TEXT, body)
-        }
-        try {
-            startActivity(Intent.createChooser(send, subject))
-        } catch (e: ActivityNotFoundException) {
-            toast(R.string.no_app_found)
-        }
-    }
-
-    private fun open(url: String) {
-        try {
-            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-        } catch (e: ActivityNotFoundException) {
-            toast(R.string.no_app_found)
-        }
+        badge.visibility = android.view.View.VISIBLE
+        badge.text = Jalali.persianDigits(n.toString())
     }
 
     companion object {
         const val EXTRA_SUPPORT = "support"
-        private const val MAX_FILE = 2 * 1024 * 1024
     }
 }

@@ -9,6 +9,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.textfield.TextInputEditText
+import kotlin.concurrent.thread
 
 class SettingsActivity : BaseActivity() {
 
@@ -31,6 +32,10 @@ class SettingsActivity : BaseActivity() {
     override fun onResume() {
         super.onResume()
         render()
+        thread {
+            SupportChat.refreshUnread(this)
+            runOnUiThread { if (!isFinishing) render() }
+        }
     }
 
     private fun render() {
@@ -58,6 +63,16 @@ class SettingsActivity : BaseActivity() {
                     }
                 )
             }) { startActivity(Intent(this, LicenseActivity::class.java)) }
+        )
+        items.add(
+            Item("✉️", R.string.support_inbox, {
+                val n = SupportChat.cachedUnread(this)
+                if (n > 0) getString(R.string.support_unread_count, Jalali.persianDigits(n.toString()))
+                else getString(R.string.support_inbox_sub)
+            }) {
+                val target = if (BuildConfig.IS_PRO) InboxActivity::class.java else ChatActivity::class.java
+                startActivity(Intent(this, target))
+            }
         )
         items.add(
             Item("ℹ️", R.string.about_title, { getString(R.string.settings_about_sub) }) {

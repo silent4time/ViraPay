@@ -6,7 +6,6 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.app.NotificationCompat
@@ -14,7 +13,7 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import kotlin.concurrent.thread
 
-/** Tells both editions the moment a message arrives. One live watch for the process. */
+/** Tells both editions when the server has a new unread message. One watch for the process. */
 object MailWatch {
     private const val CHANNEL = "vp_mail"
     private const val PREFS = "virapay_support"
@@ -26,22 +25,22 @@ object MailWatch {
         val app = ctx.applicationContext
         thread(name = "vp-mail", isDaemon = true) {
             val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            var since = prefs.getString("mail_since", "").orEmpty()
             while (true) {
                 try {
-                    since = SupportMail.stream(since) { id, body ->
-                        val text = SupportMail.textFor(app, body)
-                        if (!text.isNullOrBlank() && unseen(prefs, id)) notify(app, id, text)
-                        if (id.isNotBlank()) {
-                            since = id
-                            prefs.edit().putString("mail_since", id).apply()
+                    val count = SupportChat.refreshUnread(app)
+                    if (count != null) {
+                        val primed = prefs.getBoolean("primed", false)
+                        val previous = prefs.getInt("mail_unread", 0)
+                        prefs.edit().putInt("mail_unread", count).putBoolean("primed", true).apply()
+                        if (primed && count > previous) {
+                            val text = SupportChat.cachedLatest(app).ifBlank { app.getString(R.string.mail_arrived) }
+                            notify(app, text)
                         }
                     }
-                    prefs.edit().putString("mail_since", since).apply()
                 } catch (_: Exception) {
                 }
                 try {
-                    Thread.sleep(3_000)
+                    Thread.sleep(15_000)
                 } catch (_: InterruptedException) {
                     return@thread
                 }
@@ -49,16 +48,7 @@ object MailWatch {
         }
     }
 
-    private fun unseen(prefs: SharedPreferences, id: String): Boolean {
-        if (id.isBlank()) return false
-        val seen = HashSet(prefs.getStringSet("seen", emptySet()) ?: emptySet())
-        if (id in seen) return false
-        seen.add(id)
-        prefs.edit().putStringSet("seen", seen).apply()
-        return true
-    }
-
-    private fun notify(ctx: Context, id: String, text: String) {
+    private fun notify(ctx: Context, text: String) {
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) return
@@ -68,9 +58,8 @@ object MailWatch {
                 NotificationChannel(CHANNEL, ctx.getString(R.string.mail_channel), NotificationManager.IMPORTANCE_HIGH)
             )
         }
-        val open = Intent(ctx, if (BuildConfig.IS_PRO) InboxActivity::class.java else AboutActivity::class.java)
+        val open = Intent(ctx, if (BuildConfig.IS_PRO) InboxActivity::class.java else ChatActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-        if (!BuildConfig.IS_PRO) open.putExtra(AboutActivity.EXTRA_SUPPORT, true)
         val pending = PendingIntent.getActivity(
             ctx, 70, open,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
@@ -84,6 +73,6 @@ object MailWatch {
             .setAutoCancel(true)
             .setContentIntent(pending)
             .build()
-        NotificationManagerCompat.from(ctx).notify(8000 + (id.hashCode() and 0xffff), note)
+        NotificationManagerCompat.from(ctx).notify(8010, note)
     }
 }
