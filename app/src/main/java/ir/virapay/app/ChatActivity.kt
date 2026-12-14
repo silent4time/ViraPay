@@ -121,14 +121,15 @@ class ChatActivity : BaseActivity() {
                     return@runOnUiThread
                 }
                 if (lines.isEmpty()) {
-                    if (!welcomeGone()) box.addView(welcome())
+                    if (!BuildConfig.IS_PRO && !welcomeGone()) box.addView(welcome())
                     return@runOnUiThread
                 }
                 markWelcomeGone()
                 for (line in lines) box.addView(bubble(line))
                 Fonts.apply(box)
                 findViewById<ScrollView>(R.id.scrollChat).post {
-                    findViewById<ScrollView>(R.id.scrollChat).fullScroll(View.FOCUS_DOWN)
+                    val edge = if (mode == MODE_BROADCAST) View.FOCUS_UP else View.FOCUS_DOWN
+                    findViewById<ScrollView>(R.id.scrollChat).fullScroll(edge)
                 }
             }
             if (mark && lines != null) {

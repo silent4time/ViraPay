@@ -7,11 +7,16 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.LinearLayout
 import android.widget.TextView
+import com.google.android.material.button.MaterialButton
 import com.google.android.material.card.MaterialCardView
 import kotlin.concurrent.thread
 
 /** Pro: one row per user, plus the broadcast log. A regular phone opens its own chat. */
 class InboxActivity : BaseActivity() {
+
+    private var rows = emptyList<SupportChatJson.Conversation>()
+    private var unreadOnly: Boolean? = null
+    private var newestFirst = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -25,6 +30,13 @@ class InboxActivity : BaseActivity() {
         findViewById<View>(R.id.btnBroadcastChat).setOnClickListener {
             startActivity(Intent(this, ChatActivity::class.java).putExtra(ChatActivity.EXTRA_MODE, ChatActivity.MODE_BROADCAST))
         }
+        findViewById<View>(R.id.btnSort).setOnClickListener {
+            newestFirst = !newestFirst
+            show()
+        }
+        findViewById<View>(R.id.btnFilterUnread).setOnClickListener { unreadOnly = true; show() }
+        findViewById<View>(R.id.btnFilterRead).setOnClickListener { unreadOnly = false; show() }
+        findViewById<View>(R.id.btnFilterAll).setOnClickListener { unreadOnly = null; show() }
         load()
     }
 
@@ -36,22 +48,51 @@ class InboxActivity : BaseActivity() {
     private fun load() {
         val box = findViewById<LinearLayout>(R.id.boxInbox)
         thread {
-            val rows = SupportChat.conversations(this)
+            val loaded = SupportChat.conversations(this)
             runOnUiThread {
                 if (isFinishing) return@runOnUiThread
-                box.removeAllViews()
-                if (rows == null) {
+                if (loaded == null) {
+                    box.removeAllViews()
                     box.addView(line(getString(R.string.support_not_ready)))
                     return@runOnUiThread
                 }
-                if (rows.isEmpty()) {
-                    box.addView(line(getString(R.string.support_inbox_empty)))
-                    return@runOnUiThread
-                }
-                for (row in rows) box.addView(card(row))
-                Fonts.apply(box)
+                rows = loaded
+                show()
             }
         }
+    }
+
+    private fun show() {
+        val box = findViewById<LinearLayout>(R.id.boxInbox)
+        paintFilters()
+        val shown = rows.filter { row ->
+            when (unreadOnly) {
+                true -> row.unread > 0
+                false -> row.unread == 0
+                null -> true
+            }
+        }.sortedWith(
+            compareBy<SupportChatJson.Conversation> { if (it.unread > 0 || it.waiting) 0 else 1 }
+                .thenBy { if (newestFirst) -it.at else it.at }
+        )
+        box.removeAllViews()
+        if (shown.isEmpty()) box.addView(line(getString(R.string.support_inbox_empty)))
+        else for (row in shown) box.addView(card(row))
+        Fonts.apply(box)
+    }
+
+    private fun paintFilters() {
+        val unread = findViewById<MaterialButton>(R.id.btnFilterUnread)
+        val read = findViewById<MaterialButton>(R.id.btnFilterRead)
+        val all = findViewById<MaterialButton>(R.id.btnFilterAll)
+        mark(unread, unreadOnly == true)
+        mark(read, unreadOnly == false)
+        mark(all, unreadOnly == null)
+    }
+
+    private fun mark(button: MaterialButton, on: Boolean) {
+        button.setBackgroundColor(getColor(if (on) R.color.vp_primary else android.R.color.transparent))
+        button.setTextColor(getColor(if (on) android.R.color.white else R.color.vp_text))
     }
 
     private fun card(row: SupportChatJson.Conversation): View {

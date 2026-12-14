@@ -69,12 +69,12 @@
             android:paddingBottom="4dp">
 
             <ImageButton
-                android:id="@+id/btnAttach"
-                android:layout_width="40dp"
-                android:layout_height="40dp"
-                android:background="?attr/selectableItemBackgroundBorderless"
-                android:contentDescription="@string/support_attachment"
-                android:src="@drawable/ic_clip" />
+                android:id="@+id/btnSendChat"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:background="@drawable/bg_send"
+                android:contentDescription="@string/send"
+                android:src="@drawable/ic_send" />
 
             <EditText
                 android:id="@+id/etChat"
@@ -94,12 +94,12 @@
                 android:textSize="15sp" />
 
             <ImageButton
-                android:id="@+id/btnSendChat"
-                android:layout_width="48dp"
-                android:layout_height="48dp"
-                android:background="@drawable/bg_send"
-                android:contentDescription="@string/send"
-                android:src="@drawable/ic_send" />
+                android:id="@+id/btnAttach"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/support_attachment"
+                android:src="@drawable/ic_clip" />
         </LinearLayout>
 
         <TextView

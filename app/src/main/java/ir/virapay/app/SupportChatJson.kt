@@ -26,6 +26,7 @@ object SupportChatJson {
         val filename: String,
         val at: Long,
         val unread: Int,
+        val waiting: Boolean = false,
     )
 
     data class Unread(val count: Int, val latest: String, val conversations: List<Conversation>)

@@ -207,6 +207,10 @@
     <string name="support_inbox">صندوق پیام‌ها</string>
     <string name="support_ticket">تیکت پشتیبانی</string>
     <string name="support_welcome">به ویراپی خوش آمدید؛ از نصب برنامه متشکریم</string>
+    <string name="support_filter_unread">خوانده‌نشده</string>
+    <string name="support_filter_read">خوانده‌شده</string>
+    <string name="support_filter_all">همه</string>
+    <string name="support_sort">ترتیب زمان</string>
     <string name="support_reply">پاسخ</string>
     <string name="support_reply_hint">پاسخ به این پیام</string>
     <string name="support_reply_ok">پاسخ ثبت شد</string>

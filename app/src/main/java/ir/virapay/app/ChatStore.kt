@@ -103,8 +103,9 @@ class ChatStore(private val root: File) {
                 filename = last.filename,
                 at = last.at,
                 unread = rows.count { it.unread && it.dir == "in" },
+                waiting = last.kind == "user",
             )
-        }.sortedByDescending { it.at }
+        }
     }
 
     fun thread(mode: String, peer: String): List<SupportChatJson.Line> {
@@ -114,7 +115,9 @@ class ChatStore(private val root: File) {
                 ChatActivity.MODE_PEER -> msg.peer == peer && msg.kind != "broadcast"
                 else -> true
             }
-        }.sortedBy { it.at }
+        }.let { list ->
+            if (mode == ChatActivity.MODE_BROADCAST) list.sortedByDescending { it.at } else list.sortedBy { it.at }
+        }
         return rows.map { msg ->
             val ready = msg.filename.isBlank() || file(msg.id) != null || msg.dir == "out"
             SupportChatJson.Line(
