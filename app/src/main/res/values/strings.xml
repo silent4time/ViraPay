@@ -5,8 +5,9 @@
     <string name="app_tagline">درگاه هوشمند تایید کارت‌به‌کارت</string>
     <string name="back">بازگشت</string>
     <string name="settings">تنظیمات</string>
-    <string name="data_backup">پشتیبان</string>
-    <string name="data_restore">بازیابی</string>
+    <string name="data_files">فایل پشتیبان</string>
+    <string name="data_backup">درخواست فایل پشتیبان</string>
+    <string name="data_restore">بارگذاری فایل پشتیبان</string>
     <string name="data_backup_password">رمز</string>
     <string name="data_backup_password_again">تکرار رمز</string>
     <string name="data_backup_saved">ذخیره شد</string>
@@ -242,7 +243,7 @@
     <string name="support_broadcast_send">ارسال پیام همگانی</string>
     <string name="support_broadcast_ok">پیام همگانی ثبت شد</string>
     <string name="support_broadcast_fail">پیام همگانی ثبت نشد</string>
-    <string name="support_broadcasts">پیام‌های همگانی</string>
+    <string name="support_broadcasts">ارسال پیام همگانی</string>
     <string name="webhook_test_missing">مسیر وب‌هوک روی این نشانی پیدا نشد. این تست یک پیام امضاشده به همان نشانی است. اگر سرور لایسنس هنوز این مسیر را نداشته باشد، فروشگاه لایسنس همین جواب را می‌دهد.</string>
     <string name="support_inbox_empty">پیامی نرسیده است</string>
     <string name="support_inbox_sub">گفتگو با ویراپی</string>

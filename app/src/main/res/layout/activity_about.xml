@@ -184,7 +184,17 @@
                 android:text="@string/report_bug"
                 app:cornerRadius="14dp" />
 
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnLicense"
+                style="@style/Widget.Material3.Button.TonalButton"
+                android:layout_width="match_parent"
+                android:layout_height="52dp"
+                android:layout_marginBottom="10dp"
+                android:text="@string/section_license"
+                app:cornerRadius="14dp" />
+
             <FrameLayout
+                android:id="@+id/boxMessage"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content">
 

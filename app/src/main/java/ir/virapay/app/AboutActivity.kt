@@ -4,6 +4,7 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.view.View
 import android.widget.TextView
 import com.google.android.material.button.MaterialButton
 import kotlin.concurrent.thread
@@ -29,10 +30,14 @@ class AboutActivity : BaseActivity() {
 
         findViewById<MaterialButton>(R.id.btnReport).setOnClickListener { showReportDialog() }
         val btnMessage = findViewById<MaterialButton>(R.id.btnMessage)
-        if (!pro) btnMessage.setText(R.string.support_ticket)
-        btnMessage.setOnClickListener {
-            val target = if (pro) InboxActivity::class.java else ChatActivity::class.java
-            startActivity(Intent(this, target))
+        val btnLicense = findViewById<MaterialButton>(R.id.btnLicense)
+        if (pro) {
+            findViewById<View>(R.id.boxMessage).visibility = View.GONE
+            btnLicense.visibility = View.GONE
+        } else {
+            btnMessage.setText(R.string.support_ticket)
+            btnMessage.setOnClickListener { startActivity(Intent(this, ChatActivity::class.java)) }
+            btnLicense.setOnClickListener { startActivity(Intent(this, LicenseActivity::class.java)) }
         }
 
         tvUpdateStatus = findViewById(R.id.tvUpdateStatus)
@@ -62,10 +67,12 @@ class AboutActivity : BaseActivity() {
 
     override fun onResume() {
         super.onResume()
-        showMessageBadge(SupportChat.cachedUnread(this))
-        thread {
-            val n = SupportChat.refreshUnread(this)
-            runOnUiThread { if (!isFinishing && n != null) showMessageBadge(n) }
+        if (!BuildConfig.IS_PRO) {
+            showMessageBadge(SupportChat.cachedUnread(this))
+            thread {
+                val n = SupportChat.refreshUnread(this)
+                runOnUiThread { if (!isFinishing && n != null) showMessageBadge(n) }
+            }
         }
         // Returning from the "install unknown apps" screen: continue if allowed now.
         val f = downloaded

@@ -65,10 +65,6 @@ class LicenseActivity : BaseActivity() {
         if (BuildConfig.IS_PRO) {
             findViewById<TextView>(R.id.tvFullFeatures).setText(R.string.license_pro_features)
             setupIssue()
-            findViewById<View>(R.id.boxInbox).visibility = View.VISIBLE
-            findViewById<View>(R.id.btnInbox).setOnClickListener {
-                startActivity(Intent(this, InboxActivity::class.java))
-            }
         }
         setupPrices()
         tilKey = findViewById(R.id.tilKey)
@@ -219,26 +215,6 @@ class LicenseActivity : BaseActivity() {
 
     private fun setupPrices() {
         findViewById<View>(R.id.panelPrices).visibility = View.GONE
-    }
-
-    override fun onResume() {
-        super.onResume()
-        if (!BuildConfig.IS_PRO) return
-        showInboxBadge(SupportChat.cachedUnread(this))
-        thread {
-            val n = SupportChat.refreshUnread(this)
-            runOnUiThread { if (!isFinishing && n != null) showInboxBadge(n) }
-        }
-    }
-
-    private fun showInboxBadge(n: Int) {
-        val badge = findViewById<TextView>(R.id.tvInboxBadge) ?: return
-        if (n <= 0) {
-            badge.visibility = View.GONE
-            return
-        }
-        badge.visibility = View.VISIBLE
-        badge.text = Jalali.persianDigits(n.toString())
     }
 
     override fun onDestroy() {

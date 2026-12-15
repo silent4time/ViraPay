@@ -40,6 +40,10 @@
             android:exported="false" />
 
         <activity
+            android:name=".BackupFilesActivity"
+            android:exported="false" />
+
+        <activity
             android:name=".PermissionsActivity"
             android:exported="false" />
 

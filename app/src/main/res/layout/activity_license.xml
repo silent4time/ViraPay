@@ -261,38 +261,6 @@
                     app:cornerRadius="14dp" />
             </LinearLayout>
 
-            <FrameLayout
-                android:id="@+id/boxInbox"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                android:visibility="gone">
-
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btnInbox"
-                    style="@style/Widget.Material3.Button.TonalButton"
-                    android:layout_width="match_parent"
-                    android:layout_height="48dp"
-                    android:text="@string/support_inbox"
-                    app:cornerRadius="14dp" />
-
-                <TextView
-                    android:id="@+id/tvInboxBadge"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_gravity="top|start"
-                    android:layout_marginTop="4dp"
-                    android:layout_marginStart="10dp"
-                    android:background="@drawable/bg_unread"
-                    android:paddingStart="7dp"
-                    android:paddingEnd="7dp"
-                    android:paddingTop="1dp"
-                    android:paddingBottom="1dp"
-                    android:textColor="#14213D"
-                    android:textSize="11sp"
-                    android:visibility="gone" />
-            </FrameLayout>
-
             <TextView
                 android:id="@+id/tvDevice"
                 android:layout_width="match_parent"
