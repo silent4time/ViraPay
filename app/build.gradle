@@ -33,7 +33,6 @@ def virapayCanSign = virapayKeystore.exists() && virapayStorePassword && virapay
 def shopToken = virapayPro ? virapaySecret("VIRAPAY_LICENSE_SHOP_TOKEN") : ""
 def supportTopic = virapaySecret("VIRAPAY_SUPPORT_TOPIC")
 def supportPriv = virapayPro ? virapaySecret("VIRAPAY_SUPPORT_PRIVATE_KEY") : ""
-def licenseSign = virapayPro ? virapaySecret("VIRAPAY_LICENSE_SIGNING_KEY") : ""
 def supportPubFile = file("support_public.txt")
 def supportPub = supportPubFile.exists() ? supportPubFile.getText("UTF-8").trim() : ""
 
@@ -56,7 +55,7 @@ android {
         buildConfigField "String", "SUPPORT_TOPIC", '"' + escapeJavaString(supportTopic) + '"'
         buildConfigField "String", "SUPPORT_PUBLIC_KEY", '"' + escapeJavaString(supportPub) + '"'
         buildConfigField "String", "SUPPORT_PRIVATE_KEY", '"' + escapeJavaString(supportPriv) + '"'
-        buildConfigField "String", "LICENSE_SIGNING_KEY", '"' + escapeJavaString(licenseSign) + '"'
+        buildConfigField "String", "LICENSE_SIGNING_KEY", '""'
 
         manifestPlaceholders = [
                 appLabel   : virapayPro ? "ویراپی پرو" : "ویراپِی",

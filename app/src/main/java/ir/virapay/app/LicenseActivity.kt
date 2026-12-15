@@ -4,11 +4,13 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.view.View
 import android.widget.ArrayAdapter
 import android.widget.Spinner
 import android.widget.TextView
+import androidx.activity.result.contract.ActivityResultContracts
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.textfield.TextInputLayout
@@ -40,6 +42,17 @@ class LicenseActivity : BaseActivity() {
     private lateinit var btnSendReceipt: View
     private var plans: List<LicenseCatalog.Plan> = LicenseCatalog.PLANS
     private var pollGeneration = 0
+
+    private val pickKey = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@registerForActivityResult
+        val text = readKeyFile(uri)
+        if (text.isNullOrBlank() || LicenseIssuer.parsePrivate(text) == null || !LicenseIssuer.matchesEmbedded(text)) {
+            toast(R.string.issue_bad_key)
+            return@registerForActivityResult
+        }
+        getSharedPreferences("virapay_issue", Context.MODE_PRIVATE).edit().putString("key", text.trim()).apply()
+        toast(R.string.issue_saved)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -118,7 +131,6 @@ class LicenseActivity : BaseActivity() {
         val etTgChat = findViewById<TextInputEditText>(R.id.etIssueTgChat)
         val etBale = findViewById<TextInputEditText>(R.id.etIssueBaleToken)
         val etBaleChat = findViewById<TextInputEditText>(R.id.etIssueBaleChat)
-        val etKey = findViewById<TextInputEditText>(R.id.etIssueKey)
         val tvResult = findViewById<TextView>(R.id.tvIssueResult)
         sp.adapter = ArrayAdapter(
             this,
@@ -129,10 +141,8 @@ class LicenseActivity : BaseActivity() {
         etTgChat.setText(prefs.getString("tg_chat", ""))
         etBale.setText(prefs.getString("bale", ""))
         etBaleChat.setText(prefs.getString("bale_chat", ""))
-        if (prefs.getString("key", "").isNullOrBlank() && BuildConfig.LICENSE_SIGNING_KEY.isBlank()) {
-            etKey.setText("")
-        } else {
-            etKey.hint = getString(R.string.issue_key_hint)
+        findViewById<View>(R.id.btnUploadKey).setOnClickListener {
+            pickKey.launch(arrayOf("*/*"))
         }
         findViewById<View>(R.id.btnIssueSave).setOnClickListener {
             prefs.edit()
@@ -141,23 +151,12 @@ class LicenseActivity : BaseActivity() {
                 .putString("bale", etBale.text?.toString().orEmpty().trim())
                 .putString("bale_chat", etBaleChat.text?.toString().orEmpty().trim())
                 .apply()
-            val typed = etKey.text?.toString().orEmpty().trim()
-            if (typed.isNotEmpty()) {
-                if (LicenseIssuer.parsePrivate(typed) == null) {
-                    toast(R.string.issue_bad_key)
-                    return@setOnClickListener
-                }
-                prefs.edit().putString("key", typed).apply()
-                etKey.setText("")
-            }
             toast(R.string.issue_saved)
         }
         findViewById<View>(R.id.btnIssue).setOnClickListener {
             val device = etDevice.text?.toString().orEmpty()
             val months = LicenseCatalog.PLANS[sp.selectedItemPosition.coerceIn(0, LicenseCatalog.PLANS.lastIndex)].months
-            val key = etKey.text?.toString().orEmpty().trim().ifBlank {
-                prefs.getString("key", null) ?: BuildConfig.LICENSE_SIGNING_KEY
-            }
+            val key = prefs.getString("key", "").orEmpty().ifBlank { BuildConfig.LICENSE_SIGNING_KEY }
             if (key.isBlank()) {
                 toast(R.string.issue_no_key)
                 return@setOnClickListener
@@ -205,6 +204,15 @@ class LicenseActivity : BaseActivity() {
                 }
             }
         }
+    }
+
+    private fun readKeyFile(uri: Uri): String? = try {
+        contentResolver.openInputStream(uri)?.use { input ->
+            val bytes = input.readBytes()
+            if (bytes.size > 64 * 1024) null else bytes.toString(Charsets.UTF_8).removePrefix("\uFEFF")
+        }
+    } catch (e: Exception) {
+        null
     }
 
     private fun copyText(value: String, announce: Boolean = true) {

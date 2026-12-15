@@ -96,7 +96,6 @@ jobs:
           VIRAPAY_LICENSE_SHOP_TOKEN: ${{ secrets.VIRAPAY_LICENSE_SHOP_TOKEN }}
           VIRAPAY_SUPPORT_TOPIC: ${{ secrets.VIRAPAY_SUPPORT_TOPIC }}
           VIRAPAY_SUPPORT_PRIVATE_KEY: ${{ secrets.VIRAPAY_SUPPORT_PRIVATE_KEY }}
-          VIRAPAY_LICENSE_SIGNING_KEY: ${{ secrets.VIRAPAY_LICENSE_SIGNING_KEY }}
         run: |
           if [ -z "$VIRAPAY_LICENSE_SHOP_TOKEN" ]; then
             echo "VIRAPAY_LICENSE_SHOP_TOKEN is not set. The Pro APK is skipped."

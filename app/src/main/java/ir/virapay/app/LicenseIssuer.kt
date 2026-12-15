@@ -5,6 +5,7 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.KeyFactory
+import java.security.PublicKey
 import java.security.Signature
 import java.security.spec.PKCS8EncodedKeySpec
 import java.security.spec.X509EncodedKeySpec
@@ -44,6 +45,29 @@ object LicenseIssuer {
             Base64.decode(body, Base64.DEFAULT)
         } catch (e: Exception) {
             null
+        }
+    }
+
+    /** True when this private key signs a license the embedded public key accepts. */
+    fun matchesEmbedded(privateKeyText: String): Boolean {
+        val pub = publicKey() ?: return false
+        return matches(privateKeyText, pub)
+    }
+
+    fun matches(privateKeyText: String, publicKey: PublicKey): Boolean {
+        val pk = parsePrivate(privateKeyText) ?: return false
+        return try {
+            val key = KeyFactory.getInstance("EC").generatePrivate(PKCS8EncodedKeySpec(pk))
+            val raw = OfflineLicense.canonical("ab".repeat(32), 4_102_444_800L)
+            val sig = Signature.getInstance("SHA256withECDSA")
+            sig.initSign(key)
+            sig.update(raw)
+            val signed = sig.sign()
+            sig.initVerify(publicKey)
+            sig.update(raw)
+            sig.verify(signed)
+        } catch (e: Exception) {
+            false
         }
     }
 

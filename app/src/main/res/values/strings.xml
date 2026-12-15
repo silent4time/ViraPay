@@ -451,7 +451,7 @@
     <string name="issue_tg_chat">شناسه کانال تلگرام</string>
     <string name="issue_bale_token">توکن ربات بله</string>
     <string name="issue_bale_chat">شناسه کانال بله</string>
-    <string name="issue_key_hint">کلید ساخت لایسنس (یک بار)</string>
+    <string name="issue_key_upload">آپلود فایل کلید</string>
     <string name="issue_save">ذخیره تنظیمات</string>
     <string name="issue_saved">تنظیمات ذخیره شد</string>
     <string name="issue_bad_device">کد گوشی باید همان کد ۶۴ حرفی داخل برنامه باشد</string>
