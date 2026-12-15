@@ -57,7 +57,7 @@ class LicenseIssueLockTest {
 
     @Test
     fun settingsSavedBeforeTheLockOpenLocked() {
-        prefs().edit().putString("tg_chat", "-1005852736561").commit()
+        prefs().edit().putString("tg_chat", "-100123").commit()
         assertTrue(LicenseActivity.botsLocked(prefs()))
         val activity = openIssue()
         assertFalse(field(activity, R.id.etIssueTgToken).isEnabled)
@@ -65,7 +65,7 @@ class LicenseIssueLockTest {
         assertFalse(field(activity, R.id.etIssueBaleToken).isEnabled)
         assertFalse(field(activity, R.id.etIssueBaleChat).isEnabled)
         assertFalse(activity.findViewById<View>(R.id.btnUploadKey).isEnabled)
-        assertEquals("-1005852736561", field(activity, R.id.etIssueTgChat).text.toString())
+        assertEquals("-100123", field(activity, R.id.etIssueTgChat).text.toString())
     }
 
     @Test
