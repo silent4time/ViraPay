@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.net.Uri
 import android.os.Bundle
 import android.view.View
@@ -121,7 +122,7 @@ class LicenseActivity : BaseActivity() {
         showPrice()
     }
 
-    private fun setupIssue() {
+    internal fun setupIssue() {
         val panel = findViewById<View>(R.id.panelIssue)
         panel.visibility = View.VISIBLE
         val prefs = getSharedPreferences("virapay_issue", Context.MODE_PRIVATE)
@@ -141,17 +142,27 @@ class LicenseActivity : BaseActivity() {
         etTgChat.setText(prefs.getString("tg_chat", ""))
         etBale.setText(prefs.getString("bale", ""))
         etBaleChat.setText(prefs.getString("bale_chat", ""))
-        findViewById<View>(R.id.btnUploadKey).setOnClickListener {
+        val botFields = listOf(etTg, etTgChat, etBale, etBaleChat)
+        val btnUpload = findViewById<View>(R.id.btnUploadKey)
+        btnUpload.setOnClickListener {
+            if (!btnUpload.isEnabled) return@setOnClickListener
             pickKey.launch(arrayOf("*/*"))
         }
+        applyBotLock(botsLocked(prefs), botFields, btnUpload)
         findViewById<View>(R.id.btnIssueSave).setOnClickListener {
             prefs.edit()
                 .putString("tg", etTg.text?.toString().orEmpty().trim())
                 .putString("tg_chat", etTgChat.text?.toString().orEmpty().trim())
                 .putString("bale", etBale.text?.toString().orEmpty().trim())
                 .putString("bale_chat", etBaleChat.text?.toString().orEmpty().trim())
+                .putBoolean(BOTS_LOCKED, true)
                 .apply()
+            applyBotLock(true, botFields, btnUpload)
             toast(R.string.issue_saved)
+        }
+        findViewById<View>(R.id.btnIssueEdit).setOnClickListener {
+            prefs.edit().putBoolean(BOTS_LOCKED, false).apply()
+            applyBotLock(false, botFields, btnUpload)
         }
         findViewById<View>(R.id.btnIssue).setOnClickListener {
             val device = etDevice.text?.toString().orEmpty()
@@ -204,6 +215,18 @@ class LicenseActivity : BaseActivity() {
                 }
             }
         }
+    }
+
+    private fun applyBotLock(locked: Boolean, fields: List<TextInputEditText>, upload: View) {
+        val enabled = !locked
+        for (field in fields) {
+            var parent = field.parent
+            while (parent != null && parent !is TextInputLayout) parent = parent.parent
+            (parent as? TextInputLayout)?.isEnabled = enabled
+            field.isEnabled = enabled
+            if (!enabled) field.clearFocus()
+        }
+        upload.isEnabled = enabled
     }
 
     private fun readKeyFile(uri: Uri): String? = try {
@@ -401,5 +424,21 @@ class LicenseActivity : BaseActivity() {
         "expired" -> R.string.license_err_expired
         "not_configured" -> R.string.license_err_not_configured
         else -> R.string.license_err_generic
+    }
+
+    companion object {
+        internal const val BOTS_LOCKED = "bots_locked"
+
+        /**
+         * ذخیره تنظیمات locks the bot fields until ویرایش.
+         * Settings already stored before that flag existed open locked.
+         * A phone with nothing stored stays editable so the first entry works.
+         */
+        internal fun botsLocked(prefs: SharedPreferences): Boolean {
+            if (prefs.contains(BOTS_LOCKED)) return prefs.getBoolean(BOTS_LOCKED, false)
+            return listOf("tg", "tg_chat", "bale", "bale_chat").any {
+                !prefs.getString(it, null).isNullOrBlank()
+            }
+        }
     }
 }
