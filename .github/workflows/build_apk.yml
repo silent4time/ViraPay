@@ -139,25 +139,7 @@ jobs:
             exit 1
           fi
           python3 -m pip install --disable-pip-version-check -q pyzipper
-          python3 -c 'import os,pyzipper
-v=os.environ["VERSION"]
-src="dist/ViraPayPro-%s.apk"%v
-dest="dist/ViraPayPro-%s.zip"%v
-if not os.path.exists(src):
-    raise SystemExit("Pro APK is missing")
-zf=pyzipper.AESZipFile(dest,"w",compression=pyzipper.ZIP_DEFLATED,encryption=pyzipper.WZ_AES)
-zf.setpassword(os.environ["PRO_ZIP_PASSWORD"].encode())
-zf.setencryption(pyzipper.WZ_AES, nbits=256)
-zf.write(src, "ViraPayPro-%s.apk"%v)
-zf.close()
-locked=pyzipper.AESZipFile(dest)
-try:
-    locked.read(locked.namelist()[0])
-    raise SystemExit("ZIP_NOT_ENCRYPTED")
-except RuntimeError:
-    print("ZIP_ENCRYPTED")
-locked.setpassword(os.environ["PRO_ZIP_PASSWORD"].encode())
-open("/tmp/pro-from-zip.apk","wb").write(locked.read(locked.namelist()[0]))'
+          python3 scripts/pack_pro_release.py
           BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n1)
           WANT=1aadcb93167f387e12067c057e82f90e880622981411d7867dc357fc1a64e292
           GOT=$("$BT/apksigner" verify --print-certs /tmp/pro-from-zip.apk | sed -n 's/.*SHA-256 digest: //p' | head -n1 | tr -d '[:space:]')
