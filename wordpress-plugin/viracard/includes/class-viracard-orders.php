@@ -66,6 +66,76 @@ class ViraCard_Orders {
         return true;
     }
 
+    /**
+     * An order opened by software on any device. The deposit still matches this site shop.
+     *
+     * @param array $args title, rial, device, kind
+     * @return array|WP_Error
+     */
+    public static function open_external(array $args) {
+        if (!function_exists('wc_create_order')) {
+            return new WP_Error('viracard_store', 'ووکامرس آماده نیست.');
+        }
+        $title = sanitize_text_field(isset($args['title']) ? (string) $args['title'] : '');
+        $device = isset($args['device']) ? (string) $args['device'] : '';
+        $kind = isset($args['kind']) ? (string) $args['kind'] : 'buy';
+        $rial = isset($args['rial']) ? (int) $args['rial'] : 0;
+        if ($title === '' || strlen($title) > 80) {
+            return new WP_Error('viracard_title', 'عنوان سفارش لازم است.');
+        }
+        if (!preg_match('/^[A-Za-z0-9_.:@-]{8,80}$/', $device)) {
+            return new WP_Error('viracard_device', 'شناسهٔ دستگاه درست نیست.');
+        }
+        if ($kind !== 'buy' && $kind !== 'renew') {
+            return new WP_Error('viracard_kind', 'نوع سفارش باید خرید یا تمدید باشد.');
+        }
+        if ($rial < 1000 || $rial > 1000000000000) {
+            return new WP_Error('viracard_amount', 'مبلغ سفارش معتبر نیست.');
+        }
+        $settings = ViraCard_Plugin::settings();
+        $unit = $settings['amount_unit'] === 'rial' ? 'rial' : 'toman';
+        $major = $unit === 'rial' ? $rial : round($rial / 10, 2);
+        $order = wc_create_order(array('status' => 'pending'));
+        if (is_wp_error($order) || !$order) {
+            return new WP_Error('viracard_order', 'سفارش ساخته نشد.');
+        }
+        $fee = new WC_Order_Item_Fee();
+        $fee->set_name($title);
+        $fee->set_total($major);
+        $fee->set_tax_status('none');
+        $order->add_item($fee);
+        $order->calculate_totals();
+        $order->update_meta_data('_viracard_device', $device);
+        $order->update_meta_data('_viracard_origin', 'software');
+        $order->update_meta_data('_viracard_kind', $kind);
+        $order->add_order_note('سفارش از نرم‌افزار. دستگاه: ' . $device);
+        $order->save();
+        $ready = self::prepare($order);
+        if (is_wp_error($ready)) {
+            $order->update_status('cancelled', 'ویراکارت: سفارش نرم‌افزار ساخته نشد.');
+            return $ready;
+        }
+        $order = wc_get_order($order->get_id());
+        $card_id = (string) $order->get_meta('_viracard_card_id');
+        if ($card_id === '') {
+            $cards = viracard_enabled_cards($settings);
+            if ($cards) {
+                $card_id = $cards[0]['id'];
+                $order->update_meta_data('_viracard_card_id', $card_id);
+                $order->update_meta_data('_viracard_card_last4', substr($cards[0]['number'], -4));
+                $order->save();
+            }
+        }
+        $card = null;
+        foreach (viracard_enabled_cards($settings) as $row) {
+            if ($row['id'] === $card_id) {
+                $card = $row;
+                break;
+            }
+        }
+        return array('order' => $order, 'card' => $card);
+    }
+
     public static function pay_url($order) {
         return add_query_arg(
             array(

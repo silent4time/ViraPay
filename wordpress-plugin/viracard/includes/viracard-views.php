@@ -244,7 +244,14 @@ function viracard_admin_markup(array $ctx) {
                 </div>
             </div>
             <div class="vc-actions">
-                <button class="vc-btn vc-btn-ghost" type="button" data-make-token>ساخت توکن</button>
+                <button class="vc-btn vc-btn-ghost" type="button" data-make-token="api_token">ساخت توکن</button>
+            </div>
+            <p class="vc-help">نرم‌افزار، روی هر دستگاهی، با توکن زیر از همین سایت سفارش می‌سازد. ویراپِی همان فروشگاه را تأیید می‌کند. این توکن را در ویراپِی نگذارید.</p>
+            <label class="vc-field">توکن نرم‌افزار
+                <input name="software_token" type="password" dir="ltr" autocomplete="off" value="<?php echo viracard_h(isset($s['software_token']) ? $s['software_token'] : ''); ?>" placeholder="توکن نرم‌افزار را بنویسید یا بسازید">
+            </label>
+            <div class="vc-actions">
+                <button class="vc-btn vc-btn-ghost" type="button" data-make-token="software_token">ساخت توکن نرم‌افزار</button>
             </div>
         </section>
 

@@ -15,6 +15,11 @@ class ViraCard_Webhook {
             'callback' => array(__CLASS__, 'status'),
             'permission_callback' => '__return_true',
         ));
+        register_rest_route('viracard/v1', '/order', array(
+            'methods' => 'POST',
+            'callback' => array(__CLASS__, 'software_order'),
+            'permission_callback' => '__return_true',
+        ));
     }
 
     public static function hook(WP_REST_Request $request) {
@@ -134,8 +139,57 @@ class ViraCard_Webhook {
             'state' => $state,
             'label' => viracard_state_label($state),
             'paid' => $state === 'paid',
+            'device' => (string) $order->get_meta('_viracard_device'),
+            'kind' => (string) $order->get_meta('_viracard_kind'),
             'redirect' => $state === 'paid' ? $order->get_checkout_order_received_url() : '',
         ), 200);
+    }
+
+    public static function software_order(WP_REST_Request $request) {
+        if (!viracard_rate_ok('soft-' . viracard_remote_ip(), 20, 60)) {
+            return new WP_REST_Response(array('ok' => false, 'error' => 'limited'), 429);
+        }
+        $settings = ViraCard_Plugin::settings();
+        $token = isset($settings['software_token']) ? trim((string) $settings['software_token']) : '';
+        $given = self::bearer($request);
+        if (strlen($token) < 16 || $given === '' || !hash_equals($token, $given)) {
+            return new WP_REST_Response(array('ok' => false, 'error' => 'unauthorized'), 401);
+        }
+        $data = json_decode((string) $request->get_body(), true);
+        if (!is_array($data)) {
+            return new WP_REST_Response(array('ok' => false, 'error' => 'json'), 400);
+        }
+        $opened = ViraCard_Orders::open_external($data);
+        if (is_wp_error($opened)) {
+            return new WP_REST_Response(array('ok' => false, 'error' => $opened->get_error_code()), 400);
+        }
+        $order = $opened['order'];
+        $card = $opened['card'];
+        $key = $order->get_order_key();
+        return new WP_REST_Response(array(
+            'ok' => true,
+            'order_id' => (int) $order->get_id(),
+            'key' => $key,
+            'rial' => (int) $order->get_meta('_viracard_expected_rial'),
+            'card' => $card ? $card['number'] : '',
+            'holder' => $card ? $card['holder'] : '',
+            'expires' => (int) $order->get_meta('_viracard_expires'),
+            'device' => (string) $order->get_meta('_viracard_device'),
+            'kind' => (string) $order->get_meta('_viracard_kind'),
+            'status_url' => add_query_arg(array(
+                'order_id' => $order->get_id(),
+                'key' => $key,
+            ), rest_url('viracard/v1/status')),
+        ), 200);
+    }
+
+    private static function bearer(WP_REST_Request $request) {
+        $header = trim((string) $request->get_header('authorization'));
+        if (stripos($header, 'bearer ') === 0) {
+            return trim(substr($header, 7));
+        }
+        $alt = trim((string) $request->get_header('x-viracard-token'));
+        return $alt;
     }
 
     public static function probe() {

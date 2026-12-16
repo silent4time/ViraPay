@@ -3,7 +3,7 @@
  * Plugin Name: ویراکارت
  * Plugin URI: https://carunit.ir/
  * Description: درگاه کارت‌به‌کارت ووکامرس با تأیید خودکار ویراپِی.
- * Version: 1.0.0
+ * Version: 1.1.0
  * Author: کاریونیت
  * Author URI: https://carunit.ir/
  * Text Domain: viracard

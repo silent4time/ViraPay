@@ -35,10 +35,10 @@
         button.textContent = "کپی شد";
     });
 
-    var make = document.querySelector("[data-make-token]");
-    if (make) {
+    document.querySelectorAll("[data-make-token]").forEach(function (make) {
         make.addEventListener("click", function () {
-            var input = document.querySelector('input[name="api_token"]');
+            var name = make.getAttribute("data-make-token") || "api_token";
+            var input = document.querySelector('input[name="' + name + '"]');
             if (!input) return;
             var bytes = new Uint8Array(24);
             if (window.crypto && window.crypto.getRandomValues) {
@@ -52,5 +52,5 @@
             input.focus();
             input.select();
         });
-    }
+    });
 })();

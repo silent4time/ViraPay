@@ -15,6 +15,7 @@ class ViraCard_Plugin {
             'fixed_card' => '',
             'cards' => array(),
             'api_token' => '',
+            'software_token' => '',
             'auto_approve' => 'yes',
             'unique_amount' => 'yes',
             'unique_min' => 100,

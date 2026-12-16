@@ -143,6 +143,15 @@ class ViraCard_Settings {
         } else {
             $next['api_token'] = $token;
         }
+        $software = isset($input['software_token']) ? trim((string) wp_unslash($input['software_token'])) : '';
+        if ($software === '') {
+            $next['software_token'] = isset($prev['software_token']) ? (string) $prev['software_token'] : '';
+        } elseif (strlen($software) < 16 || preg_match('/\s/', $software)) {
+            $errors[] = 'توکن نرم‌افزار باید دست‌کم ۱۶ نویسه و بدون فاصله باشد.';
+            $next['software_token'] = isset($prev['software_token']) ? (string) $prev['software_token'] : '';
+        } else {
+            $next['software_token'] = $software;
+        }
         if (!empty($input['clear_update_key'])) {
             $next['update_key'] = '';
         } else {
