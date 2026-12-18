@@ -135,14 +135,18 @@ function viracard_payment_document(array $ctx) {
                     <button class="vc-btn vc-btn-primary vc-btn-block" type="submit">ثبت اطلاعات پرداخت</button>
                 </form>
             <?php else : ?>
-                <p class="vc-help">پس از واریز دقیق مبلغ، تأیید روی همین صفحه دیده می‌شود. این صفحه را نبندید.</p>
+                <p class="vc-help">پس از واریز <?php echo !empty($ctx['unique_applied']) ? 'دقیق ' : ''; ?>مبلغ، تأیید روی همین صفحه دیده می‌شود. این صفحه را نبندید.</p>
             <?php endif; ?>
         <?php endif; ?>
     </section>
     <aside class="vc-side">
         <h2>راهنمای واریز</h2>
         <ol class="vc-steps">
+            <?php if (!empty($ctx['unique_applied'])) : ?>
             <li>مبلغ را دقیق کپی کنید. رند کردن، سفارش را از واریز جدا می‌کند.</li>
+            <?php else : ?>
+            <li>مبلغ را از همین صفحه کپی کنید و به همان کارت واریز کنید.</li>
+            <?php endif; ?>
             <li>شماره کارت را کپی کنید و کارت‌به‌کارت را در همراه بانک انجام دهید.</li>
             <li>اگر شماره رهگیری یا تصویر رسید خواسته شده، همین‌جا ثبت کنید.</li>
             <li>صفحه را باز نگه دارید تا وضعیت به «پرداخت شد» عوض شود.</li>
@@ -269,6 +273,13 @@ function viracard_admin_markup(array $ctx) {
                         <option value="rial" <?php echo $s['amount_unit'] === 'rial' ? 'selected' : ''; ?>>ریال</option>
                     </select>
                 </label>
+                <?php $vc_direction = isset($s['unique_direction']) && $s['unique_direction'] === 'subtract' ? 'subtract' : 'add'; ?>
+                <label class="vc-field">روش مبلغ یکتا
+                    <select name="unique_direction">
+                        <option value="add" <?php echo $vc_direction === 'add' ? 'selected' : ''; ?>>افزایش مبلغ (اضافه کردن عدد یکتا)</option>
+                        <option value="subtract" <?php echo $vc_direction === 'subtract' ? 'selected' : ''; ?>>کاهش مبلغ (تخفیف جزئی یکتا، بدون افزایش قیمت)</option>
+                    </select>
+                </label>
                 <label class="vc-field">کمترین دنباله
                     <input name="unique_min" inputmode="numeric" value="<?php echo viracard_h((string) $s['unique_min']); ?>">
                 </label>
@@ -282,7 +293,7 @@ function viracard_admin_markup(array $ctx) {
                     <input name="order_timeout" inputmode="numeric" value="<?php echo viracard_h((string) $s['order_timeout']); ?>">
                 </label>
             </div>
-            <p class="vc-help">دنباله به واحد فروشگاه است و به مبلغ اضافه می‌شود تا دو سفارش هم‌قیمت قاطی نشوند. ویراپِی مبلغ پیامک را ریال می‌فرستد. پنجرهٔ تطبیق را از ۳۰ دقیقه بیشتر نگذارید، چون گوشی پیامک کهنه‌تر را نمی‌فرستد.</p>
+            <p class="vc-help">دنباله به واحد فروشگاه است و بسته به «روش مبلغ یکتا» به مبلغ اضافه یا از آن کم می‌شود تا دو سفارش هم‌قیمت قاطی نشوند. در حالت کاهش، مشتری کمی کمتر از قیمت محصول می‌پردازد و قیمت هرگز بیشتر نمی‌شود. ویراپِی مبلغ پیامک را ریال می‌فرستد. پنجرهٔ تطبیق را از ۳۰ دقیقه بیشتر نگذارید، چون گوشی پیامک کهنه‌تر را نمی‌فرستد.</p>
         </section>
 
         <section class="vc-section">

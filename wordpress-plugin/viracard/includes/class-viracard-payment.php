@@ -76,6 +76,8 @@ class ViraCard_Payment {
             'amount_secondary' => $money['secondary'],
             'amount_hint' => $money['hint'],
             'amount_copy' => $money['copy'],
+            'unique_applied' => (int) $order->get_meta('_viracard_base_rial') > 0
+                && (int) $order->get_meta('_viracard_expected_rial') !== (int) $order->get_meta('_viracard_base_rial'),
             'choose' => $card ? array() : $choose,
             'pick_action' => admin_url('admin-post.php'),
             'order_id' => $order->get_id(),

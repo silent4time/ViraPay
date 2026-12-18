@@ -10,7 +10,7 @@ if (!defined('ABSPATH')) {
  * @param int[] $used_rials
  * @return array{ok:bool,expected:int,offset:int}
  */
-function viracard_allocate_amount($base_rial, array $used_rials, $unique, $min, $max, $unit) {
+function viracard_allocate_amount($base_rial, array $used_rials, $unique, $min, $max, $unit, $direction = 'add') {
     $base = (int) $base_rial;
     if ($base <= 0) {
         return array('ok' => false, 'expected' => 0, 'offset' => 0);
@@ -38,19 +38,42 @@ function viracard_allocate_amount($base_rial, array $used_rials, $unique, $min, 
     foreach ($used_rials as $rial) {
         $used[(int) $rial] = true;
     }
+    $subtract = $direction === 'subtract';
+    // در حالت کاهش، مبلغ پرداختی هرگز نباید از ۱۰۰۰ ریال کمتر شود.
+    $floor = 1000;
+    if ($subtract && $base - $min < $floor) {
+        // مبلغ پایه خیلی کوچک است؛ همان مبلغ پایه بدون تخفیف.
+        return array('ok' => true, 'expected' => $base, 'offset' => 0);
+    }
+    if ($subtract) {
+        // سقف کاهش را طوری محدود کن که مبلغ از کف امن پایین‌تر نرود.
+        $room = $base - $floor;
+        if ($max > $room) {
+            $max = intdiv($room, $scale) * $scale;
+        }
+        if ($max < $min) {
+            return array('ok' => true, 'expected' => $base, 'offset' => 0);
+        }
+    }
     $low = intdiv($min, $scale);
     $high = intdiv($max, $scale);
     for ($try = 0; $try < 40; $try++) {
         $offset = random_int($low, $high) * $scale;
-        $expected = $base + $offset;
+        $expected = $subtract ? $base - $offset : $base + $offset;
+        if ($subtract && $expected < $floor) {
+            continue;
+        }
         if (!isset($used[$expected])) {
-            return array('ok' => true, 'expected' => $expected, 'offset' => $offset);
+            return array('ok' => true, 'expected' => $expected, 'offset' => $subtract ? -$offset : $offset);
         }
     }
     for ($offset = $min; $offset <= $max; $offset += $scale) {
-        $expected = $base + $offset;
+        $expected = $subtract ? $base - $offset : $base + $offset;
+        if ($subtract && $expected < $floor) {
+            continue;
+        }
         if (!isset($used[$expected])) {
-            return array('ok' => true, 'expected' => $expected, 'offset' => $offset);
+            return array('ok' => true, 'expected' => $expected, 'offset' => $subtract ? -$offset : $offset);
         }
     }
     return array('ok' => false, 'expected' => 0, 'offset' => 0);

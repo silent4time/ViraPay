@@ -18,6 +18,7 @@ class ViraCard_Plugin {
             'software_token' => '',
             'auto_approve' => 'yes',
             'unique_amount' => 'yes',
+            'unique_direction' => 'add',
             'unique_min' => 100,
             'unique_max' => 900,
             'time_window' => 30,

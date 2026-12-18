@@ -45,6 +45,80 @@ check('plain amount stays exact', $plain['expected'] === $base && $plain['offset
 $stuck = viracard_allocate_amount(10, array(11), true, 1, 1, 'rial');
 check('exhausted range fails', $stuck['ok'] === false);
 
+
+// --- جهت مبلغ یکتا: افزایش (پیش‌فرض) و کاهش (تخفیف جزئی یکتا) ---
+$ok_add = true;
+for ($i = 0; $i < 200; $i++) {
+    $a = viracard_allocate_amount($base, array(), true, 100, 900, 'toman');
+    $e = viracard_allocate_amount($base, array(), true, 100, 900, 'toman', 'add');
+    foreach (array($a, $e) as $row) {
+        if (!$row['ok'] || $row['expected'] < $base + 1000 || $row['expected'] > $base + 9000 || $row['offset'] !== $row['expected'] - $base) {
+            $ok_add = false;
+        }
+    }
+}
+check('add mode (default and explicit) stays above the base', $ok_add);
+$unknown = viracard_allocate_amount($base, array(), true, 100, 900, 'toman', 'whatever');
+check('unknown direction behaves like add', $unknown['ok'] && $unknown['expected'] > $base);
+
+$ok_sub = true;
+$seen_sub = array();
+for ($i = 0; $i < 300; $i++) {
+    foreach (array('toman', 'rial') as $u) {
+        $d = viracard_allocate_amount($base, array(), true, 100, 900, $u, 'subtract');
+        $scale = $u === 'rial' ? 1 : 10;
+        $seen_sub[$d['expected']] = true;
+        if (!$d['ok'] || $d['expected'] >= $base || $d['expected'] < $base - 900 * $scale || $d['expected'] > $base - 100 * $scale
+            || $d['offset'] !== $d['expected'] - $base || $d['offset'] >= 0 || $d['expected'] % $scale !== 0) {
+            $ok_sub = false;
+        }
+    }
+}
+check('subtract mode is strictly below the base and inside [base-max, base-min]', $ok_sub && count($seen_sub) > 5);
+$plain_sub = viracard_allocate_amount($base, array(), false, 100, 900, 'toman', 'subtract');
+check('subtract with unique off stays exact', $plain_sub['expected'] === $base && $plain_sub['offset'] === 0);
+
+// تصادم: همهٔ مبلغ‌های کاهشی جز یکی گرفته شده‌اند
+$taken = array();
+for ($off = 1000; $off <= 9000; $off += 10) {
+    if ($off !== 4320) {
+        $taken[] = $base - $off;
+    }
+}
+$collide_ok = true;
+for ($i = 0; $i < 100; $i++) {
+    $c = viracard_allocate_amount($base, $taken, true, 100, 900, 'toman', 'subtract');
+    if (!$c['ok'] || $c['expected'] !== $base - 4320) {
+        $collide_ok = false;
+    }
+}
+check('subtract mode skips amounts already taken', $collide_ok);
+$taken[] = $base - 4320;
+$full = viracard_allocate_amount($base, $taken, true, 100, 900, 'toman', 'subtract');
+check('subtract mode fails when every candidate is taken', $full['ok'] === false);
+
+// کف امن
+$floor_ok = true;
+foreach (array(array(500, 'rial'), array(999, 'rial'), array(1500, 'toman'), array(50, 'toman'), array(1099, 'rial')) as $case) {
+    $t = viracard_allocate_amount($case[0], array(), true, 100, 900, $case[1], 'subtract');
+    if (!$t['ok'] || $t['expected'] !== $case[0] || $t['offset'] !== 0) {
+        $floor_ok = false;
+    }
+}
+check('subtract falls back to the base when the base is too small', $floor_ok);
+$partial_ok = true;
+for ($i = 0; $i < 300; $i++) {
+    $t = viracard_allocate_amount(5000, array(), true, 100, 900, 'toman', 'subtract');
+    if (!$t['ok'] || $t['expected'] < 1000 || $t['expected'] >= 5000 || $t['expected'] > 4000) {
+        $partial_ok = false;
+    }
+}
+check('subtract never drops below 1000 rial when the range is partly too deep', $partial_ok);
+$edge = viracard_allocate_amount(2000, array(), true, 100, 900, 'toman', 'subtract');
+check('subtract can land exactly on 1000 rial', $edge['ok'] && $edge['expected'] === 1000);
+$neg = viracard_allocate_amount(0, array(), true, 100, 900, 'toman', 'subtract');
+check('zero base is rejected in subtract mode', $neg['ok'] === false);
+
 $now = 1700000000;
 $order = array(
     'id' => 7,
@@ -96,6 +170,36 @@ $parts = viracard_money_parts(1502370, 'toman');
 check('toman display', $parts['copy'] === '150237' && $parts['unit'] === 'تومان');
 $rial = viracard_money_parts(1502370, 'rial');
 check('rial display', $rial['copy'] === '1502370' && $rial['unit'] === 'ریال');
+
+
+// پاک‌سازی تنظیمات جهت مبلغ یکتا (با جایگزین‌های سادهٔ توابع وردپرس)
+function sanitize_text_field($v) { return trim((string) $v); }
+function sanitize_textarea_field($v) { return trim((string) $v); }
+function wp_unslash($v) { return $v; }
+function sanitize_key($v) { return strtolower(preg_replace('/[^a-z0-9_\-]/', '', (string) $v)); }
+class WP_Error {
+    public $message; public $data;
+    public function __construct($code = '', $message = '', $data = null) { $this->message = $message; $this->data = $data; }
+    public function get_error_message() { return $this->message; }
+    public function get_error_data() { return $this->data; }
+}
+require dirname(__DIR__) . '/includes/viracard-banks.php';
+require dirname(__DIR__) . '/includes/class-viracard-plugin.php';
+require dirname(__DIR__) . '/includes/class-viracard-settings.php';
+$defaults = ViraCard_Plugin::defaults();
+check('default unique direction is add', $defaults['unique_direction'] === 'add');
+$form = array_merge($defaults, array('cards' => array()));
+$prev = $defaults;
+$r1 = ViraCard_Settings::sanitize(array_merge($form, array('unique_direction' => 'subtract')), $prev);
+check('sanitize keeps subtract', is_array($r1) && $r1['unique_direction'] === 'subtract');
+$r2 = ViraCard_Settings::sanitize(array_merge($form, array('unique_direction' => 'add')), array_merge($prev, array('unique_direction' => 'subtract')));
+check('sanitize keeps add', is_array($r2) && $r2['unique_direction'] === 'add');
+$r3 = ViraCard_Settings::sanitize(array_merge($form, array('unique_direction' => 'DROP')), $prev);
+check('sanitize turns invalid direction into add', is_array($r3) && $r3['unique_direction'] === 'add');
+$form_without = $form;
+unset($form_without['unique_direction']);
+$r4 = ViraCard_Settings::sanitize($form_without, array_merge($prev, array('unique_direction' => 'subtract')));
+check('sanitize without the field keeps the previous direction', is_array($r4) && $r4['unique_direction'] === 'subtract');
 
 if ($failed > 0) {
     fwrite(STDERR, "$failed failed\n");

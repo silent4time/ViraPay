@@ -106,6 +106,8 @@ class ViraCard_Settings {
         $next['enabled'] = !empty($input['enabled']) ? 'yes' : 'no';
         $next['auto_approve'] = !empty($input['auto_approve']) ? 'yes' : 'no';
         $next['unique_amount'] = !empty($input['unique_amount']) ? 'yes' : 'no';
+        $direction = isset($input['unique_direction']) ? $input['unique_direction'] : (isset($prev['unique_direction']) ? $prev['unique_direction'] : 'add');
+        $next['unique_direction'] = $direction === 'subtract' ? 'subtract' : 'add';
         $next['notify_customer'] = !empty($input['notify_customer']) ? 'yes' : 'no';
         $next['notify_admin'] = !empty($input['notify_admin']) ? 'yes' : 'no';
         $next['title'] = sanitize_text_field(isset($input['title']) ? $input['title'] : $prev['title']);

@@ -171,6 +171,11 @@ class ViraCard_Webhook {
             'order_id' => (int) $order->get_id(),
             'key' => $key,
             'rial' => (int) $order->get_meta('_viracard_expected_rial'),
+            'base_rial' => (int) $order->get_meta('_viracard_base_rial'),
+            'unique_amount' => $settings['unique_amount'] === 'yes',
+            'unique_direction' => isset($settings['unique_direction']) && $settings['unique_direction'] === 'subtract' ? 'subtract' : 'add',
+            'unique_applied' => (int) $order->get_meta('_viracard_base_rial') > 0
+                && (int) $order->get_meta('_viracard_expected_rial') !== (int) $order->get_meta('_viracard_base_rial'),
             'card' => $card ? $card['number'] : '',
             'holder' => $card ? $card['holder'] : '',
             'expires' => (int) $order->get_meta('_viracard_expires'),

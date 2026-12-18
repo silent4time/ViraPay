@@ -30,7 +30,8 @@ class ViraCard_Orders {
             $settings['unique_amount'] === 'yes',
             (int) $settings['unique_min'],
             (int) $settings['unique_max'],
-            $settings['amount_unit']
+            $settings['amount_unit'],
+            isset($settings['unique_direction']) && $settings['unique_direction'] === 'subtract' ? 'subtract' : 'add'
         );
         if (!$alloc['ok']) {
             return new WP_Error('viracard_amount', 'برای این مبلغ دنبالهٔ یکتا پیدا نشد. چند دقیقهٔ بعد دوباره تلاش کنید.');
